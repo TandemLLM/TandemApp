@@ -425,6 +425,11 @@ export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 /** 'auto' (the default): the harness decides per turn */
 export type EffortChoice = Effort | 'auto';
 export const EFFORTS: EffortChoice[] = ['auto', 'low', 'medium', 'high', 'xhigh'];
+/** the effort a new preset and the pill start from: the server's default for new chats, else
+ *  `auto` (SRV-901: a literal `high` sent an explicit word from every chat a new preset started) */
+export function defaultEffort(defaults: Pick<ChatSettings, 'effort'> | null | undefined): EffortChoice {
+  return defaults?.effort ?? 'auto';
+}
 const EFFORT_RANK: Record<Effort, number> = { low: 1, medium: 2, high: 3, xhigh: 4, max: 5 };
 
 /** the effort choices for a model: a cloud model's own levels from its provider's model list

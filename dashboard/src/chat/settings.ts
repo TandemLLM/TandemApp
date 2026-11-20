@@ -13,13 +13,18 @@ import { icon } from '../ui/bits';
 import type { ChatBackend } from './backend';
 import type { Capabilities, Conversation, McpServer, McpServerDraft, PackageInfo, Preset, Prompt, SafeSearch, TimeRange, ToolInfo, ToolPolicy, UserToolkit, WebSearchProvider, WebSearchTest, WebSearchView } from './types';
 import { draftErrors, draftOf, draftPatch, hostOf, LANGUAGES, MAX_RESULTS, overrideOf, overridePatch, PROVIDERS, providerWord, SAFE_SEARCH, TIME_RANGES, timeWord, type WebSearchDraft } from './websearch';
-import { EFFORTS, effortWord, valveValues } from './types';
+import { defaultEffort, EFFORTS, effortWord, valveValues } from './types';
 import { modeDesc, modeOf, modeWord, PERMISSION_MODES } from './permission';
 import { NOTIFY_WORDS, notifyPrefs, notifyState, setNotifyPrefs, type NotifyKind } from './notify';
 import { AGENTS_HINT, agentsAsk } from './tasks';
 
 /** a stored secret's field (an Open WebUI valve, the SearXNG auth value): masked, never prefilled */
 const SECRET_INPUT = 'password';
+
+/** a new preset's form: the server's default effort (SRV-901) */
+export function newPreset(caps: Pick<Capabilities, 'defaults'> | null | undefined): Partial<Preset> {
+  return { name: '', effort: defaultEffort(caps?.defaults), thinking: true, tools: [] };
+}
 
 export type SettingsSection = 'tools' | 'packages' | 'mcp' | 'search' | 'prompts' | 'sandbox' | 'device';
 export const SECTIONS: { id: SettingsSection; label: string }[] = [
@@ -507,14 +512,14 @@ export class QseChatSettings extends LightElement {
             ? html`<form class="ch-edit-form" @submit=${async (e: Event) => {
                 e.preventDefault();
                 const p = this.editPreset!;
-                const saved = await this.backend!.savePreset({ id: p.id, name: p.name ?? '', model: p.model ?? this.caps?.models[0]?.id ?? 'TandemLLM', profile: null, effort: p.effort ?? 'high', thinking: p.thinking ?? true, tools: p.tools ?? [], prompt_id: p.prompt_id ?? null });
+                const saved = await this.backend!.savePreset({ id: p.id, name: p.name ?? '', model: p.model ?? this.caps?.models[0]?.id ?? 'TandemLLM', profile: null, effort: p.effort ?? defaultEffort(this.caps?.defaults), thinking: p.thinking ?? true, tools: p.tools ?? [], prompt_id: p.prompt_id ?? null });
                 this.presets = p.id ? this.presets.map((x) => (x.id === saved.id ? saved : x)) : [...this.presets, saved];
                 this.editPreset = null;
                 this.say(`Saved ${saved.name}.`);
               }}>
                 <label class="field"><span>name</span><input type="text" required .value=${this.editPreset.name ?? ''} @input=${(e: Event) => (this.editPreset = { ...this.editPreset, name: (e.target as HTMLInputElement).value })} /></label>
                 <label class="field"><span>model</span><select @change=${(e: Event) => (this.editPreset = { ...this.editPreset, model: (e.target as HTMLSelectElement).value })}>${(this.caps?.models ?? []).map((m) => html`<option value=${m.id} ?selected=${(this.editPreset?.model ?? this.caps?.models[0]?.id) === m.id}>${m.name}</option>`)}</select></label>
-                <label class="field"><span>effort</span><select .value=${this.editPreset.effort ?? 'high'} @change=${(e: Event) => (this.editPreset = { ...this.editPreset, effort: (e.target as HTMLSelectElement).value as Preset['effort'] })}>${EFFORTS.map((ef) => html`<option value=${ef} ?selected=${(this.editPreset?.effort ?? 'high') === ef}>${effortWord(ef)}</option>`)}</select></label>
+                <label class="field"><span>effort</span><select .value=${this.editPreset.effort ?? defaultEffort(this.caps?.defaults)} @change=${(e: Event) => (this.editPreset = { ...this.editPreset, effort: (e.target as HTMLSelectElement).value as Preset['effort'] })}>${EFFORTS.map((ef) => html`<option value=${ef} ?selected=${(this.editPreset?.effort ?? defaultEffort(this.caps?.defaults)) === ef}>${effortWord(ef)}</option>`)}</select></label>
                 <label class="switch"><input type="checkbox" .checked=${this.editPreset.thinking ?? true} @change=${(e: Event) => (this.editPreset = { ...this.editPreset, thinking: (e.target as HTMLInputElement).checked })} /><span>thinking</span></label>
                 <label class="field"><span>prompt</span><select @change=${(e: Event) => (this.editPreset = { ...this.editPreset, prompt_id: (e.target as HTMLSelectElement).value || null })}><option value="">none</option>${this.prompts.map((pr) => html`<option value=${pr.id} ?selected=${this.editPreset?.prompt_id === pr.id}>/${pr.command}</option>`)}</select></label>
                 <fieldset class="ch-fieldset"><legend>tools</legend>${this.tools.filter((t) => t.enabled).map((t) => html`<label class="ch-check"><input type="checkbox" .checked=${(this.editPreset?.tools ?? []).includes(t.id)} @change=${(e: Event) => {
@@ -524,7 +529,7 @@ export class QseChatSettings extends LightElement {
                 }} /><code>${t.name}</code></label>`)}</fieldset>
                 <div class="ch-add-row"><span class="grow"></span><button type="button" class="btn btn-ghost" @click=${() => (this.editPreset = null)}>Cancel</button><button type="submit" class="btn btn-primary">Save preset</button></div>
               </form>`
-            : html`<button type="button" class="btn" @click=${() => (this.editPreset = { name: '', effort: 'high', thinking: true, tools: [] })}>${icon('plus')} New preset</button>`}
+            : html`<button type="button" class="btn" @click=${() => (this.editPreset = newPreset(this.caps))}>${icon('plus')} New preset</button>`}
         </section>
       </div>`;
   }

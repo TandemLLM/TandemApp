@@ -7,6 +7,7 @@ Releases of TandemApp: the dashboard, the controller (`tandem-app`), Chat (chatd
 ### The caller's effort word
 
 - Under the conductor, an effort word that a person picked is the turn's level, with that level's cap (SRV-899). A profile's `thinking.client_word` gains `wins`, and the shipped `chat-app`, `chat` and `general` profiles use it. Before, the Chat tab's profile dropped the word and the others held it to the class's level: a Chat request with an explicit `low` thought with 8,192 tokens in force, and an explicit extra high under a class that said medium got 8,192. The class's effort sentence stays out of such a turn. A request with no effort still gets the class's level; a number and thinking off still decide as before. `coding` and `overnight` still ignore the word and `hermes` still caps at it, because their clients send a word their user did not pick.
+- A new Chat preset starts at the server's default effort, `auto`, which sends no effort (SRV-901). It started at `high`, so every chat begun from such a preset sent the word and the class no longer decided.
 - A stored `chat-app`, `chat` or `general` profile gets `wins` by a migration, unless someone set another value. Going back to a release without `wins` serves the profile's version before the migration and says so at every start; restore that version on such a rollback.
 
 ### Pages per role

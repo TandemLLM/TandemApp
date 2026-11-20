@@ -10,7 +10,7 @@ import { stripEdge, type Edge } from '../lib/phone';
 import { LightElement } from '../ui/base';
 import { icon } from '../ui/bits';
 import type { Attachment, Capabilities, ChatSettings, EffortChoice, ModelInfo, Prompt, SlashCommand, PackageInfo, ToolInfo } from './types';
-import { effortsFor, effortWord, nearestEffort, promptArgs, localId, toolLabel } from './types';
+import { defaultEffort, effortsFor, effortWord, nearestEffort, promptArgs, localId, toolLabel } from './types';
 import { modeDesc, modeOf, modeWord, PERMISSION_MODES } from './permission';
 import { chatProvider, providerWord } from './websearch';
 import { attachmentWords } from './context-words';
@@ -297,7 +297,7 @@ export class QseChatComposer extends LightElement {
             ${this.pop === 'model' && caps ? this.renderModelPop(caps, s) : nothing}
           </span>
           <span class="ch-pillwrap">
-            <button type="button" class="ch-pill ch-pill-effort" aria-haspopup="menu" aria-expanded=${this.pop === 'effort'} @click=${() => (this.pop = this.pop === 'effort' ? 'none' : 'effort')} title="thinking effort">${effortPill(s?.thinking === false ? 'no thinking' : effortWord(nearestEffort(s?.effort ?? 'high', model?.backend !== 'engine' ? model?.capabilities?.effort_levels : null)))}</button>
+            <button type="button" class="ch-pill ch-pill-effort" aria-haspopup="menu" aria-expanded=${this.pop === 'effort'} @click=${() => (this.pop = this.pop === 'effort' ? 'none' : 'effort')} title="thinking effort">${effortPill(s?.thinking === false ? 'no thinking' : effortWord(nearestEffort(s?.effort ?? defaultEffort(caps?.defaults), model?.backend !== 'engine' ? model?.capabilities?.effort_levels : null)))}</button>
             ${this.pop === 'effort' && s ? this.renderEffortPop(s, model) : nothing}
           </span>
           <span class="ch-pillwrap">
