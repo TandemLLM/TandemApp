@@ -64,8 +64,9 @@ BY_SIZE_DEFAULT = "shadow"
 TOOL_TURN_EFFORTS = ("inherit",) + EFFORTS
 TOOL_TURN_EFFORT_DEFAULT = "inherit"
 # a client's effort word under a profile that decides the effort (the owner, 2026-10-03 12:30):
-# `ceiling` (absent = ceiling) the router may go lower, never higher; `ignore` the router alone
-CLIENT_WORDS = ("ceiling", "ignore")
+# `ceiling` (absent = ceiling) the router may go lower, never higher; `ignore` the router alone;
+# `wins` (SRV-899) the word is the turn's level, with the router's cap for it
+CLIENT_WORDS = ("ceiling", "ignore", "wins")
 # The classes whose answers are code; under the conductor a client's
 # `no_repeat_ngram_size` is dropped on their turns and on any turn that offers tools (a repeated
 # 4-gram is ordinary code: indentation, `", "`, a sprite's pixel row), the server's own default
@@ -1126,9 +1127,11 @@ PROFILES: dict[str, dict] = {
                           notify=True),
 }
 # Opencode sends `reasoning_effort: medium` on every turn, whatever the user picked,
-# so its profiles ignore the word (the owner, 2026-10-03 12:30); every other profile caps at it
+# so its profiles ignore the word (the owner, 2026-10-03 12:30)
 for _n in ("coding", "overnight"):
     PROFILES[_n]["thinking"]["client_word"] = "ignore"
+# SRV-899: where a person picks the word (Open WebUI, the Playground) it is the turn's level
+PROFILES["chat"]["thinking"]["client_word"] = "wins"
 
 # The profiles a new box starts with (D3; server/conductor/shipped.py stores each one a
 # box has no version of at its first start, so the Hermes agent finds `hermes` on a box that has
@@ -1180,9 +1183,14 @@ for _n in ("coding", "hermes"):
     SHIPPED_PROFILES[_n]["library"] = "shadow"
 SHIPPED_PROFILES["coding"]["ui"] = {"states": "on", "states_channel": "inline"}
 # Opencode sends `reasoning_effort: medium` on every turn, whatever the user picked,
-# so its profiles ignore the word (the owner, 2026-10-03 12:30); every other profile caps at it
+# so its profiles ignore the word (the owner, 2026-10-03 12:30); Hermes sends `medium` when its
+# user set nothing, so `hermes` caps at it (`ceiling`, the default). SRV-899: where a person picks
+# the word (Open WebUI and the Playground, scripts and SDK clients; chat-app below) it is the
+# turn's level
 for _n in ("coding", "overnight"):
     SHIPPED_PROFILES[_n]["thinking"]["client_word"] = "ignore"
+for _n in ("chat", "general"):
+    SHIPPED_PROFILES[_n]["thinking"]["client_word"] = "wins"
 SHIPPED_PROFILES["hermes"]["ui"] = {"states": "on", "states_channel": "reasoning"}
 SHIPPED_PROFILES["general"]["ui"] = {"states": "on", "states_channel": "reasoning"}
 # v3 (2026-10-04): the voice, live lines while Qwen works, in opencode (coding) and in Open WebUI
@@ -1244,7 +1252,10 @@ SHIPPED_PROFILES["chat-app"].update(
     # of chats; or every answer below the bar, a build class not on top) is a plain chat
     # (router.FAIL_OPEN), not coding's code_edit at xhigh with its coding packages; a missing
     # classifier still takes the default class (SRV-534)
-    undecided_class="chat")
+    undecided_class="chat",
+    # SRV-899: the Chat tab sends a word only when its user picked one, and that word is the
+    # turn's level; the rest is coding's (the size rule in shadow, as in every shipped profile)
+    thinking=dict(SHIPPED_PROFILES["coding"]["thinking"], client_word="wins"))
 # SRV-621: a plain API client that offers tools (an SDK agent loop, curl, a benchmark;
 # router.resolve's rule). `general` with nothing added to the prompt and nothing asked on the
 # side: no class question (its micro-call cost the bench 1.23x raw's time and moved a near-tie
@@ -1270,7 +1281,8 @@ del _n, _tid, _t
 # gains cannot miss the derived profile again. `general` is no derived profile: it serves scripts
 # and SDK clients, whose requests stay the release's (memory absent, off)
 DERIVED_PROFILES: dict[str, tuple[str, tuple[str, ...]]] = {
-    "chat-app": ("coding", ("description", "clients", "ui", "memory", "undecided_class")),
+    "chat-app": ("coding", ("description", "clients", "ui", "memory", "undecided_class",
+                            "thinking")),
     "tools": ("general", ("description", "decisions", "tasks", "toolgate", "ui", "sampling",
                           "prompt", "transcripts", "secret_mask")),
 }

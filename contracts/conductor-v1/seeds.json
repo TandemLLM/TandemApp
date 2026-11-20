@@ -1296,7 +1296,8 @@
     "default": "medium",
     "hints": true,
     "client_override": true,
-    "by_size": "shadow"
+    "by_size": "shadow",
+    "client_word": "wins"
    },
    "tasks": {
     "D1": {
@@ -3948,7 +3949,8 @@
        "client_word": {
         "enum": [
          "ceiling",
-         "ignore"
+         "ignore",
+         "wins"
         ]
        },
        "budgets": {

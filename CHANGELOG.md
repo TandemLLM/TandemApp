@@ -4,6 +4,11 @@ Releases of TandemApp: the dashboard, the controller (`tandem-app`), Chat (chatd
 
 ## Unreleased
 
+### The caller's effort word
+
+- Under the conductor, an effort word that a person picked is the turn's level, with that level's cap (SRV-899). A profile's `thinking.client_word` gains `wins`, and the shipped `chat-app`, `chat` and `general` profiles use it. Before, the Chat tab's profile dropped the word and the others held it to the class's level: a Chat request with an explicit `low` thought with 8,192 tokens in force, and an explicit extra high under a class that said medium got 8,192. The class's effort sentence stays out of such a turn. A request with no effort still gets the class's level; a number and thinking off still decide as before. `coding` and `overnight` still ignore the word and `hermes` still caps at it, because their clients send a word their user did not pick.
+- A stored `chat-app`, `chat` or `general` profile gets `wins` by a migration, unless someone set another value. Going back to a release without `wins` serves the profile's version before the migration and says so at every start; restore that version on such a rollback.
+
 ### Pages per role
 
 - An admin picks which pages each role sees, under Users & access, Views (SRV-890): a TandemApp that many people use, such as one in the cloud, can show a new user Chat and API alone. Owners see every page; Account and Users & access follow the permissions. A hidden page leaves the menu, its link opens the first page shown, and its own routes answer 403 `view_hidden` to a session and to the role's API tokens. Overview, Performance, Health, Sparks, Playground and Get started read only what the top bar reads on every page, so the menu alone hides them, and that fleet data (nodes, deployments, metrics, alerts) stays readable to every role with `read`. The settings are `auth.views.<role>` and `auth.default_role`; `GET /v1/auth/session` names the pages in `views`.

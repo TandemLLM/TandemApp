@@ -64,6 +64,18 @@ migration never runs twice: a switch the owner removes after it ran stays remove
                                  then needs the migrated version restored (a stored version had
                                  the key, so the migration reads its absence as a removal), or,
                                  after a backup restore, this id out of migrations.json
+    2026-11-20-chat-app-client-word  SRV-899: `thinking.client_word` to `wins` (the client's
+    2026-11-20-chat-client-word      effort word is the turn's level) when it holds the shipped
+    2026-11-20-general-client-word   value (chat-app's `ignore`; chat and general shipped no key)
+                                 or no key, and no stored version held another value: a missing
+                                 key is no choice, an explicit value someone set (`ceiling`
+                                 included) is one and stays. A build
+                                 without `wins` fails the migrated versions' check, serves the
+                                 newest version without it and says so at every start: on a
+                                 rollback, restore the profile's version before the migration;
+                                 deploying the change again then needs the migrated version
+                                 restored (the migration ran once, and a stored version held
+                                 `wins`)
 """
 
 from __future__ import annotations
@@ -138,6 +150,26 @@ def _unless_chosen(get, old, new_value, put, what: str):
         if cur != old or _ever(past, get) - {old, None}:
             return None
         return put(doc, new_value), [f"{what}={new_value}"]
+    change.history = True
+    return change
+
+
+def _client_word_wins(shipped: str | None):
+    """SRV-899: the profile's `thinking.client_word` to `wins` when it holds the value it shipped
+    with (`shipped`; None: no key) or no key at all, and no stored version held another value. A
+    missing key is no choice; an explicit value someone set (`ceiling` included) is one."""
+    def get(d):
+        return d["thinking"].get("client_word")
+
+    def change(doc, past):
+        try:
+            cur = get(doc)
+        except (KeyError, TypeError, AttributeError):
+            return None
+        if cur not in (shipped, None) or _ever(past, get) - {shipped, None}:
+            return None
+        return (dict(doc, thinking=dict(doc["thinking"], client_word="wins")),
+                ["thinking.client_word=wins"])
     change.history = True
     return change
 
@@ -299,6 +331,9 @@ MIGRATIONS = [
     ("2026-10-19-tools-c5", "profiles", "tools", _c5("act")),
     ("2026-10-20-packages-deliverable", "packages", None, _deliverable),
     ("2026-10-31-chat-app-undecided-class", "profiles", "chat-app", _undecided_class("chat")),
+    ("2026-11-20-chat-app-client-word", "profiles", "chat-app", _client_word_wins("ignore")),
+    ("2026-11-20-chat-client-word", "profiles", "chat", _client_word_wins(None)),
+    ("2026-11-20-general-client-word", "profiles", "general", _client_word_wins(None)),
 ]
 
 

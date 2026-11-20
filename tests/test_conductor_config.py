@@ -11,7 +11,9 @@ The Gherkin of SRV-119 is the matrix:
   * a role test answers with the latency and the answer, or why it failed;
   * a corrupt current file keeps the last good version and says so in the status.
 Plus: a note is required, two editors cannot overwrite each other (base_version), the diff names
-the changed leaves, and contracts/conductor-v1 holds exactly these schemas.
+the changed leaves, and contracts/conductor-v1 holds exactly these schemas. SRV-899: a profile's
+`thinking.client_word` takes `wins`, and a box's stored chat-app, chat and general get it by
+versioned migrations, unless someone chose another value.
 
 Run: python tests/test_conductor_config.py
 """
@@ -137,6 +139,112 @@ def test_act_on_an_offline_role_is_refused():
     assert "decider" in str(exc) and "offline" in str(exc), str(exc)
     st.roles_up = lambda: {"decider": True}
     assert st.put("profiles", "coding", doc, note="D3 to act", author="t") == 2
+
+
+def _before_srv899(name: str) -> dict:
+    """A shipped profile as a box stored it before SRV-899: chat-app ignored the client's word,
+    chat and general had no `client_word` (a ceiling)."""
+    doc = json.loads(json.dumps(schema.SHIPPED_PROFILES[name]))
+    if name == "chat-app":
+        doc["thinking"]["client_word"] = "ignore"
+    else:
+        doc["thinking"].pop("client_word", None)
+    return doc
+
+
+def _srv899_box(**docs) -> Store:
+    st = _store()
+    for kind, doc in (("packages", schema.SHIPPED_PACKAGES), ("router", schema.SHIPPED_ROUTER)):
+        st.put(kind, None, json.loads(json.dumps(doc)), note="shipped", author="shipped")
+    for name in ("chat-app", "chat", "general"):
+        st.put("profiles", name, docs.get(name) or _before_srv899(name), note="as stored",
+               author="shipped")
+    return st
+
+
+def test_client_word_wins_is_in_the_schema():
+    """SRV-899: `thinking.client_word` takes `wins`; any other word is refused with the reason."""
+    st = _store()
+    _, doc = st.get("profiles", "chat")
+    assert doc["thinking"]["client_word"] == "wins" and st.check("profiles", "chat", doc) == []
+    for w in schema.CLIENT_WORDS:
+        doc["thinking"]["client_word"] = w
+        assert st.check("profiles", "chat", doc) == [], w
+    doc["thinking"]["client_word"] = "always"
+    exc = _refused(lambda: st.put("profiles", "chat", doc, note="x", author="t"), 422)
+    assert any("client_word" in e for e in exc.errors), exc.errors
+    with open(os.path.join(CONTRACT, "profiles.config.schema.json")) as f:
+        sch = json.load(f)
+    assert sch["properties"]["thinking"]["properties"]["client_word"]["enum"] == \
+        ["ceiling", "ignore", "wins"]
+
+
+def test_the_srv899_migrations_on_a_stored_box():
+    """SRV-899: chat-app, chat and general stored before it get `client_word: wins`, each a new
+    version noted with its id, run once; nothing else in them changes."""
+    from tandemapp.conductor import migrations
+    ids = [m for m in migrations.MIGRATIONS if m[0].startswith("2026-11-20-")]
+    assert [m[0] for m in ids] == ["2026-11-20-chat-app-client-word",
+                                   "2026-11-20-chat-client-word",
+                                   "2026-11-20-general-client-word"]
+    st = _srv899_box()
+    got = {r["id"]: (r["result"], r["version"], r.get("changes")) for r in
+           migrations.run(st, migrations=ids)}
+    assert got == {
+        "2026-11-20-chat-app-client-word": ("changed", 2, ["thinking.client_word=wins"]),
+        "2026-11-20-chat-client-word": ("changed", 2, ["thinking.client_word=wins"]),
+        "2026-11-20-general-client-word": ("changed", 2, ["thinking.client_word=wins"])}, got
+    for name in ("chat-app", "chat", "general"):
+        doc = st.get("profiles", name)[1]
+        assert doc["thinking"]["client_word"] == "wins", name
+        assert doc["thinking"] == schema.SHIPPED_PROFILES[name]["thinking"], name
+    meta = st.versions("profiles", "chat-app")[0]
+    assert st.get("profiles", "chat-app")[1]["thinking"]["by_size"] == schema.BY_SIZE_DEFAULT
+    assert meta["note"] == "migration 2026-11-20-chat-app-client-word" and \
+        meta["author"] == "migration"
+    assert migrations.run(st, migrations=ids) == []              # once
+    # a value someone set is a choice and stays: chat set to ignore, general set to ceiling
+    # explicitly (the router reads a missing key as ceiling, the migration does not), chat-app
+    # once ceiling and now back to ignore; chat-app's own size rule (off here) is left as stored
+    chat = _before_srv899("chat")
+    chat["thinking"]["client_word"] = "ignore"
+    general = _before_srv899("general")
+    general["thinking"]["client_word"] = "ceiling"
+    app = _before_srv899("chat-app")
+    app["thinking"].update(client_word="ceiling", by_size="off")
+    st = _srv899_box(chat=chat, general=general, **{"chat-app": app})
+    _, doc = st.get("profiles", "chat-app")
+    doc["thinking"]["client_word"] = "ignore"
+    st.put("profiles", "chat-app", doc, note="back to ignore", author="owner")
+    got = {r["id"]: (r["result"], r["version"]) for r in migrations.run(st, migrations=ids)}
+    assert got == {"2026-11-20-chat-app-client-word": ("unchanged", 2),
+                   "2026-11-20-chat-client-word": ("unchanged", 1),
+                   "2026-11-20-general-client-word": ("unchanged", 1)}, got
+    assert st.get("profiles", "general")[1]["thinking"]["client_word"] == "ceiling"
+    assert st.get("profiles", "chat-app")[1]["thinking"]["by_size"] == "off"
+
+
+def test_the_srv899_migration_reads_a_missing_key_as_no_choice():
+    """SRV-899: a stored chat-app without `client_word` (no choice) gets `wins`; one with an
+    explicit value other than the shipped `ignore` keeps it; chat's and general's missing key is
+    their shipped state and moves."""
+    from tandemapp.conductor import migrations
+    ids = [m for m in migrations.MIGRATIONS if m[0].startswith("2026-11-20-")]
+    app = _before_srv899("chat-app")
+    del app["thinking"]["client_word"]
+    st = _srv899_box(**{"chat-app": app})
+    got = {r["id"]: (r["result"], r["version"]) for r in migrations.run(st, migrations=ids)}
+    assert got == {"2026-11-20-chat-app-client-word": ("changed", 2),
+                   "2026-11-20-chat-client-word": ("changed", 2),
+                   "2026-11-20-general-client-word": ("changed", 2)}, got
+    assert st.get("profiles", "chat-app")[1]["thinking"]["client_word"] == "wins"
+    for other in ("ceiling", "wins"):
+        app = _before_srv899("chat-app")
+        app["thinking"]["client_word"] = other
+        st = _srv899_box(**{"chat-app": app})
+        rec = [r for r in migrations.run(st, migrations=ids) if r["name"] == "chat-app"][0]
+        assert (rec["result"], rec["version"]) == ("unchanged", 1), (other, rec)
+        assert st.get("profiles", "chat-app")[1]["thinking"]["client_word"] == other
 
 
 def test_raw_and_bench_are_read_only():

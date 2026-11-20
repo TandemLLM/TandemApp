@@ -203,7 +203,8 @@
         "client_word": {
           "enum": [
             "ceiling",
-            "ignore"
+            "ignore",
+            "wins"
           ]
         },
         "budgets": {

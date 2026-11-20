@@ -6,6 +6,8 @@ The test matrix (SRV-471's Gherkin, rows 4 and 5; rows 1 to 3 are in test_memory
   1  every derived shipped profile equals its parent on every top-level key but the ones it
      declares, and sets each declared one itself (chat-app: memory "on")
                                                 test_derived_profiles_keep_the_parents_switches
+  1b SRV-899: chat-app's own `thinking` is coding's with the word winning
+                                                test_chat_app_thinks_as_coding_with_its_own_word
   2  a switch the parent gains that the derived profile misses is caught
                                                 test_a_switch_the_parent_gains_is_caught
   3  `general` keeps no memory switch (scripts and SDK clients: the release's request); chat,
@@ -61,7 +63,9 @@ def drift(profiles: dict, derived: dict) -> list[str]:
 # SRV-621: `tools` is general with its own decisions, tasks, tool gate, state lines, sampling,
 # prompt and transcript switches; memory is general's `none` (SRV-703)
 # SRV-763: chat-app's own `undecided_class` (a new chat nobody classified is a chat)
-DERIVED = {"chat-app": ("coding", ("description", "clients", "ui", "memory", "undecided_class")),
+# SRV-899: chat-app's own `thinking` (the client's word wins)
+DERIVED = {"chat-app": ("coding", ("description", "clients", "ui", "memory", "undecided_class",
+                                   "thinking")),
            "tools": ("general", ("description", "decisions", "tasks", "toolgate", "ui",
                                  "sampling", "prompt", "transcripts", "secret_mask"))}
 
@@ -73,6 +77,17 @@ def test_derived_profiles_keep_the_parents_switches():
     assert not schema.check("profiles", schema.SHIPPED_PROFILES["chat-app"], name="chat-app",
                             router=schema.SHIPPED_ROUTER, packages=schema.SHIPPED_PACKAGES,
                             profiles=schema.SHIPPED_PROFILES)
+
+
+def test_chat_app_thinks_as_coding_with_its_own_word():
+    """SRV-899: chat-app's `thinking` is coding's with `client_word: wins`; every other key of it,
+    the size rule in shadow included, is coding's."""
+    app = schema.SHIPPED_PROFILES["chat-app"]["thinking"]
+    coding = schema.SHIPPED_PROFILES["coding"]["thinking"]
+    assert (app["client_word"], coding["client_word"]) == ("wins", "ignore")
+    assert app["by_size"] == coding["by_size"] == schema.BY_SIZE_DEFAULT
+    assert {k: v for k, v in app.items() if k != "client_word"} == \
+        {k: v for k, v in coding.items() if k != "client_word"}
 
 
 def test_a_switch_the_parent_gains_is_caught():

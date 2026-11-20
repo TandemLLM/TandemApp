@@ -93,7 +93,9 @@ The class sets the turn's effort, and the engine enforces each level as a cap on
 | high | 16,384 |
 | xhigh | none below the 32,768-token backstop (D2) |
 
-At the cap, the monitor closes the reasoning with the model's own closing phrase. The model reads the phrase; the client receives `</think>` and the answer. The engine turns thinking off in the prompt's tail, so nothing before the tail changes. A client's own number of reasoning tokens always wins, and so does its thinking off. An effort word such as `reasoning_effort: medium` is a ceiling on the router's level. The `coding` and `overnight` profiles ignore the word, because opencode sends `medium` on every turn.
+At the cap, the monitor closes the reasoning with the model's own closing phrase. The model reads the phrase; the client receives `</think>` and the answer. The engine turns thinking off in the prompt's tail, so nothing before the tail changes. A client's own number of reasoning tokens always wins, and so does its thinking off.
+
+What an effort word such as `reasoning_effort: low` does depends on the profile's `thinking.client_word`. `chat-app`, `chat` and `general` set it to `wins`: a person picked the word, so it sets the turn's level and the level's cap above, and the class's effort sentence stays out of that turn (SRV-899). The `coding` and `overnight` profiles ignore the word, because opencode sends `medium` on every turn. In `hermes` the word is a ceiling on the router's level, because Hermes sends `medium` when its user set nothing. A request with no effort gets the class's level in every profile.
 
 ## Packages and skills
 

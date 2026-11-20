@@ -28,6 +28,9 @@ and must never hold the lock while it does):
      A turn whose newest message is a tool result may think at its own level (F2: the router's
      `structural.tool_turn_effort`, a profile's `thinking.tool_turn_effort` over it; `inherit`,
      the default, is the class's): its switch and cap, journaled as `effort_source: tool_turn`.
+     A client's effort word under a profile whose `thinking.client_word` is `wins` (SRV-899) is
+     the turn's level, with the router's cap for it, on a tool turn too (`effort_source:
+     client_word`), and the class's sentence stays out.
 
 The classifier's digest (SRV-153) is sized per stage, the decider's to its own `limits()` and
 Qwen's to `digest_chars`, head and tail, and carries one context line the router writes from what
@@ -379,6 +382,7 @@ class Plan:
         self.row: dict | None = None
         self.thinking_off = False                    # close the generation prompt's <think>
         self.client_off = False                      # the client turned thinking off (0.3.40)
+        self.client_wins = False                     # SRV-899: the client's word is the level
         self.argloop_retry: dict | None = None       # a retry after stopped looping calls
         self.budget: int | None = None               # None = leave the request's budget
         self.budget_source = "server"
@@ -461,7 +465,8 @@ class Plan:
     def client_word(self) -> str:
         """What a client's effort word is under this profile (the owner, 2026-10-03 12:30):
         `ceiling` (the default), the router may think less than the word's cap and never more;
-        `ignore`, the router's level alone (opencode sends `medium` on every turn)."""
+        `ignore`, the router's level alone (opencode sends `medium` on every turn); `wins`
+        (SRV-899), the word's level with the router's cap for it, where a person picks the word."""
         th = ((getattr(self.res, "doc", None) or {}).get("thinking") or {})
         return th.get("client_word", "ceiling")
 
@@ -1844,9 +1849,24 @@ class Router:
         # word or switch yields to the level, and an explicit on or off is the client's
         client = thinking.read(body, strict=False)
         client_off = client.thinking is False
-        if router["effort"].get("raise_on_fail") and prof["thinking"].get("hints") and \
-                level in ("low", "medium", "high") and any(r["verdict"] == "FAIL"
-                                                            for r in sh.results):
+        # SRV-899: under `client_word: wins` the client's effort word is the turn's level, with the
+        # router's cap for it (the cap the engine reads for the word); the raises below do not
+        # apply. A switch, a number and thinking off are as before
+        wins = (dec == "on" and plan.client_word == "wins" and client.kind == "effort"
+                and client.effort in router["effort"]["levels"])
+        if wins:
+            word = {"word": client.effort, "class_effort": level, "wins": True}
+            if row["extra"].get("effort_source") == "tool_turn":
+                # the tool turn's level gave way to the word as well
+                word.update(class_effort=row["extra"].get("class_effort", level),
+                            tool_turn_effort=level)
+            row["extra"]["client_word"] = word
+            row["extra"]["effort_source"] = "client_word"
+            level = client.effort
+            plan.client_wins = True
+        if not wins and router["effort"].get("raise_on_fail") and \
+                prof["thinking"].get("hints") and level in ("low", "medium", "high") and \
+                any(r["verdict"] == "FAIL" for r in sh.results):
             level = EFFORT_ORDER[EFFORT_ORDER.index(level) + 1]
             raised = True
         retry = plan.argloop_retry
@@ -1858,18 +1878,21 @@ class Router:
             if EFFORT_ORDER.index(want) < EFFORT_ORDER.index("medium"):
                 want = "medium"
             retry["effort"] = ({"from": level, "to": None, "blocked": "client turned thinking off"}
-                               if client_off else {"from": level, "to": want})
-            if not client_off and want != level:
+                               if client_off else
+                               {"from": level, "to": None, "blocked": "client word wins"} if wins
+                               else {"from": level, "to": want})
+            if not client_off and not wins and want != level:
                 level, raised = want, True
             row["extra"]["argloop_retry"] = retry
         lv = router["effort"]["levels"][level]
-        # the profile's own cap for the level, else the router's (0 = none below the backstop)
-        own = (prof["thinking"].get("budgets") or {}).get(level)
+        # the profile's own cap for the level, else the router's (0 = none below the backstop);
+        # a word that wins takes the router's
+        own = None if wins else (prof["thinking"].get("budgets") or {}).get(level)
         cap = int(lv["budget"] if own is None else own)
         client_budget = client.budget if client.kind == "number" else None
         client_thinking = client.thinking
         budget, source, thinking_on = None, "server", "on"
-        if client_budget is not None:
+        if client_budget is not None or wins:
             source = "client"
         if client_off:
             # The client turned thinking off (OWUI's `reasoning_effort: "none"`,
@@ -1883,7 +1906,7 @@ class Router:
         elif not lv["thinking"]:
             thinking_on = "client" if client_thinking is not None else "off"
         elif client_budget is None and cap > 0:
-            budget, source = cap, "class" if own is None else "profile"
+            budget, source = cap, "client" if wins else "class" if own is None else "profile"
         would = {"effort": level, "budget": budget, "budget_source": source,
                  "thinking": thinking_on, "raised_on_fail": raised}
         if dec == "on":
@@ -1918,6 +1941,9 @@ class Router:
         if dec["effort"] != "off" and note and plan.client_off:
             # No "think carefully" sentence in a turn that cannot think
             row["extra"].setdefault("notes", []).append("effort_note_skipped:client_off")
+        elif dec["effort"] != "off" and note and plan.client_wins:
+            # SRV-899: the client's word set the level; the class's sentence would ask for another
+            row["extra"].setdefault("notes", []).append("effort_note_skipped:client_word")
         elif dec["effort"] != "off" and note and not modelfit.FIT["effort_notes"]:
             # ENG-E10: the level sets the switch and the budget; its sentence stays out
             row["extra"].setdefault("notes", []).append("effort_note_skipped:model_fit")
