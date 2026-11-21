@@ -392,6 +392,14 @@ Rules:
 - The global stream (`/events`) sends `conversation.updated` (with `id` in the patch), `conversation.created`
   `{conversation: ConversationSummary}`, `conversation.deleted` `{id}`, `run.started`, `run.done`,
   `tool.asking` (with `conversation_id`), each persisted with its own sequence.
+- `models.changed` `{models: [{id, name}]}` (VIS-286): the model list `GET /capabilities` answers changed
+  (a model's id, name or weights: an engine switch), and `/capabilities` already answers the new list.
+  The page reads `/capabilities` again on it, and each open chat that runs nothing gets
+  `context.changed` with the new model's weights, profile, drafter and window. While a page listens, chatd reads the engine's list as
+  often as its cache allows: 30 s; 3 s while the list is empty, while our engine is away, and for
+  60 s after it came back. An engine that is away (its model gone from a list that held it, or, behind
+  a controller that keeps listing its last card, its facts gone) sends none, so the page keeps the
+  name it shows until the engine serves again, the same model (no event) or another (the event).
 
 ## 4. The Context panel
 

@@ -95,6 +95,8 @@ _STATUS_BY_OUTCOME = {"completed": "done", "cancelled": "stopped",
                       "interrupted": "interrupted", "failed": "error"}
 DELTA_KEEP_MS = 7 * 86_400_000
 CAPS_TTL_S = 30.0
+CAPS_SHORT_S = 3.0        # ... while the list is empty or our engine is away (VIS-286),
+CAPS_FOLLOW_S = 60.0      # and this long after it came back: a controller's card of it follows
 PERSIST_S = 1.0
 METRICS_S = 1.0
 CONTEXT_RUN_S = 1.0
@@ -269,6 +271,14 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
         self._refresh_lock = threading.Lock()
         self._first_lock = threading.Lock()
         self._refreshing = False
+        # VIS-286: the model list a Chat page shows (id, name, weights), as of the last list that
+        # held it; `_away` while our engine is away (a restart), `_follow_until` the short reads
+        # after it came back
+        self._shown: tuple | None = None
+        self._shown_ours = False
+        self._facts_seen = False
+        self._away = False
+        self._follow_until = 0.0
         self._no_peek_until = 0.0
         self.live = LiveTail(self.engine, self._runs_on)
         self.stopping = threading.Event()
@@ -1380,6 +1390,14 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
                     self.close_idle_terminals()
                 except Exception as exc:                            # noqa: BLE001
                     self.log(f"[tick] terminals {type(exc).__name__}")
+                # VIS-286: while a page listens on the global stream, the model list is read as
+                # its TTL says, so an idle page hears an engine switch (`models.changed`); never
+                # the first read, which waits for the engine
+                if len(self.gfan) and self._caps is not None:
+                    try:
+                        self._refresh()
+                    except Exception as exc:                        # noqa: BLE001
+                        self.log(f"[tick] caps {type(exc).__name__}")
             for conv in convs:
                 run = conv.run
                 try:
@@ -1614,8 +1632,11 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
                     self._refill()
             return
         with self._refresh_lock:
-            fresh = time.monotonic() - self._caps[0] < (
-                CAPS_TTL_S if self._caps[1].get("models") else 3.0)
+            # no model, or our engine away or just back (VIS-286: it restarts, perhaps with
+            # another model): ask again soon
+            short = not self._caps[1].get("models") or self._away or \
+                time.monotonic() < self._follow_until
+            fresh = time.monotonic() - self._caps[0] < (CAPS_SHORT_S if short else CAPS_TTL_S)
             if fresh or self._refreshing:
                 return
             self._refreshing = True
@@ -1631,8 +1652,66 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
             self._caps = (time.monotonic(), self._build_caps(f))
             if self.slots.follow(engine_lanes(f)):      # SRV-707: as many runs as engine lanes
                 self.log(f"[chatd] run slots follow the engine: {self.slots.n}")
+            try:
+                self._follow_models(self._caps[1], f)
+            except Exception as exc:                                # noqa: BLE001
+                self.log(f"[chatd] models.changed {type(exc).__name__}")
         finally:
             self._refreshing = False
+
+    def _follow_models(self, caps: dict, facts: dict) -> None:
+        """VIS-286: an open Chat page names the model from /capabilities, which it reads when it
+        starts. When the list it shows (each model's id, name and weights) changes, an engine
+        switch, the global stream says `models.changed` and the page reads it again. The caps
+        hold the new list before the event goes out.
+
+        An engine that is away changes nothing: the page keeps the name it shows until the
+        engine answers again, with the same model (no event) or another one. Away is our
+        engine's model missing from a list that held it (chatd on the engine's host: the list
+        fails), or facts that answered before and answer none now (behind a controller, whose
+        list keeps the last card of an engine that is down, chatengine.py answers no facts).
+        For CAPS_FOLLOW_S after it came back the list is read every CAPS_SHORT_S, since the
+        controller takes the new card at its next health check (15 s, proxy/health.py)."""
+        models = caps.get("models") or []
+        shown = tuple((m["id"], m["name"], m.get("weights") or "") for m in models)
+        ours = any(m.get("backend") == "engine" for m in models)
+        up = bool(facts)                        # {}: our engine does not answer, or there is none
+        if self._shown is None:                 # the first list: the page reads this one
+            self._shown, self._shown_ours, self._facts_seen = shown, ours, up
+            return
+        was = self._away
+        self._away = (self._shown_ours and not ours) or (self._facts_seen and not up)
+        self._facts_seen = self._facts_seen or up
+        if was and not self._away:
+            self._follow_until = time.monotonic() + CAPS_FOLLOW_S
+        if self._away or shown == self._shown:
+            return
+        self._shown, self._shown_ours = shown, ours
+        self.log(f"[chatd] the engine's models changed: {', '.join(m['name'] for m in models)}")
+        self.emit_global({"type": "models.changed",
+                          "models": [{"id": m["id"], "name": m["name"]} for m in models]})
+        # on a thread of its own: this runs inside a refill, which a request may wait for while it
+        # holds a chat's lock
+        threading.Thread(target=self._recontext_open, name="chatd-recontext", daemon=True).start()
+
+    def _recontext_open(self) -> None:
+        """VIS-286: after `models.changed`, each open chat's Context panel names the new model's
+        weights, profile, drafter and window (`context.changed`, as a settings change sends it).
+        A running chat's tick does it itself, with the run's figures."""
+        with self.convs_lock:
+            convs = [c for c in self.convs.values() if len(c.fan) and c.parent_id is None]
+        for conv in convs:
+            try:
+                with conv.lock:
+                    if conv.context is None or (conv.run is not None and conv.run.active):
+                        continue
+                    row = self._row(conv.id)
+                    settings = {**DEFAULT_SETTINGS, **json.loads(row["settings"])}
+                    branch, _ = self._branch(conv, row["head_id"])
+                    conv.context = self._context(conv, settings, branch)
+                    self._send_context(conv, force=True)
+            except Exception as exc:                                # noqa: BLE001
+                self.log(f"[chatd] context after models.changed {conv.id} {type(exc).__name__}")
 
     def capabilities(self, *, password_set: bool = False, signed_in: bool = True) -> dict:
         """`GET /capabilities` (also the dashboard's probe)."""

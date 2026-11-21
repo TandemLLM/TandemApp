@@ -937,6 +937,199 @@ def test_the_global_stream():
         c.close()
 
 
+def _types_for(g, seconds: float) -> list[str]:
+    """The event types the global stream sends within `seconds`."""
+    import queue
+    out, t0 = [], time.monotonic()
+    while time.monotonic() - t0 < seconds:
+        try:
+            f = g.frames.get(timeout=0.1)
+        except queue.Empty:
+            continue
+        if f is None:
+            break
+        out.append(f[1])
+    return out
+
+
+def _engine_card(label: str, pack: str) -> dict:
+    return {"tandem": {"backend": "engine", "label": label, "pack": pack}}
+
+
+def _switch_rig(**cards):
+    """A chatd in front of a fake engine with these cards, chatd's caps cache at 0.2 s, and a
+    listener on the global stream. `looked()`: through the gateway, the controller's health check
+    (every 15 s for a local backend, proxy/health.py), which is where it takes the engine's card."""
+    import chatd.service as svc_mod
+    from chatd_util import SseReader
+    srv, port = fake_backend.start(models=list(cards))
+    srv.fake.cards.update(cards)
+    saved = svc_mod.CAPS_TTL_S, svc_mod.CAPS_SHORT_S
+    svc_mod.CAPS_TTL_S = svc_mod.CAPS_SHORT_S = 0.2
+    c = Chat(fake=(srv, port))
+    first = c.ok("GET", "/capabilities")
+    g = SseReader(c.port, "/v1/chat-app/events")
+    g.until(lambda f: f[1] == "current")
+
+    def looked():
+        if c.gateway is not None:
+            c.gateway.px.sync()
+
+    def close():
+        svc_mod.CAPS_TTL_S, svc_mod.CAPS_SHORT_S = saved
+        g.close()
+        c.close()
+        srv.shutdown()
+    return srv, c, g, first, looked, close
+
+
+def test_an_engine_switch_tells_the_global_stream():
+    """VIS-286: an open Chat page kept "Qwen Flash-Next" after the engine switched to Hy4-flash
+    (ledger 2026-11-20 14:05Z); the page read /capabilities only when it started. While a page
+    listens on the global stream, chatd reads the engine's list as its cache allows, with nobody
+    asking /capabilities, and says `models.changed` when what the picker shows changed: here the
+    same id with another label and pack, as on the box. /capabilities answers the new list by
+    then. A list that did not change says nothing."""
+    srv, c, g, first, looked, close = _switch_rig(**{"fake-a": _engine_card("Qwen Flash-Next",
+                                                                            "flashnext-3.05")})
+    ev = None
+    try:
+        assert [m["name"] for m in first["models"]] == ["Qwen Flash-Next"], first["models"]
+        cid = c.new()                                  # an open chat: its Context panel
+        assert c.snap(cid)["context"]["model"]["weights"] == "flashnext-3.05"
+        ev = c.events(cid)
+        looked()
+        assert "models.changed" not in _types_for(g, 1.5)          # nothing changed
+        srv.fake.cards["fake-a"] = _engine_card("Hy4-flash", "hy4-3.56")
+        looked()
+        f = g.until(lambda f: f[1] == "models.changed", 10)[-1]
+        assert json.loads(f[2])["models"] == [{"id": "fake-a", "name": "Hy4-flash"}], f
+        caps = c.ok("GET", "/capabilities")
+        assert (caps["models"][0]["name"], caps["models"][0]["weights"]) == ("Hy4-flash",
+                                                                          "hy4-3.56"), caps
+        assert any("the engine's models changed: Hy4-flash" in ln for ln in c.lines), c.lines
+        # the open chat's Context panel names the new weights too, before its idle resend
+        ev.until(lambda f: f[1] == "context.changed" and
+                 json.loads(f[2])["context"]["model"]["weights"] == "hy4-3.56", 5)
+        assert c.snap(cid)["context"]["model"]["weights"] == "hy4-3.56"
+        assert "models.changed" not in _types_for(g, 1.5)          # once
+    finally:
+        if ev is not None:
+            ev.close()
+        close()
+
+
+def test_an_engine_that_is_away_says_nothing_until_it_serves_another_model():
+    """VIS-286: an engine that restarts is away for a while: no model, or the cloud models alone
+    in the list. The page keeps the name it shows: no event while it is away, none when it comes
+    back with the same model, one when it comes back with another model under another id."""
+    srv, c, g, first, looked, close = _switch_rig(**{
+        "fake-a": _engine_card("Qwen Flash-Next", "flashnext-3.05"),
+        "fake-cloud": {"tandem": {"kind": "deepseek", "cloud": True}}})
+    try:
+        srv.fake.models = []
+        time.sleep(1.5)
+        srv.fake.models = ["fake-cloud"]
+        time.sleep(1.5)
+        srv.fake.models = ["fake-a", "fake-cloud"]
+        assert "models.changed" not in _types_for(g, 2.0)
+        assert c.ok("GET", "/capabilities")["models"][0]["name"] == "Qwen Flash-Next"
+        srv.fake.models = ["fake-cloud"]
+        time.sleep(1.5)
+        srv.fake.cards["fake-b"] = _engine_card("Hy4-flash", "hy4-3.56")
+        srv.fake.models = ["fake-b", "fake-cloud"]
+        got = g.until(lambda f: f[1] == "models.changed", 10)
+        assert [m["name"] for m in json.loads(got[-1][2])["models"]] == [
+            "Hy4-flash", "fake-cloud (cloud)"], got
+        assert "models.changed" not in _types_for(g, 1.5)          # once
+    finally:
+        close()
+
+
+def test_an_engine_behind_a_controller_is_away_while_its_facts_are_gone():
+    """VIS-286: behind a controller the list keeps the last card of an engine that is down, and
+    the chat engine's facts answer none (proxy/chatengine.py: /v1/dashboard/system 502, /health
+    only {"status"}). chatd reads that as away: no event, the short reads. For CAPS_FOLLOW_S after
+    the facts are back the reads stay short, so the card the controller takes at its next health
+    check reaches the page within CAPS_SHORT_S. A box whose facts never answered (no engine of
+    ours) is never away for their lack."""
+    import chatd.service as svc_mod
+    c = Chat()
+    try:
+        svc = c.svc
+        sent: list = []
+        svc.emit_global = sent.append
+        refills: list = []
+        svc._refill = lambda: refills.append(1)
+
+        def lst(name, weights):
+            return {"models": [{"id": "TandemLLM", "name": name, "weights": weights,
+                                "backend": "engine"}]}
+        facts = {"engine": {"max_len": 262144}}
+        old, new = lst("Qwen Flash-Next", "flashnext-3.05"), lst("Hy4-flash", "hy4-3.56")
+        svc._shown = None
+        svc._follow_models(old, facts)
+        svc._follow_models(old, {})                    # down: the controller still lists the card
+        assert svc._away and not sent
+
+        def ttl_says_refill(age: float) -> bool:
+            n = len(refills)
+            svc._caps, svc._refreshing = (time.monotonic() - age, old), False
+            svc._refresh(wait=True)
+            return len(refills) > n
+        assert ttl_says_refill(svc_mod.CAPS_SHORT_S + 1)               # away: the short reads
+        svc._follow_models(old, facts)                 # back; the controller has the old card yet
+        assert not svc._away and not sent
+        assert svc._follow_until - time.monotonic() > svc_mod.CAPS_FOLLOW_S - 5
+        assert ttl_says_refill(svc_mod.CAPS_SHORT_S + 1)               # just back: still short
+        svc._follow_models(new, facts)                 # its next health check: the new card
+        assert [e["models"] for e in sent] == [[{"id": "TandemLLM", "name": "Hy4-flash"}]], sent
+        svc._follow_until = 0.0
+        assert not ttl_says_refill(svc_mod.CAPS_SHORT_S + 1)           # settled: the 30 s cache
+        assert ttl_says_refill(svc_mod.CAPS_TTL_S + 1)
+        # no facts ever (cloud models alone): a change of the list is told as any other
+        svc._shown, sent[:] = None, []
+        cloud = {"models": [{"id": "ds", "name": "DeepSeek (cloud)", "backend": "cloud"}]}
+        svc._follow_models(cloud, {})
+        svc._follow_models({"models": cloud["models"] + [{"id": "ds2", "name": "Two (cloud)",
+                                                          "backend": "cloud"}]}, {})
+        assert not svc._away and len(sent) == 1
+    finally:
+        c.close()
+
+
+def test_the_model_list_is_read_only_while_a_page_listens():
+    """VIS-286: the ticker reads the engine's list only while the global stream has a listener, and
+    a box with no engine of ours (cloud models alone) tells a change of its list as any other."""
+    import chatd.service as svc_mod
+    from chatd_util import SseReader
+    srv, port = fake_backend.start(models=["fake-cloud"])
+    srv.fake.cards["fake-cloud"] = {"tandem": {"kind": "deepseek", "cloud": True}}
+    ttl = svc_mod.CAPS_TTL_S
+    svc_mod.CAPS_TTL_S = 0.2
+    c = Chat(fake=(srv, port))
+    g = None
+    try:
+        c.ok("GET", "/capabilities")
+        reads = lambda: srv.fake.seen.get("/v1/models", 0)  # noqa: E731
+        n = reads()
+        time.sleep(2.0)                                            # no listener: no reads
+        assert reads() == n, (n, reads())
+        g = SseReader(c.port, "/v1/chat-app/events")
+        g.until(lambda f: f[1] == "current")
+        c.wait(lambda: reads() > n, 5)                             # a listener: the ticker reads
+        srv.fake.cards["fake-cloud2"] = {"tandem": {"kind": "deepseek", "cloud": True}}
+        srv.fake.models = ["fake-cloud", "fake-cloud2"]
+        f = g.until(lambda f: f[1] == "models.changed", 10)[-1]
+        assert [m["id"] for m in json.loads(f[2])["models"]] == ["fake-cloud", "fake-cloud2"]
+    finally:
+        svc_mod.CAPS_TTL_S = ttl
+        if g is not None:
+            g.close()
+        c.close()
+        srv.shutdown()
+
+
 def test_two_runs_at_most_the_third_waits():
     c = Chat(max_runs=2)
     try:

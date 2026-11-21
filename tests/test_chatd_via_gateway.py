@@ -18,7 +18,13 @@ chatd_util.GATEWAY.on = True
 import test_chatd as suite  # noqa: E402
 
 #: test -> why it watches the engine itself, not chatd through the gateway
-DIRECT_ONLY: dict[str, str] = {}
+DIRECT_ONLY: dict[str, str] = {
+    "test_an_engine_that_is_away_says_nothing_until_it_serves_another_model":
+        "the controller lists a backend's last card while it is down and takes no new id of a "
+        "TandemLLM backend by itself (proxy/health.py), so the engine is never away for chatd",
+    "test_the_model_list_is_read_only_while_a_page_listens":
+        "it counts chatd's reads at the fake engine, which the controller's own poller reads too",
+}
 
 
 def main() -> None:

@@ -266,8 +266,15 @@ export class QseChat extends LightElement {
     active: () => (this.conv?.ui.active ? `chat:${this.conv.ui.active}` : null),
   };
 
-  /** the list-level stream: a run ended or asks somewhere; notify this device, refresh the list */
+  /** the list-level stream: a run ended or asks somewhere; notify this device, refresh the list.
+   *  VIS-286: `models.changed`, the engine switched models: the composer names the model that
+   *  answers now (chatd's /capabilities holds the new list before it sends the event) */
   private async onGlobal(ev: { type: string; conversation_id?: string; status?: string }): Promise<void> {
+    if (ev.type === 'models.changed') {
+      const run = this.boots.current();
+      await this.loadCaps(run);
+      return;
+    }
     const id = ev.conversation_id;
     const kind = notifyKind(ev);
     if (id && kind) {
