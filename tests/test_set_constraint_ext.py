@@ -166,7 +166,10 @@ def test_the_host_carries_it_out():
         with open(os.path.join(ROOT, "contracts", "engine-api-v1", "PIN")) as f:
             pin = dict(line.split(" ", 1) for line in f.read().splitlines()
                        if line and not line.startswith("#"))
-        assert pin["ext_api"].strip() == engine_ext.EXT_API, pin
+        # the pinned interface (3.3 since ENG-476) takes the minor this extension speaks: the same major, a
+        # minor at or below; TandemApp speaks 3.2 so that a 3.2 engine still starts it
+        have, want = (tuple(int(x) for x in v.split(".")) for v in (pin["ext_api"].strip(), engine_ext.EXT_API))
+        assert have[0] == want[0] and want[1] <= have[1], pin
         return "applied, refused for the request's own, both outcomes at the supervisor"
     return _with_rule(check)
 

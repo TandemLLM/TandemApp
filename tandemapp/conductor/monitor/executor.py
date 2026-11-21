@@ -362,6 +362,31 @@ class Supervisor:
     def watches_blocks(self) -> bool:
         return bool(self._at["SP1"]) or self.think_budget is not None
 
+    @property
+    def close_counts(self) -> tuple:
+        """engine-ext-v1 3.3 (supervisor field `close_counts`): the reasoning counts at which SP1
+        closes for the count alone, as this request knows them now: each SP1 task in act whose rule
+        names its count (`tier0.register(counts=)`, D2's backstop at min(cap, max_tokens -
+        reserve)), and the SET_THINK_BUDGET cap (routed or SP4's) until it has closed. The engine
+        reads it after the request's budget is built and after each SP1 verdict and stops a drafted
+        block at each count, as the plain step does; an engine before 3.3 does not read it. Empty
+        unless the mode is on (shadow closes nothing)."""
+        if self.mode != "on":
+            return ()
+        out: set[int] = set()
+        for task in self._at["SP1"]:
+            rule = tier0.RULES.get(task.rule)
+            if rule is None or rule.counts is None or self._effective(task) != "act":
+                continue
+            try:
+                got = rule.counts(task, self) or ()
+            except Exception:                                      # noqa: BLE001
+                continue
+            out.update(int(c) for c in got if isinstance(c, int) and not isinstance(c, bool) and c > 0)
+        if self._budget is not None and self.think_budget:
+            out.add(int(self.think_budget))
+        return tuple(sorted(out))
+
     # ------------------------------------------------------------ the safe points
     def at_request(self, ev: RequestEvent) -> list[Action]:
         """SP4. The actions to apply to the prompt before it is prefilled."""

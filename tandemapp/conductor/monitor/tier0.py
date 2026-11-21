@@ -28,16 +28,21 @@ class Rule:
     params: dict                  # JSON Schema properties of the task's parameters
     required: tuple
     doc: str
+    # engine-ext-v1 3.3: (task, sup) -> the reasoning counts at which this rule closes at SP1 for the
+    # count alone, so the engine stops a drafted block there (Supervisor.close_counts); None: none
+    counts: Callable | None = None
 
 
 RULES: dict[str, Rule] = {}
 
 
-def register(name: str, safe_point: str, params: dict, required: tuple = (), doc: str = ""):
-    """Add a rule to the registry; the policy schema picks it up."""
+def register(name: str, safe_point: str, params: dict, required: tuple = (), doc: str = "",
+             counts: Callable | None = None):
+    """Add a rule to the registry; the policy schema picks it up. `counts`: a rule that closes at a
+    reasoning count names it here, `(task, sup) -> tuple` (engine-ext-v1 3.3, close_counts)."""
     def deco(fn):
         RULES[name] = Rule(name, safe_point, fn, params, tuple(required),
-                           doc or next(iter((fn.__doc__ or "").strip().splitlines()), ""))
+                           doc or next(iter((fn.__doc__ or "").strip().splitlines()), ""), counts)
         return fn
     return deco
 
@@ -138,14 +143,24 @@ def reasoning_loop(ev, task, sup):
     return None
 
 
+def _backstop_limit(task, sup) -> int:
+    """D2's count: min(cap, max_tokens - reserve); 0 or less is none."""
+    return min(task["cap"], sup.req.max_tokens - task["reserve"])
+
+
+def _backstop_counts(task, sup) -> tuple:
+    limit = _backstop_limit(task, sup)
+    return (limit,) if limit > 0 else ()
+
+
 @register("reasoning_backstop", "SP1",
           params={"close": _CLOSE,
                   "cap": dict(_POS, description="the most reasoning tokens a request may write"),
                   "reserve": dict(_POS, description="tokens of max_tokens kept for the answer")},
-          required=("close", "cap", "reserve"))
+          required=("close", "cap", "reserve"), counts=_backstop_counts)
 def reasoning_backstop(ev, task, sup):
     """D2: close the reasoning at min(cap, max_tokens - reserve), so an answer has room."""
-    limit = min(task["cap"], sup.req.max_tokens - task["reserve"])
+    limit = _backstop_limit(task, sup)
     if ev.inside and limit > 0 and ev.reasoning_tokens >= limit:
         return Action(CLOSE_REASONING, reason=f"backstop({limit})", text=task["close"],
                       detail={"at": ev.reasoning_tokens})

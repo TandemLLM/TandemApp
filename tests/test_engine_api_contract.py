@@ -773,7 +773,9 @@ def test_additive_1_5():
         pin = dict(ln.split(None, 1) for ln in f.read().splitlines() if ln and not ln.startswith("#"))
     # the 1.5 copy is frozen at the extension of its day; the current example names the pinned one
     (x,) = _ex("health.example.json")["extensions"]
-    assert x["name"] == "tandemapp" and x["ext_api"] == pin["ext_api"].strip(), (x, pin)
+    # ... TandemApp's extension, which speaks a minor the pinned interface takes (3.2 under 3.3, ENG-476)
+    have, want = (tuple(int(v) for v in s.split(".")) for s in (pin["ext_api"].strip(), x["ext_api"]))
+    assert x["name"] == "tandemapp" and have[0] == want[0] and want[1] <= have[1], (x, pin)
     return f"1.4 answers valid, {len(now)} routes, {len(g9)} in group 9, the dashboard reads " \
            f"{len(new_calls)} engine screen paths, extensions names tandemapp {x['ext_api']}"
 
