@@ -13,7 +13,7 @@ import type { Attachment, Capabilities, ChatSettings, EffortChoice, ModelInfo, P
 import { defaultEffort, effortsFor, effortWord, nearestEffort, promptArgs, localId, toolLabel } from './types';
 import { modeDesc, modeOf, modeWord, PERMISSION_MODES } from './permission';
 import { chatProvider, providerWord } from './websearch';
-import { attachmentWords, effectiveVisionHelper, pickVisionModel, shortFileName } from './context-words';
+import { attachmentWords, effectiveChatTools, effectiveVisionHelper, pickVisionModel, shortFileName } from './context-words';
 import { AGENTS_HINT, agentsAsk } from './tasks';
 import { onFleet, type FleetState } from '../lib/fleet-state';
 import { deploymentOf, isFleet } from '../lib/where';
@@ -63,11 +63,13 @@ export class QseChatComposer extends LightElement {
     super.connectedCallback();
     this.text = this.draft;
     document.addEventListener('click', this.onDocClick);
+    document.addEventListener('keydown', this.onDocKey);
     this.mqPhone?.addEventListener('change', this.onMedia);
     this.offFleet = onFleet((f) => (this.fleet = f));
   }
   disconnectedCallback(): void {
     document.removeEventListener('click', this.onDocClick);
+    document.removeEventListener('keydown', this.onDocKey);
     this.mqPhone?.removeEventListener('change', this.onMedia);
     this.offFleet?.();
     super.disconnectedCallback();
@@ -87,6 +89,9 @@ export class QseChatComposer extends LightElement {
 
   private onDocClick = (e: Event) => {
     if (this.pop !== 'none' && !(e.target as HTMLElement).closest('.ch-pop, .ch-pill')) this.pop = 'none';
+  };
+  private onDocKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && this.pop !== 'none') this.pop = 'none';
   };
 
   private fire(name: string, detail: unknown = {}): void {
@@ -278,6 +283,7 @@ export class QseChatComposer extends LightElement {
   private removeFile(id: string): void {
     this.files = this.files.filter((x) => x.id !== id);
     this.blobs.delete(id);
+    this.uploading?.delete(id);
   }
 
   private onPaste(e: ClipboardEvent): void {
@@ -298,7 +304,8 @@ export class QseChatComposer extends LightElement {
     const helperModel = effectiveVisionHelper(caps, s, model, this.tools);
     const bestVision = noVision ? pickVisionModel(caps?.models, model?.id) : null;
     const visionBanner = noVision && !helperModel && this.files.some((a) => a.kind === 'image');
-    const toolsOn = s ? s.tools.length : 0;
+    const activeTools = effectiveChatTools(s, this.tools);
+    const toolsOn = s ? activeTools.length : 0;
     const mcpOn = s ? s.mcp.length : 0;
     return html`<form class="ch-composer ${this.dragging ? 'is-drag' : ''} ${this.running ? 'is-running' : ''}" @submit=${(e: Event) => (e.preventDefault(), this.send())}
       @dragover=${(e: DragEvent) => (e.preventDefault(), (this.dragging = true))} @dragleave=${(e: DragEvent) => {
@@ -337,7 +344,7 @@ export class QseChatComposer extends LightElement {
             <button type="button" class="ch-pill ch-pill-effort" aria-haspopup="menu" aria-expanded=${this.pop === 'effort'} @click=${() => (this.pop = this.pop === 'effort' ? 'none' : 'effort')} title="thinking effort">${effortPill(s?.thinking === false ? 'no thinking' : effortWord(nearestEffort(s?.effort ?? defaultEffort(caps?.defaults), model?.backend !== 'engine' ? model?.capabilities?.effort_levels : null)))}</button>
             ${this.pop === 'effort' && s ? this.renderEffortPop(s, model) : nothing}
           </span>
-          <span class="ch-pillwrap">
+          <span class="ch-pillwrap ch-pillwrap-wide">
             <button type="button" class="ch-pill" aria-haspopup="menu" aria-expanded=${this.pop === 'tools'} @click=${() => (this.pop = this.pop === 'tools' ? 'none' : 'tools')} title="tools, skills and MCP servers"><span class="ch-pill-main">${toolsOn} tool${toolsOn === 1 ? '' : 's'}</span>${mcpOn ? html`<span class="ch-pill-sub">${mcpOn} MCP</span>` : nothing}</button>
             ${this.pop === 'tools' && s ? this.renderToolsPop(s) : nothing}
           </span>
@@ -439,11 +446,17 @@ export class QseChatComposer extends LightElement {
     const vhAutoName = this.caps?.vision_helper?.auto ? (allModels.find((m) => m.id === this.caps?.vision_helper?.auto)?.name ?? this.caps?.vision_helper?.auto) : null;
     const vhDefLabel = vhDef === 'off' ? 'off' : vhDef === 'auto' ? (vhAutoName ? `auto: ${shortModelName(vhAutoName)}` : 'auto') : shortModelName(allModels.find((m) => m.id === vhDef)?.name ?? vhDef);
     const vhMissing = !!vhCur && vhCur !== 'auto' && vhCur !== 'off' && !visionModels.some((m) => m.id === vhCur);
-    const toggle = (id: string) => this.patch({ tools: s.tools.includes(id) ? s.tools.filter((x) => x !== id) : [...s.tools, id] });
+    const activeTools = effectiveChatTools(s, this.tools);
+    const toggle = (id: string) => {
+      const next = activeTools.includes(id) ? activeTools.filter((x) => x !== id) : [...activeTools, id];
+      const off = new Set(s.tools_off ?? []);
+      if (id === 'inspect_image') next.includes(id) ? off.delete(id) : off.add(id);
+      this.patch({ tools: next, tools_off: [...off] });
+    };
     const toggleMcp = (id: string) => this.patch({ mcp: s.mcp.includes(id) ? s.mcp.filter((x) => x !== id) : [...s.mcp, id] });
     return html`<div class="ch-pop ch-pop-wide" role="menu">
       <div class="ch-pop-group"><div class="ch-pop-title">Tools in this chat</div>
-        ${builtin.map((t) => html`<label class="ch-pop-check" data-pop-tool=${t.id}><input type="checkbox" .checked=${s.tools.includes(t.id)} @change=${() => toggle(t.id)} /><code>${toolLabel(t.name)}</code>${t.id === 'web_search' ? this.renderSearchWord(s) : html`<span class="ch-pop-desc">${t.description}</span>`}<span class="ch-policy">${s.policies[t.id] ?? t.policy}</span></label>`)}
+        ${builtin.map((t) => html`<label class="ch-pop-check" data-pop-tool=${t.id}><input type="checkbox" .checked=${activeTools.includes(t.id)} @change=${() => toggle(t.id)} /><code>${toolLabel(t.name)}</code>${t.id === 'web_search' ? this.renderSearchWord(s) : html`<span class="ch-pop-desc">${t.description}</span>`}<span class="ch-policy">${s.policies[t.id] ?? t.policy}</span></label>`)}
       </div>
       <div class="ch-pop-group"><div class="ch-pop-title">Checks</div>
         <label class="ch-pop-check" data-pop-verify><input type="checkbox" .checked=${s.verify !== false} @change=${() => this.patch({ verify: s.verify === false })} /><code>verify apps</code><span class="ch-pop-desc">a run that builds or changes a page or app loads it in a browser before it ends, and the model reads what the check found</span></label>

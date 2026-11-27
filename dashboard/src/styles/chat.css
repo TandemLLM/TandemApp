@@ -751,7 +751,7 @@ qse-chat-thread {
 }
 .ch-attachments-draft {
   justify-content: flex-start;
-  margin-bottom: 6px;
+  margin: 0;
 }
 .ch-chip {
   display: inline-flex;
@@ -762,7 +762,7 @@ qse-chat-thread {
   border-radius: 8px;
   background: var(--bg-2);
   font-size: var(--fs-xs);
-  max-width: 280px;
+  max-width: min(340px, 100%);
   min-width: 0;
 }
 .ch-chip.is-unseen {
@@ -792,6 +792,8 @@ qse-chat-thread {
   flex: none;
   white-space: nowrap;
   color: var(--ink-3);
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
 }
 .ch-chip-via {
   flex: none;
@@ -1903,12 +1905,17 @@ qse-chat-thread {
 
 /* ---- the composer ----------------------------------------------------------------------------- */
 qse-chat-composer {
+  display: block;
   flex: none;
+  min-width: 0;
+  max-width: 100%;
   padding: 6px 24px 16px;
 }
 .ch-composer {
   position: relative;
-  max-width: var(--ch-measure);
+  width: 100%;
+  max-width: min(var(--ch-measure), 100%);
+  min-width: 0;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -1919,6 +1926,16 @@ qse-chat-composer {
   border-radius: var(--ch-r-lg);
   box-shadow: 0 10px 30px -18px rgba(0, 0, 0, 0.55);
   transition: border-color 0.12s, box-shadow 0.12s;
+}
+.ch-composer-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.ch-composer-head .ch-agents-note {
+  margin: 0;
 }
 .ch-composer:focus-within {
   border-color: color-mix(in srgb, var(--cobalt) 70%, transparent);
@@ -1933,6 +1950,7 @@ qse-chat-composer {
 }
 .ch-composer textarea {
   width: 100%;
+  min-width: 0;
   resize: none;
   background: transparent;
   border: 0;
@@ -1974,6 +1992,11 @@ qse-chat-composer {
 }
 .ch-pillwrap {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+.ch-pillwrap-wide {
+  position: static;
 }
 .ch-pill {
   display: inline-flex;
@@ -2025,7 +2048,10 @@ qse-chat-composer {
   text-align: left;
 }
 .ch-pop-wide {
-  min-width: 340px;
+  left: 0;
+  right: 0;
+  min-width: 0;
+  max-width: none;
 }
 .ch-pop-group + .ch-pop-group {
   border-top: 1px solid var(--rule);
@@ -3593,7 +3619,8 @@ qse-chat-context {
   .ch-pills {
     grid-area: pills;
     flex-wrap: nowrap;
-    gap: 4px;
+    gap: 3px;
+    max-width: 100%;
     padding: 2px 0 1px;
   }
   .ch-pillwrap {
@@ -3604,11 +3631,11 @@ qse-chat-context {
   /* the model's pill gives way: its name ends in an ellipsis so the other values stay whole */
   .ch-pillwrap:first-child {
     flex: 0 1 auto;
-    min-width: 64px;
+    min-width: 48px;
   }
   .ch-pill {
     flex: none;
-    padding: 4px 7px;
+    padding: 4px 6px;
   }
   /* the value alone on a phone (the profile, the MCP count and "reads only" wait in the popover),
      so the pills stand in one row at 390 px; "effort" stays, "auto" alone would read as the
@@ -3756,7 +3783,7 @@ qse-chat-context {
   white-space: nowrap;
 }
 .ch-attach-warn {
-  margin: 0 0 6px;
+  margin: 0;
   overflow-wrap: anywhere;
 }
 .ch-vision-banner {
@@ -3764,15 +3791,25 @@ qse-chat-context {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
-  margin: 0 0 6px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
   padding: 5px 8px;
   border: 1px solid color-mix(in srgb, var(--warn, #d99b26) 45%, transparent);
   border-radius: var(--ch-r-sm);
   background: color-mix(in srgb, var(--warn, #d99b26) 10%, transparent);
   color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.ch-vision-banner > span {
+  min-width: 0;
+  max-width: 100%;
 }
 .ch-vision-switch {
   padding: 2px 8px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ch-vh-select {
   width: 100%;

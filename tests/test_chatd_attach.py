@@ -277,6 +277,32 @@ def test_inspect_image_vision_helper_end_to_end():
         vis_tools = [t.name for t in c.svc.tools_for(c.svc.settings_of(cid), c.svc.model_info("vlm-local"), cid)]
         assert "inspect_image" not in vis_tools
 
+        # Pre-existing chats stored before inspect_image existed inherit inspect_image, while explicit
+        # per-chat tool opt-out (unchecking inspect_image in PATCH /settings) persists in tools_off
+        legacy_tools = ["bash", "read_file", "write_file", "edit_file", "glob", "grep",
+                        "web_search", "web_fetch", "render_page", "present", "library_search",
+                        "library_read", "todo_write"]
+        c.svc.store.run(
+            "INSERT INTO conversations (id, title, created, updated, model, settings, ui) "
+            "VALUES (?, 'New chat', 1, 1, 'hy4-text', ?, '{}')",
+            ("01LEGACY", json.dumps({"model": "hy4-text", "tools": legacy_tools,
+                                     "permission_mode": "yolo", "agents": True})),
+        )
+        legacy_snap = c.ok("GET", "/conversations/01LEGACY")
+        assert "inspect_image" in legacy_snap["settings"]["tools"]
+        assert any(t.name == "inspect_image"
+                   for t in c.svc.tools_for(c.svc.settings_of("01LEGACY"), info, "01LEGACY"))
+        opted_out = c.ok("PATCH", "/conversations/01LEGACY/settings", {"tools": legacy_tools})
+        assert "inspect_image" not in opted_out["tools"]
+        assert "inspect_image" in opted_out["tools_off"]
+        assert "inspect_image" not in c.ok("GET", "/conversations/01LEGACY")["settings"]["tools"]
+        assert not any(t.name == "inspect_image"
+                       for t in c.svc.tools_for(c.svc.settings_of("01LEGACY"), info, "01LEGACY"))
+        re_enabled = c.ok("PATCH", "/conversations/01LEGACY/settings",
+                          {"tools": [*legacy_tools, "inspect_image"]})
+        assert "inspect_image" in re_enabled["tools"]
+        assert "inspect_image" not in re_enabled["tools_off"]
+
         # Default patch updates global vision_helper default & rejects empty default
         d_after = c.ok("PATCH", "/defaults", {"vision_helper": "cloud-vision"})
         assert d_after["vision_helper"] is None

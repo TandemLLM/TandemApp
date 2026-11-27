@@ -153,6 +153,17 @@ export function pickVisionModel(models: ModelInfo[] | undefined, excludeId?: str
   return [...list].sort((a, b) => score(a) - score(b))[0];
 }
 
+/** active tool ids for a chat, inheriting inspect_image on pre-existing non-empty tool lists unless opted out */
+export function effectiveChatTools(
+  s: Pick<ChatSettings, 'tools' | 'tools_off'> | null | undefined,
+  tools?: { id: string; enabled: boolean }[],
+): string[] {
+  const list = s?.tools ?? [];
+  if (!list.length || list.includes('inspect_image') || s?.tools_off?.includes('inspect_image')) return list;
+  const ti = tools?.find((t) => t.id === 'inspect_image');
+  return !ti || ti.enabled ? [...list, 'inspect_image'] : list;
+}
+
 /** active vision helper model for a non-vision chat, or null when off / disabled / unnecessary */
 export function effectiveVisionHelper(
   caps: Capabilities | null | undefined,
@@ -162,10 +173,12 @@ export function effectiveVisionHelper(
 ): ModelInfo | null {
   if (activeModel?.capabilities?.vision !== false) return null;
   if (activeModel?.capabilities?.tools === false) return null;
-  if (s && !s.tools?.length) return null;
+  const cTools = effectiveChatTools(s, tools);
+  if (s && !cTools.length) return null;
   if (s?.policies?.inspect_image === 'never') return null;
   const ti = tools?.find((t) => t.id === 'inspect_image');
-  if (ti && (!ti.enabled || (s?.policies?.[ti.id] ?? ti.policy) === 'never' || (s && !s.tools.includes(ti.id)))) return null;
+  if (ti && (!ti.enabled || (s?.policies?.[ti.id] ?? ti.policy) === 'never')) return null;
+  if (s && !cTools.includes('inspect_image')) return null;
   const choice = s?.vision_helper ?? caps?.vision_helper?.default ?? 'auto';
   if (choice === 'off') return null;
   const list = (caps?.models ?? []).filter((m) => m.capabilities?.vision && m.loaded !== false && m.id !== activeModel?.id);

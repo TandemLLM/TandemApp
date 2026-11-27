@@ -462,6 +462,8 @@ export interface ChatSettings {
   thinking: boolean;
   /** tool ids on for this chat */
   tools: string[];
+  /** built-in tools explicitly turned off in this chat (distinguishes opt-out from legacy chats) */
+  tools_off?: string[];
   /** package and skill ids pinned on for this chat */
   packages: string[];
   /** never injected in this chat */

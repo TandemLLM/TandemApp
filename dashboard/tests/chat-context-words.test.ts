@@ -1,7 +1,7 @@
 // The Context panel's words for a figure it has no value for (VIS-137): a value, or why there is
 // none, never a bare dash.
 import { describe, expect, it } from 'vitest';
-import { AFTER_TURN, NEXT_TURN, NOT_TRACKED, attachmentWords, effectiveVisionHelper, kvWords, partWords, pickVisionModel, residentWords, sandboxCallWords, sandboxWords, shortFileName, skillTokens, turnFigure } from '../src/chat/context-words';
+import { AFTER_TURN, NEXT_TURN, NOT_TRACKED, attachmentWords, effectiveChatTools, effectiveVisionHelper, kvWords, partWords, pickVisionModel, residentWords, sandboxCallWords, sandboxWords, shortFileName, skillTokens, turnFigure } from '../src/chat/context-words';
 import type { Attachment, Capabilities, ChatSettings, ContextReport, ModelInfo, SandboxStatus } from '../src/chat/types';
 
 describe('the Context panel says why a figure is missing', () => {
@@ -82,14 +82,19 @@ describe('shortFileName and vision helper selection', () => {
     expect(pickVisionModel(models.filter((m) => m.id !== 'local-vl'), 'TandemLLM')?.id).toBe('deepseek-flash');
   });
 
-  it('resolves effectiveVisionHelper from chat override, server default, model vision, and tool state', () => {
+  it('resolves effectiveVisionHelper from chat override, legacy tool lists, explicit opt-out, and tool state', () => {
     const tools = [{ id: 'inspect_image', enabled: true, policy: 'ask' }];
+    expect(effectiveChatTools({ tools: ['bash', 'read_file'] }, tools)).toEqual(['bash', 'read_file', 'inspect_image']);
+    expect(effectiveChatTools({ tools: ['bash', 'read_file'], tools_off: ['inspect_image'] }, tools)).toEqual(['bash', 'read_file']);
+    expect(effectiveChatTools({ tools: [] }, tools)).toEqual([]);
     expect(effectiveVisionHelper(caps, { tools: ['inspect_image'], vision_helper: null } as ChatSettings, models[0], tools)?.id).toBe('local-vl');
+    // pre-existing chats without inspect_image in saved settings.tools inherit it unless opted out
+    expect(effectiveVisionHelper(caps, { tools: ['bash', 'read_file'], vision_helper: null } as ChatSettings, models[0], tools)?.id).toBe('local-vl');
+    expect(effectiveVisionHelper(caps, { tools: ['bash'], tools_off: ['inspect_image'], vision_helper: null } as ChatSettings, models[0], tools)).toBeNull();
     expect(effectiveVisionHelper(caps, { tools: ['inspect_image'], vision_helper: 'deepseek-flash' } as ChatSettings, models[0], tools)?.id).toBe('deepseek-flash');
     expect(effectiveVisionHelper(caps, { tools: ['inspect_image'], vision_helper: 'off' } as ChatSettings, models[0], tools)).toBeNull();
     expect(effectiveVisionHelper(caps, { tools: ['inspect_image'], vision_helper: 'auto' } as ChatSettings, models[2], tools)).toBeNull();
     expect(effectiveVisionHelper(caps, { tools: [], vision_helper: null } as unknown as ChatSettings, models[0], tools)).toBeNull();
-    expect(effectiveVisionHelper(caps, { tools: ['bash'], vision_helper: null } as ChatSettings, models[0], tools)).toBeNull();
     expect(effectiveVisionHelper(caps, { tools: ['inspect_image'], policies: { inspect_image: 'never' }, vision_helper: null } as unknown as ChatSettings, models[0], tools)).toBeNull();
     expect(effectiveVisionHelper(caps, { tools: ['inspect_image'], vision_helper: null } as ChatSettings, models[0], [{ id: 'inspect_image', enabled: false, policy: 'ask' }])).toBeNull();
   });

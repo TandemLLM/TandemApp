@@ -59,7 +59,7 @@ from chatd.store import Store, dumps
 
 DEFAULT_SETTINGS = {
     "model": "", "profile": None, "effort": "auto", "thinking": True,
-    "tools": [], "packages": [], "packages_blocked": [], "packages_mode": "auto", "mcp": [],
+    "tools": [], "tools_off": [], "packages": [], "packages_blocked": [], "packages_mode": "auto", "mcp": [],
     "prompt_id": None, "policies": {}, "auto_accept_edits": False,
     # model calls a run may make before it stops for Continue: 50 ended the 2026-10-17 pagoda run
     # (15 files, one or two a call) while it was still fixing its first errors, before any check
@@ -350,11 +350,24 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
             roots[cid] = r["parent_id"] or cid
         return roots[cid]
 
+    def _load_settings(self, raw_json: str) -> dict:
+        """Deserialize stored settings and inherit `inspect_image` on pre-existing chats whose
+        non-empty `tools` list was saved before `inspect_image` existed (unless opted out in
+        `tools_off`)."""
+        raw = json.loads(raw_json)
+        s = {**DEFAULT_SETTINGS, **raw}
+        tools = list(s.get("tools") or [])
+        off = set(s.get("tools_off") or ())
+        if (tools and "inspect_image" not in tools and "inspect_image" not in off
+                and any(t.name == "inspect_image" for t in self.available_builtins())):
+            s["tools"] = [*tools, "inspect_image"]
+        return s
+
     def settings_of(self, cid: str) -> dict:
         """A conversation's settings with the defaults; a task conversation has none of its own:
         its chat's (the model, the permission mode, the tools, the sandbox network)."""
         row = self._row(self.root_cid(cid))
-        return {**DEFAULT_SETTINGS, **json.loads(row["settings"])}
+        return self._load_settings(row["settings"])
 
     def _network_mode(self, cid: str) -> str:
         r = self.store.one("SELECT settings FROM conversations WHERE id = ?", (self.root_cid(cid),))
@@ -581,7 +594,7 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
             branch, msgs = self._branch(conv, row["head_id"])
             kids = self._children(msgs)
             out = self._summary(conv, row, branch)
-            settings = {**DEFAULT_SETTINGS, **json.loads(row["settings"])}
+            settings = self._load_settings(row["settings"])
             run = conv.run.as_dict(viewer) if conv.run is not None and conv.run.active else None
             if conv.context is None:
                 conv.context = self._context(conv, settings, branch)
@@ -631,9 +644,12 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
 
     def create(self, body: dict, viewer: str | None = None) -> dict:
         caps = self.capabilities()
-        settings = {**caps["defaults"],
-                    **_clean_settings(self.preset_settings(body.get("preset_id"))),
-                    **_clean_settings(body.get("settings") or {})}
+        preset_s = _clean_settings(self.preset_settings(body.get("preset_id")))
+        body_s = _clean_settings(body.get("settings") or {})
+        settings = {**caps["defaults"], **preset_s, **body_s}
+        if ("tools" in preset_s or "tools" in body_s) and "tools_off" not in body_s:
+            if "inspect_image" not in (settings.get("tools") or ()):
+                settings["tools_off"] = sorted({*(settings.get("tools_off") or ()), "inspect_image"})
         settings["permission_mode"] = settings.get("permission_mode") or self.permission_default()
         cid = ulid()
         t = now_ms()
@@ -812,7 +828,7 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
     def chat_permission_mode(self, cid: str) -> dict:
         """GET /conversations/{id}/permission-mode."""
         row = self._row(cid)
-        settings = {**DEFAULT_SETTINGS, **json.loads(row["settings"])}
+        settings = self._load_settings(row["settings"])
         return {"mode": settings.get("permission_mode"), "effective": self.permission_mode(settings),
                 "default": self.permission_default()}
 
@@ -829,10 +845,17 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
         conv = self.conv(cid)
         with conv.lock:
             row = self._row(cid)
-            settings = {**DEFAULT_SETTINGS, **json.loads(row["settings"])}
+            settings = self._load_settings(row["settings"])
             clean = _clean_settings(patch)
             if "policies" in clean:
                 clean["policies"] = {**settings.get("policies", {}), **clean["policies"]}
+            if "tools" in clean and "tools_off" not in clean:
+                off = set(settings.get("tools_off") or ())
+                if "inspect_image" in (clean.get("tools") or ()):
+                    off.discard("inspect_image")
+                else:
+                    off.add("inspect_image")
+                clean["tools_off"] = sorted(off)
             settings.update(clean)
             self.store.run("UPDATE conversations SET settings = ?, model = ? WHERE id = ?",
                            (dumps(settings), settings.get("model"), cid))
@@ -2191,6 +2214,10 @@ def _clean_settings(patch: dict) -> dict:
             out["web_search"] = websearch.clean_override(out["web_search"])
         except websearch.Invalid as exc:
             raise ApiError(400, "bad_request", str(exc), {"field": exc.field}) from None
+    if "tools_off" in out:
+        if not isinstance(out["tools_off"], list) or not all(isinstance(x, str) for x in out["tools_off"]):
+            raise ApiError(400, "bad_request", "tools_off must be a list of tool ids")
+        out["tools_off"] = sorted(set(out["tools_off"]))
     if "vision_helper" in out:
         vh = out["vision_helper"]
         if vh is not None:
