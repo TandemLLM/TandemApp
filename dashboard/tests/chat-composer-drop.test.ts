@@ -71,9 +71,9 @@ describe('composer drag-and-drop, chip layout, and vision banner', () => {
     expect(src).not.toContain('>no vision<');
   });
 
-  it('keeps chip size unwrapped and desktop composer row on one line without clipping popovers', () => {
+  it('keeps chip size unwrapped, phone grid head grouped, and desktop composer row on one line without clipping popovers', () => {
     const rule = (sel: string) => {
-      const i = css.indexOf(`\n${sel} {`);
+      const i = css.indexOf(`\n${sel} {`) > -1 ? css.indexOf(`\n${sel} {`) : css.indexOf(`  ${sel} {`);
       expect(i, sel).toBeGreaterThan(-1);
       return css.slice(i, css.indexOf('}', i));
     };
@@ -82,5 +82,7 @@ describe('composer drag-and-drop, chip layout, and vision banner', () => {
     expect(rule('.ch-chip-size')).toMatch(/flex:\s*none/);
     expect(rule('.ch-composer-row')).toMatch(/flex-wrap:\s*nowrap/);
     expect(rule('.ch-pills')).not.toMatch(/overflow-x/);
+    expect(src).toContain('class="ch-composer-head"');
+    expect(rule('.ch-composer .ch-composer-head')).toMatch(/grid-area:\s*att/);
   });
 });

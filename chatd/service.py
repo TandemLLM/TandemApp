@@ -786,7 +786,10 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
                            ("1" if clean["agents"] else "0",))
             self._caps = None
         if "vision_helper" in clean:
-            vh = clean["vision_helper"] or "auto"
+            vh = clean["vision_helper"]
+            if vh is None:
+                raise ApiError(400, "bad_request",
+                               "vision_helper must be a model id, 'auto', or 'off'")
             self.store.run("INSERT OR REPLACE INTO meta VALUES ('vision_helper_default', ?)",
                            (vh,))
             self._caps = None
@@ -1731,7 +1734,7 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
         vmodels = self.vision_models()
         caps["defaults"] = {**caps["defaults"],
                             "tools": [t.name for t in self.available_builtins()],
-                            "vision_helper": vh_def}
+                            "vision_helper": None}
         caps["commands"] = self.commands()
         ws = self.web_search_global()
         caps["web_search"] = {"provider": ws["provider"], "providers": list(websearch.PROVIDERS)}
@@ -1739,16 +1742,18 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
                                  "auto": vmodels[0]["id"] if vmodels else None}
         return caps
 
-    def vision_models(self) -> list[dict]:
-        """Loaded vision-capable models, preferring local fleet models first, then fast cloud."""
+    def vision_models(self, *, require_loaded: bool = True) -> list[dict]:
+        """Vision-capable models, preferring known local engines first, then fast cloud."""
         self._refresh()
         models = [m for m in (self._caps[1].get("_models") or [])
-                  if (m.get("capabilities") or {}).get("vision") and m.get("loaded", True)]
+                  if (m.get("capabilities") or {}).get("vision")
+                  and (not require_loaded or m.get("loaded", True))]
 
         def rank(item):
             idx, m = item
             mid = (m.get("id") or "").lower()
-            local = 0 if m.get("backend") != "cloud" else 1
+            is_local = m.get("_local_helper", m.get("backend") != "cloud")
+            local = 0 if is_local and m.get("backend") != "cloud" else 1
             fast = 0 if any(k in mid for k in ("flash", "haiku", "mini", "nano")) else 1
             return (local, fast, idx)
 
@@ -1758,7 +1763,8 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
         r = self.store.one("SELECT value FROM meta WHERE key = 'vision_helper_default'")
         return r["value"] if r and r["value"] else "auto"
 
-    def vision_helper_for(self, settings: dict, info: dict) -> dict | None:
+    def vision_helper_for(self, settings: dict, info: dict, *,
+                          require_loaded: bool = True) -> dict | None:
         if info.get("vision"):
             return None
         choice = settings.get("vision_helper")
@@ -1766,7 +1772,8 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
             choice = self.vision_helper_default()
         if choice == "off":
             return None
-        vmodels = [m for m in self.vision_models() if m.get("id") != info.get("id")]
+        vmodels = [m for m in self.vision_models(require_loaded=require_loaded)
+                   if m.get("id") != info.get("id")]
         if not vmodels:
             return None
         if choice in ("", "auto"):
@@ -1802,6 +1809,8 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
                     "tools": bool(c.get("tools", True)), "vision": bool(c.get("vision", False)),
                     "structured": bool(c.get("structured", False))},
                 "loaded": bool(card.get("loaded", True)),
+                "_local_helper": bool(ours or (not cloud and card.get("kind") in (
+                    None, "vllm", "sglang", "tandemllm", "engine"))),
                 # chatd's own use, not part of the contract's list
                 # the weight profile the engine serves (QSE_WEIGHTS, ops/use-profile.sh)
                 "_profile": (w.get("name") if isinstance(w, dict) else None) or card.get("pack"),
@@ -2189,7 +2198,7 @@ def _clean_settings(patch: dict) -> dict:
                 raise ApiError(400, "bad_request",
                                "vision_helper must be a model id, 'auto', or 'off'")
             vh = vh.strip()
-            out["vision_helper"] = "auto" if vh == "" else vh
+            out["vision_helper"] = None if vh == "" else vh
     return out
 
 

@@ -44,6 +44,7 @@ export class QseChatComposer extends LightElement {
   @state() private files: Attachment[] = [];
   /** the File behind each attachment chip, for the upload before a send (CONTRACT 8, request 9) */
   private blobs = new Map<string, File>();
+  private uploading = new Map<string, Promise<Attachment | null>>();
   @state() private pop: 'none' | 'model' | 'effort' | 'tools' | 'mode' | 'agents' = 'none';
   @state() private slash: { items: SlashCommand[]; index: number } | null = null;
   @state() private dragging = false;
@@ -106,6 +107,13 @@ export class QseChatComposer extends LightElement {
   /** the File of an attachment this composer made (the view uploads it before the send) */
   fileOf(id: string): File | undefined {
     return this.blobs.get(id);
+  }
+  /** wait for an early upload already in flight so send() neither duplicates it nor leaks blobs */
+  takeUploaded(id: string): Promise<Attachment | null> | null {
+    return this.uploading.get(id) ?? null;
+  }
+  dropBlob(id: string): void {
+    this.blobs.delete(id);
   }
   /** a send that could not go out: its text and files come back to the composer */
   restore(text: string, files: Attachment[]): void {
@@ -235,17 +243,25 @@ export class QseChatComposer extends LightElement {
   }
 
   /** the server's attachment in place of the local chip; a failure leaves the File for the send */
-  private async uploadEarly(att: Attachment): Promise<void> {
+  private uploadEarly(att: Attachment): Promise<Attachment | null> {
     const f = this.blobs.get(att.id);
-    if (!this.upload || !f) return;
-    try {
-      const up = await this.upload(f);
-      if (!this.files.some((x) => x.id === att.id)) return;
-      this.files = this.files.map((x) => (x.id === att.id ? { ...up, preview: att.preview ?? null } : x));
-      this.blobs.delete(att.id);
-    } catch {
-      /* the send uploads it again and says so if it fails */
-    }
+    if (!this.upload || !f) return Promise.resolve(null);
+    const p = (async () => {
+      try {
+        const up = await this.upload!(f);
+        this.blobs.delete(att.id);
+        if (this.files.some((x) => x.id === att.id)) {
+          this.files = this.files.map((x) => (x.id === att.id ? { ...up, preview: att.preview ?? null } : x));
+        }
+        return up;
+      } catch {
+        return null;
+      } finally {
+        this.uploading.delete(att.id);
+      }
+    })();
+    this.uploading.set(att.id, p);
+    return p;
   }
 
   /** an attachment the server holds already (an MCP resource) */
@@ -279,27 +295,31 @@ export class QseChatComposer extends LightElement {
     const caps = this.caps;
     const model = caps?.models.find((m) => m.id === s?.model) ?? caps?.models[0];
     const noVision = model?.capabilities?.vision === false;
-    const helperModel = effectiveVisionHelper(caps, s, model);
+    const helperModel = effectiveVisionHelper(caps, s, model, this.tools);
     const bestVision = noVision ? pickVisionModel(caps?.models, model?.id) : null;
-    const hasImageDraft = this.files.some((a) => a.kind === 'image');
+    const visionBanner = noVision && !helperModel && this.files.some((a) => a.kind === 'image');
     const toolsOn = s ? s.tools.length : 0;
     const mcpOn = s ? s.mcp.length : 0;
     return html`<form class="ch-composer ${this.dragging ? 'is-drag' : ''} ${this.running ? 'is-running' : ''}" @submit=${(e: Event) => (e.preventDefault(), this.send())}
-      @dragover=${(e: DragEvent) => (e.preventDefault(), (this.dragging = true))} @dragleave=${() => (this.dragging = false)} @drop=${(e: DragEvent) => {
+      @dragover=${(e: DragEvent) => (e.preventDefault(), (this.dragging = true))} @dragleave=${(e: DragEvent) => {
+        if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) this.dragging = false;
+      }} @drop=${(e: DragEvent) => {
         e.preventDefault();
         e.stopPropagation();
         this.dragging = false;
         if (e.dataTransfer?.files.length) void this.addFiles(e.dataTransfer.files);
       }}>
       ${this.slash ? this.renderSlash() : nothing}
-      ${this.agentsNote ? html`<p class="ch-agents-note small" role="status">${this.agentsNote}<button type="button" class="btn btn-ghost btn-sm" aria-label="Dismiss" @click=${() => this.fire('ch-agents-note-close')}>${icon('x')}</button></p>` : nothing}
-      ${this.files.length ? html`<div class="ch-attachments ch-attachments-draft">${this.files.map((a) => {
-        const w = attachmentWords(a);
-        const unseen = a.kind === 'image' && noVision && !helperModel;
-        const via = a.kind === 'image' && noVision && helperModel;
-        return html`<span class="ch-chip ${unseen ? 'is-unseen' : ''}" title=${`${a.name}, ${w.size}`}>${a.kind === 'image' && a.preview ? html`<img src=${a.preview} alt="" />` : icon('file')}<span class="ch-chip-name">${shortFileName(a.name)}</span><span class="ch-chip-size num">${w.size}</span>${a.inline === false ? html`<span class="ch-chip-warn warn-ink">as a file</span>` : via ? html`<span class="ch-chip-via">via ${shortModelName(helperModel!.name)}</span>` : nothing}<button type="button" class="ch-chip-x" aria-label=${`Remove ${a.name}`} @click=${() => this.removeFile(a.id)}>${icon('x')}</button></span>`;
-      })}</div>${this.files.map((a) => attachmentWords(a).warn).filter(Boolean).map((w) => html`<p class="ch-attach-warn warn-ink small" role="status">${w}</p>`)}` : nothing}
-      ${noVision && hasImageDraft && !helperModel ? html`<div class="ch-vision-banner small" role="status"><span>${model?.name ?? 'This model'} doesn't read images — it only gets the file path.</span>${bestVision ? html`<button type="button" class="btn btn-sm ch-vision-switch" @click=${() => this.patch(modelPatch(bestVision))}>Switch to ${shortModelName(bestVision.name)}</button>` : nothing}<button type="button" class="linkish" @click=${(e: Event) => (e.stopPropagation(), (this.pop = 'model'))}>Other models</button></div>` : nothing}
+      ${this.agentsNote || this.files.length || visionBanner ? html`<div class="ch-composer-head">
+        ${this.agentsNote ? html`<p class="ch-agents-note small" role="status">${this.agentsNote}<button type="button" class="btn btn-ghost btn-sm" aria-label="Dismiss" @click=${() => this.fire('ch-agents-note-close')}>${icon('x')}</button></p>` : nothing}
+        ${this.files.length ? html`<div class="ch-attachments ch-attachments-draft">${this.files.map((a) => {
+          const w = attachmentWords(a);
+          const unseen = a.kind === 'image' && noVision && !helperModel;
+          const via = a.kind === 'image' && noVision && helperModel;
+          return html`<span class="ch-chip ${unseen ? 'is-unseen' : ''}" title=${`${a.name}, ${w.size}`}>${a.kind === 'image' && a.preview ? html`<img src=${a.preview} alt="" />` : icon('file')}<span class="ch-chip-name">${shortFileName(a.name)}</span><span class="ch-chip-size num">${w.size}</span>${a.inline === false ? html`<span class="ch-chip-warn warn-ink">as a file</span>` : via ? html`<span class="ch-chip-via">via ${shortModelName(helperModel!.name)}</span>` : nothing}<button type="button" class="ch-chip-x" aria-label=${`Remove ${a.name}`} @click=${() => this.removeFile(a.id)}>${icon('x')}</button></span>`;
+        })}</div>${this.files.map((a) => attachmentWords(a).warn).filter(Boolean).map((w) => html`<p class="ch-attach-warn warn-ink small" role="status">${w}</p>`)}` : nothing}
+        ${visionBanner ? html`<div class="ch-vision-banner small" role="status"><span>${model?.name ?? 'This model'} doesn't read images — it only gets the file path.</span>${bestVision ? html`<button type="button" class="btn btn-sm ch-vision-switch" @click=${() => this.patch(modelPatch(bestVision))}>Switch to ${shortModelName(bestVision.name)}</button>` : nothing}<button type="button" class="linkish" @click=${(e: Event) => (e.stopPropagation(), (this.pop = 'model'))}>Other models</button></div>` : nothing}
+      </div>` : nothing}
       <label class="sr-only" for="ch-input">Message</label>
       <textarea id="ch-input" rows="1" placeholder=${this.running ? (this.phone ? 'Steer the run' : 'Steer: goes in after the current step') : this.phone ? 'Message TandemLLM' : 'Message TandemLLM, or / for a command'} .value=${this.text} ?disabled=${this.disabled} @input=${this.onInput} @keydown=${this.onKey} @paste=${this.onPaste}></textarea>
       <div class="ch-composer-row">
@@ -411,11 +431,14 @@ export class QseChatComposer extends LightElement {
   private renderToolsPop(s: ChatSettings): TemplateResult {
     const builtin = this.tools.filter((t) => t.source.kind !== 'mcp' && t.enabled);
     const servers = [...new Set(this.tools.filter((t) => t.source.kind === 'mcp').map((t) => (t.source as { id: string }).id))];
-    const visionModels = (this.caps?.models ?? []).filter((m) => m.capabilities?.vision && m.loaded !== false);
-    const active = this.caps?.models.find((m) => m.id === s.model) ?? this.caps?.models[0];
+    const allModels = this.caps?.models ?? [];
+    const visionModels = allModels.filter((m) => m.capabilities?.vision && m.loaded !== false);
+    const active = allModels.find((m) => m.id === s.model) ?? allModels[0];
     const vhCur = s.vision_helper ?? '';
     const vhDef = this.caps?.vision_helper?.default ?? 'auto';
-    const vhAutoName = this.caps?.vision_helper?.auto ? (visionModels.find((m) => m.id === this.caps?.vision_helper?.auto)?.name ?? this.caps?.vision_helper?.auto) : null;
+    const vhAutoName = this.caps?.vision_helper?.auto ? (allModels.find((m) => m.id === this.caps?.vision_helper?.auto)?.name ?? this.caps?.vision_helper?.auto) : null;
+    const vhDefLabel = vhDef === 'off' ? 'off' : vhDef === 'auto' ? (vhAutoName ? `auto: ${shortModelName(vhAutoName)}` : 'auto') : shortModelName(allModels.find((m) => m.id === vhDef)?.name ?? vhDef);
+    const vhMissing = !!vhCur && vhCur !== 'auto' && vhCur !== 'off' && !visionModels.some((m) => m.id === vhCur);
     const toggle = (id: string) => this.patch({ tools: s.tools.includes(id) ? s.tools.filter((x) => x !== id) : [...s.tools, id] });
     const toggleMcp = (id: string) => this.patch({ mcp: s.mcp.includes(id) ? s.mcp.filter((x) => x !== id) : [...s.mcp, id] });
     return html`<div class="ch-pop ch-pop-wide" role="menu">
@@ -425,15 +448,16 @@ export class QseChatComposer extends LightElement {
       <div class="ch-pop-group"><div class="ch-pop-title">Checks</div>
         <label class="ch-pop-check" data-pop-verify><input type="checkbox" .checked=${s.verify !== false} @change=${() => this.patch({ verify: s.verify === false })} /><code>verify apps</code><span class="ch-pop-desc">a run that builds or changes a page or app loads it in a browser before it ends, and the model reads what the check found</span></label>
       </div>
-      ${visionModels.length && active?.capabilities?.vision === false
+      ${active?.capabilities?.vision === false && (visionModels.length > 0 || (vhCur !== '' && vhCur !== 'off'))
         ? html`<div class="ch-pop-group" data-pop-vision-helper><div class="ch-pop-title">Vision helper</div>
             <label class="field ch-ws-field"><span class="sr-only">Vision helper in this chat</span><select class="ch-vh-select" @change=${(e: Event) => {
               const v = (e.target as HTMLSelectElement).value;
               this.patch({ vision_helper: v === '' ? null : v });
             }}>
-              <option value="" ?selected=${vhCur === ''}>Default (${vhDef === 'off' ? 'off' : vhAutoName ? `auto: ${shortModelName(vhAutoName)}` : vhDef})</option>
+              <option value="" ?selected=${vhCur === ''}>Default (${vhDefLabel})</option>
               <option value="auto" ?selected=${vhCur === 'auto'}>Auto${vhAutoName ? ` (${shortModelName(vhAutoName)})` : ''}</option>
               ${visionModels.map((m) => html`<option value=${m.id} ?selected=${vhCur === m.id}>${m.name}</option>`)}
+              ${vhMissing ? html`<option value=${vhCur} selected>${shortModelName(allModels.find((m) => m.id === vhCur)?.name ?? vhCur)} (offline)</option>` : nothing}
               <option value="off" ?selected=${vhCur === 'off'}>Off (switch model manually)</option>
             </select></label>
             <span class="ch-pop-desc">lets ${active.name} call <code>inspect_image</code> on attached or rendered images without switching the chat</span>

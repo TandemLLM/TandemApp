@@ -151,9 +151,9 @@ export interface ToolOutput {
   truncated?: boolean;
   exit_code?: number | null;
   images?: Attachment[];
-  /** structured output for the card: web_search's results (SRV-469), or why the sandbox could
-   *  not run the call (SRV-481, SRV-485) */
-  data?: (WebSearchData & { sandbox?: undefined }) | { sandbox: SandboxCallData; results?: undefined } | null;
+  /** structured output for the card: web_search's results (SRV-469), why the sandbox could
+   *  not run the call (SRV-481, SRV-485), or inspect_image metadata */
+  data?: (WebSearchData & { sandbox?: undefined }) | { sandbox: SandboxCallData; results?: undefined } | { vision_helper: string; model_name: string; sandbox?: undefined; results?: undefined } | null;
 }
 export interface ToolCallPart {
   type: 'tool_call';

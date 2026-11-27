@@ -262,16 +262,19 @@ export class QseChatSettings extends LightElement {
   }
 
   private renderVisionHelper(): TemplateResult | typeof nothing {
-    const vmodels = (this.caps?.models ?? []).filter((m) => m.capabilities?.vision && m.loaded !== false);
-    if (!vmodels.length) return nothing;
+    const allModels = this.caps?.models ?? [];
+    const vmodels = allModels.filter((m) => m.capabilities?.vision && m.loaded !== false);
     const def = this.caps?.vision_helper?.default ?? this.caps?.defaults.vision_helper ?? 'auto';
-    const autoName = this.caps?.vision_helper?.auto ? (vmodels.find((m) => m.id === this.caps?.vision_helper?.auto)?.name ?? this.caps?.vision_helper?.auto) : null;
+    if (!vmodels.length && (def === 'auto' || def === 'off')) return nothing;
+    const autoName = this.caps?.vision_helper?.auto ? (allModels.find((m) => m.id === this.caps?.vision_helper?.auto)?.name ?? this.caps?.vision_helper?.auto) : null;
+    const defMissing = def !== 'auto' && def !== 'off' && !vmodels.some((m) => m.id === def);
     return html`<h4 class="ch-settings-h4">Vision helper</h4>
       <p class="ch-settings-lead">When a chat runs on a text-only model, <code>inspect_image</code> sends only the image and a focused question to this helper so the chat keeps its local context.</p>
       <div class="ch-add-row">
         <label class="field ch-ws-field"><span class="sr-only">Default vision helper</span><select data-vision-helper="default" ?disabled=${!this.caps} @change=${(e: Event) => this.fire('ch-defaults-patch', { patch: { vision_helper: (e.target as HTMLSelectElement).value } })}>
           <option value="auto" ?selected=${def === 'auto'}>Auto${autoName ? ` (${autoName})` : ''}</option>
           ${vmodels.map((m) => html`<option value=${m.id} ?selected=${def === m.id}>${m.name}</option>`)}
+          ${defMissing ? html`<option value=${def} selected>${allModels.find((m) => m.id === def)?.name ?? def} (offline)</option>` : nothing}
           <option value="off" ?selected=${def === 'off'}>Off</option>
         </select></label>
       </div>`;

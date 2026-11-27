@@ -10,7 +10,7 @@ export const DEFAULT_SETTINGS: ChatSettings = {
   profile: null,
   effort: 'auto',
   thinking: true,
-  tools: ['bash', 'read_file', 'write_file', 'edit_file', 'web_search', 'web_fetch'],
+  tools: ['bash', 'read_file', 'write_file', 'edit_file', 'web_search', 'web_fetch', 'inspect_image'],
   packages: ['core-how-it-works', 'coding-answer'],
   packages_blocked: [],
   packages_mode: 'auto',
@@ -25,6 +25,7 @@ export const DEFAULT_SETTINGS: ChatSettings = {
   agents: false,
   task_max_steps: 40,
   task_max_per_run: 8,
+  vision_helper: null,
 };
 
 export const CAPABILITIES: Capabilities = {
@@ -35,10 +36,12 @@ export const CAPABILITIES: Capabilities = {
       weights: 'EXL3 4.5 bpw',
       max_len: 262_144,
       profiles: [],
+      capabilities: { thinking: true, effort_levels: ['low', 'medium', 'high', 'xhigh'], vision: false, tools: true, structured: true },
     },
-    { id: 'deepseek-flash', name: 'DeepSeek V4 Flash (cloud)', weights: '', max_len: 1_048_576, profiles: [], backend: 'cloud' },
-    { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro (cloud)', weights: '', max_len: 1_048_576, profiles: [], backend: 'cloud' },
+    { id: 'deepseek-flash', name: 'DeepSeek V4 Flash (cloud)', weights: '', max_len: 1_048_576, profiles: [], backend: 'cloud', capabilities: { thinking: true, effort_levels: ['low', 'high'], vision: true, tools: true, structured: false } },
+    { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro (cloud)', weights: '', max_len: 1_048_576, profiles: [], backend: 'cloud', capabilities: { thinking: true, effort_levels: ['low', 'high'], vision: false, tools: true, structured: false } },
   ],
+  vision_helper: { default: 'auto', auto: 'deepseek-flash' },
   efforts: ['auto', 'low', 'medium', 'high', 'xhigh'],
   commands: [
     { command: 'clear', description: 'start a new chat' },
@@ -64,6 +67,7 @@ export const TOOLS: ToolInfo[] = [
   { id: 'edit_file', name: 'edit_file', description: 'replace one block in a file', source: { kind: 'builtin' }, enabled: true, policy: 'ask', risk: 'write' },
   { id: 'web_search', name: 'web_search', description: 'search the web: titles, URLs and snippets to cite', source: { kind: 'builtin' }, enabled: true, policy: 'always', risk: 'network' },
   { id: 'web_fetch', name: 'web_fetch', description: 'fetch a page and return its text', source: { kind: 'builtin' }, enabled: true, policy: 'always', risk: 'network' },
+  { id: 'inspect_image', name: 'inspect_image', description: 'inspect an image file in /workspace using the configured vision helper model', source: { kind: 'builtin' }, enabled: true, policy: 'ask', risk: 'network' },
   { id: 'browser', name: 'browser', description: 'drive a headless browser in the sandbox', source: { kind: 'builtin' }, enabled: false, policy: 'ask', risk: 'exec' },
   { id: 'notes_search', name: 'notes_search', description: 'search the notes workspace', source: { kind: 'mcp', id: 'notes' }, enabled: true, policy: 'always' },
   { id: 'notes_read', name: 'notes_read', description: 'read one note by id', source: { kind: 'mcp', id: 'notes' }, enabled: true, policy: 'always' },

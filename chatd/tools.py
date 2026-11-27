@@ -850,7 +850,7 @@ BUILTINS = [
 ]
 BY_NAME = {t.name: t for t in BUILTINS}
 #: the tools a mode adds, not the chat's picker (capabilities, GET /tools)
-MODE_TOOLS = ("task", "inspect_image")
+MODE_TOOLS = ("task",)
 #: a worker's tools (VIS-E15), in BUILTINS order: every file and command tool; no task (depth 1),
 #: no todo_write (the main agent keeps the list), no MCP in phase 1
 WORKER_TOOLS = ("bash", "read_file", "write_file", "edit_file", "glob", "grep", "web_search",
@@ -941,6 +941,8 @@ def rule_matches(rule: dict, tool: str, args: dict) -> bool:
     if tool == "web_fetch":
         d = domain_of(str(args.get("url") or ""))
         return d == m or d.endswith("." + m)
+    if tool == "inspect_image":
+        return args.get("_helper") == m
     return False
 
 
@@ -955,6 +957,9 @@ def suggested_rule(tool: str, args: dict, allows: list[dict] = ()) -> dict:
         return {"tool": "bash", "match": ", ".join(pres), "matches": pres}
     if tool == "web_fetch":
         return {"tool": "web_fetch", "match": domain_of(str(args.get("url") or ""))}
+    if tool == "inspect_image":
+        h = str(args.get("_helper") or "")
+        return {"tool": "inspect_image", "match": h} if h else {"tool": "inspect_image"}
     return {"tool": tool}
 
 

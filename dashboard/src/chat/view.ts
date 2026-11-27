@@ -669,6 +669,11 @@ export class QseChat extends LightElement {
     const id = c.id;
     lsSet(LS.draft(id), null);
     this.agentsNote = null;
+    if (c.run && attachments.length) {
+      this.composer?.restore(text, attachments);
+      this.say('warn', 'Wait for the current turn to finish before sending files.');
+      return;
+    }
     let atts = attachments;
     if (this.backend!.kind === 'remote' && attachments.length) {
       // the remote wants uploads first (CONTRACT section 8, request 9); a file that fails keeps
@@ -676,6 +681,11 @@ export class QseChat extends LightElement {
       atts = [];
       for (const a of attachments) {
         try {
+          const uploaded = await (this.composer?.takeUploaded(a.id) ?? null);
+          if (uploaded) {
+            atts.push({ ...uploaded, preview: a.preview ?? null });
+            continue;
+          }
           const f = this.composer?.fileOf(a.id);
           if (!f && a.url) {
             atts.push(a);                       // the server has it already (an MCP resource)
@@ -683,13 +693,16 @@ export class QseChat extends LightElement {
           }
           if (!f) throw new Error('the file is no longer there');
           const up = await this.backend!.uploadAttachment(f);
+          this.composer?.dropBlob(a.id);
           atts.push({ ...up, preview: a.preview ?? null });
         } catch (e) {
-          this.composer?.restore(text, attachments);
+          this.composer?.restore(text, [...atts, ...attachments.slice(atts.length)]);
           this.say('warn', `${a.name} did not upload (${(e as Error).message}); the message stays in the composer.`);
           return;
         }
       }
+    } else {
+      attachments.forEach((a) => this.composer?.dropBlob(a.id));
     }
     if (c.run) {
       await this.guard(() => this.backend!.queue(id, text, clientMsgId()), 'Queue');
@@ -734,7 +747,15 @@ export class QseChat extends LightElement {
   /** the settings page's defaults for new chats (the permission mode) */
   private async patchDefaults(patch: Partial<ChatSettings>): Promise<void> {
     const d = await this.guard(() => this.backend!.updateDefaults(patch), 'Defaults');
-    if (d && this.caps) this.caps = { ...this.caps, defaults: d };
+    if (d && this.caps) {
+      this.caps = {
+        ...this.caps,
+        defaults: d,
+        ...(patch.vision_helper !== undefined
+          ? { vision_helper: { default: String(patch.vision_helper), auto: this.caps.vision_helper?.auto ?? null } }
+          : {}),
+      };
+    }
   }
 
   private async applyPreset(p: Preset): Promise<void> {

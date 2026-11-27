@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import base64
 import datetime as _dt
+import http.client
 import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 from chatd import compaction as comp
-from chatd import egress, render
+from chatd import egress, engine as engine_mod, render, runs as runs_mod
 from chatd import stall as stall_mod
 from chatd import tools as tools_mod
 from chatd.ids import iso, now_ms, ulid
@@ -192,7 +193,9 @@ class ToolCtx:
         return self.svc.run_web_search(self.cid, query, max_results)
 
     def inspect_image(self, path: str, mime: str, data: bytes, question: str) -> Result:
-        return self.svc.run_inspect_image(self.cid, path, mime, data, question)
+        pinned = self.run.__dict__.get("_helpers", {}).get(self.call_id)
+        return self.svc.run_inspect_image(self.cid, path, mime, data, question,
+                                          pinned=pinned, run=self.run)
 
     def present(self, pane: dict) -> None:
         self.svc.emit(self.run.conv, {"type": "pane.open", "pane": pane}, run_id=self.run_id)
@@ -371,10 +374,10 @@ class AgentMixin:
                 self.web_search_settings(settings)["provider"] == "off":
             # SRV-469: no provider for this chat, no search tool in its request
             out = [t for t in out if t.needs != "web_search"]
-        if not info.get("vision") and enabled and \
-                (prefs.get("inspect_image") is None or prefs["inspect_image"]["enabled"] in (None, 1)) and \
-                self.vision_helper_for(settings, info) is not None:
-            out.append(tools_mod.BY_NAME["inspect_image"])
+        if any(t.needs == "vision_helper" for t in out) and (
+                info.get("vision") or
+                self.vision_helper_for(settings, info, require_loaded=False) is None):
+            out = [t for t in out if t.needs != "vision_helper"]
         if cid and self.root_cid(cid) != cid:
             return [t for t in out if t.name in tools_mod.WORKER_TOOLS]
         # SRV-363: plan mode runs the read tools and the todo list only; since SRV-663 the request
@@ -443,7 +446,8 @@ class AgentMixin:
     def delete_rule(self, rid: str) -> None:
         self.store.run("DELETE FROM permission_rules WHERE id = ?", (rid,))
 
-    def _decide(self, cid: str, tool, args: dict, settings: dict) -> tuple[str, str | None]:
+    def _decide(self, cid: str, tool, args: dict, settings: dict,
+                helper: dict | None = None) -> tuple[str, str | None]:
         """(allow | ask | deny, the permission mode that allowed it or None): the rules, then the
         chat's mode (SRV-387/SRV-391, tools.decide_mode)."""
         rules = self.rules(cid)
@@ -452,12 +456,17 @@ class AgentMixin:
         pref = (self._prefs().get(tool.name) or {}).get("policy")
         mode = self.permission_mode(settings)
         fetched = self._fetched_domains(cid) if tool.name == "web_fetch" and mode == "auto" else ()
-        d, by = tools_mod.decide_mode(tool, args, chat, glob, settings, pref, mode,
+        if helper is None and tool.name == "inspect_image":
+            helper = self.vision_helper_for(settings, self.model_info(settings.get("model")))
+        dargs = {**args, "_helper": helper["id"]} if tool.name == "inspect_image" and helper else args
+        d, by = tools_mod.decide_mode(tool, dargs, chat, glob, settings, pref, mode,
                                       frozenset(fetched))
         if d == "ask" and mode == "auto" and tool.name == "inspect_image" and \
                 (settings.get("policies") or {}).get(tool.name) != "ask" and pref != "ask":
-            helper = self.vision_helper_for(settings, self.model_info(settings.get("model")))
-            if helper is not None and helper.get("backend") != "cloud":
+            local_ok = (helper is not None
+                        and helper.get("_local_helper", helper.get("backend") != "cloud")
+                        and helper.get("backend") != "cloud")
+            if local_ok:
                 return "allow", "auto"
         return d, by
 
@@ -507,8 +516,13 @@ class AgentMixin:
         if tool.name == "task":
             return "allow", ""          # each call of its worker is decided on its own
         root = self.root_cid(run.conv.id)               # a worker's rules are its chat's
-        d, by = self._decide(root, tool, args, settings)
+        helper = (self.vision_helper_for(settings, self.model_info(settings.get("model")))
+                  if tool.name == "inspect_image" else None)
+        d, by = self._decide(root, tool, args, settings, helper=helper)
         if d == "allow" and by:
+            if tool.name == "inspect_image":
+                run.__dict__.setdefault("_helpers", {})[part["id"]] = (
+                    helper["id"] if helper is not None else "")
             conv = run.conv
             with conv.lock:
                 part["approved"] = by
@@ -517,6 +531,9 @@ class AgentMixin:
                                  "summary": tools_mod.summary(tool.name, args)}, run_id=run.id)
             return "allow", ""
         if d == "allow":
+            if tool.name == "inspect_image":
+                run.__dict__.setdefault("_helpers", {})[part["id"]] = (
+                    helper["id"] if helper is not None else "")
             part["approved"] = "rule" if tool.default != "allow" or \
                 (settings.get("policies") or {}).get(tool.name) == "always" else None
             return "allow", ""
@@ -524,7 +541,8 @@ class AgentMixin:
             return "deny", "A permission rule denies this call."
         conv = run.conv
         allows = [r for r in self.rules(root) if r["decision"] == "allow"]
-        rule = tools_mod.suggested_rule(tool.name, args, allows)
+        rule_args = {**args, "_helper": helper["id"]} if helper is not None else args
+        rule = tools_mod.suggested_rule(tool.name, rule_args, allows)
         words = tools_mod.summary(tool.name, args)
         w = {"event": threading.Event(), "answer": None}
         with conv.lock:
@@ -556,6 +574,9 @@ class AgentMixin:
             scope = None if a["scope"] == "all" else root
             for m in rule["matches"] if "matches" in rule else [rule.get("match")]:
                 self.add_rule(rule["tool"], m, "allow", scope)
+        if tool.name == "inspect_image":
+            run.__dict__.setdefault("_helpers", {})[part["id"]] = (
+                helper["id"] if helper is not None else "")
         part["approved"] = "user"
         return "allow", ""
 
@@ -844,7 +865,6 @@ class AgentMixin:
         steps and its stubs. `head`: who asks (`_head`: a worker's block)."""
         b = c[1] if c else 0
         ours = info.get("backend") == "engine"
-        has_helper = not info.get("vision") and any(t.name == "inspect_image" for t in tools)
         if "keep_reasoning_from" in kw:
             kw["keep_reasoning_from"] = max(0, kw["keep_reasoning_from"] - b)
         return render.body(settings.get("model") or info.get("id") or "default", settings,
@@ -857,8 +877,7 @@ class AgentMixin:
                            fold_before=c[3] if c else None, window=int(info.get("max_len") or 0),
                            max_images=info.get("max_images"),
                            levels=info.get("effort_levels"),
-                           effort_off=info.get("effort_off"),
-                           has_vision_helper=has_helper, **kw)
+                           effort_off=info.get("effort_off"), **kw)
 
     def peek_body(self, conv, settings: dict, branch: list[dict]) -> dict:
         """The body of the chat's next call as `request_for` builds it (the system block, the
@@ -1142,13 +1161,19 @@ class AgentMixin:
             self.emit(conv, {"type": "context.changed", "context": conv.context}, persist=False) \
                 if conv.context else None
 
-    def run_inspect_image(self, cid: str, path: str, mime: str, data: bytes, question: str) -> Result:
-        """Stateless single-turn vision call via the configured vision helper model."""
+    def run_inspect_image(self, cid: str, path: str, mime: str, data: bytes, question: str,
+                          *, pinned: str | None = None, run=None) -> Result:
+        """Stateless streamed single-turn vision call via the configured vision helper model."""
+        if run is not None and run.cancel.is_set():
+            raise ToolError("stopped")
         settings = self.settings_of(cid)
         info = self.model_info(settings.get("model"))
         helper = self.vision_helper_for(settings, info)
         if helper is None:
-            raise ToolError("No vision helper model is configured for this chat.")
+            raise ToolError("No vision helper model is configured or loaded for this chat.")
+        if pinned is not None and helper["id"] != pinned:
+            raise ToolError(f"Vision helper changed from {pinned} to {helper['id']} after "
+                            f"approval; retry the call to confirm.")
         url = f"data:{mime};base64," + base64.b64encode(data).decode()
         body = {
             "model": helper["id"],
@@ -1161,22 +1186,51 @@ class AgentMixin:
                     {"type": "image_url", "image_url": {"url": url}},
                 ]},
             ],
-            "stream": False,
+            "stream": True,
+            "stream_options": {"include_usage": True},
             "max_tokens": 1024,
         }
-        headers = {"X-Tandem": "raw", "X-Tandem-Memory": "off", "X-Tandem-Cost": "1"}
-        st, obj = self.engine.post_json("/v1/chat/completions", body, headers, timeout=120.0)
-        if st != 200 or not isinstance(obj, dict):
-            msg = ""
-            if isinstance(obj, dict) and isinstance(obj.get("error"), dict):
-                msg = str(obj["error"].get("message") or "")[:200]
-            raise ToolError(
-                f"Vision helper {helper['name']} failed ({st or 'no response'}"
-                + (f": {msg}" if msg else "") + ").")
+        headers = {"X-QSE-Client": "chat-app", "X-Tandem": "raw",
+                   "X-Tandem-Memory": "off", "X-Tandem-Cost": "1"}
+
+        def opened(conn) -> None:
+            if run is not None:
+                run.pending = conn
+                if run.cancel.is_set():
+                    engine_mod.shut(conn)
+
+        chunks: list[str] = []
+        call = None
         try:
-            text = obj["choices"][0]["message"].get("content") or ""
-        except (KeyError, IndexError, TypeError, AttributeError):
-            text = ""
+            call = self.engine.stream(render.encode(body), headers, opened=opened)
+            if run is not None:
+                run.pending = call.conn
+                if run.cancel.is_set():
+                    raise ToolError("stopped")
+            for kind, obj in call.events():
+                if run is not None and run.cancel.is_set():
+                    raise ToolError("stopped")
+                if kind == "comment" and (obj or "").startswith(runs_mod.COST_COMMENT):
+                    if run is not None:
+                        run._cost(obj[len(runs_mod.COST_COMMENT):])
+                elif kind == "data" and isinstance(obj, dict):
+                    ch = (obj.get("choices") or [{}])[0]
+                    part = ch.get("delta") or ch.get("message") or {}
+                    if part.get("content"):
+                        chunks.append(part["content"])
+        except engine_mod.EngineError as exc:
+            msg = f": {exc.args[0]}" if exc.args else ""
+            raise ToolError(f"Vision helper {helper['name']} failed ({exc.status}{msg}).")
+        except (OSError, http.client.HTTPException) as exc:
+            if run is not None and run.cancel.is_set():
+                raise ToolError("stopped")
+            raise ToolError(f"Vision helper {helper['name']} failed ({type(exc).__name__}).")
+        finally:
+            if run is not None:
+                run.pending = None
+            if call is not None:
+                call.close()
+        text = "".join(chunks)
         if "</think>" in text:
             text = text.split("</think>", 1)[1]
         text = text.strip()

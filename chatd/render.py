@@ -69,7 +69,7 @@ def inlined(a: dict) -> bool:
     return int(a.get("tokens") or 0) <= attach.INLINE_MAX_TOKENS
 
 
-def _user(m: dict, vision: bool, blob=None, *, has_vision_helper: bool = False) -> dict:
+def _user(m: dict, vision: bool, blob=None) -> dict:
     parts = m.get("parts") or []
     text = text_of(parts)
     todos = text_of(parts, "todos")                 # the open todo list at the run's start
@@ -89,7 +89,7 @@ def _user(m: dict, vision: bool, blob=None, *, has_vision_helper: bool = False) 
                     "url": f"data:{a.get('mime') or 'image/png'};base64,"
                            + base64.b64encode(data).decode()}})
             else:
-                text += attach.image_no_vision_line(a, has_helper=has_vision_helper)
+                text += attach.image_no_vision_line(a)
                 continue
         elif a.get("kind") == "text":
             body = data.decode("utf-8", "replace")
@@ -130,9 +130,8 @@ TOOL_IMAGES_CAP = 16
 TOOL_IMAGES_MIN = 2
 LEFT_OUT = "\n[The image of this result is left out: a newer screenshot follows.]"
 NO_VISION_IMAGE = ("\n[Image not shown: this model does not read images. "
-                   "Do not retry reading or rendering it to view it.]")
-NO_VISION_IMAGE_HELPER = ("\n[Image not shown inline: this model does not read images. "
-                          "Call inspect_image on its workspace path if you need to examine it.]")
+                   "Do not retry reading or rendering it to view pixels; if inspect_image is in "
+                   "your tools and the image is in /workspace, call inspect_image on its path.]")
 
 
 def _image_part(a: dict, data: bytes) -> dict:
@@ -401,8 +400,7 @@ def _result(c: dict, fold_before: str | None) -> str:
 
 def _assistant(m: dict, vision: bool, blob=None, keep_reasoning: bool = True,
                keep: set | None = None, inline: bool = True, from_step: int = 0,
-               fold_before: str | None = None, folded: set | None = None,
-               has_vision_helper: bool = False) -> list[dict]:
+               fold_before: str | None = None, folded: set | None = None) -> list[dict]:
     """One assistant message as the model saw it: per step its text, reasoning and tool calls,
     then one `tool` message per call with the result the model read. The images of those results
     (vision models only, the ones in `keep`; None: all) go in the tool message itself with
@@ -434,7 +432,7 @@ def _assistant(m: dict, vision: bool, blob=None, keep_reasoning: bool = True,
             text, own = result_for(c, fold_before, c.get("id") in (folded or ())), []
             tool_imgs = (c.get("output") or {}).get("images") or []
             if tool_imgs and not vision and c.get("harness") != "verify":
-                text += NO_VISION_IMAGE_HELPER if has_vision_helper else NO_VISION_IMAGE
+                text += NO_VISION_IMAGE
             for a in tool_imgs if vision else []:
                 if keep is not None and a.get("id") not in keep:
                     text += LEFT_OUT
@@ -472,13 +470,13 @@ def result_text(c: dict) -> str:
 
 def message(m: dict, vision: bool, blob=None, keep_reasoning: bool = True, keep: set | None = None,
             inline: bool = True, from_step: int = 0, fold_before: str | None = None,
-            folded: set | None = None, has_vision_helper: bool = False) -> list[dict]:
+            folded: set | None = None) -> list[dict]:
     """One branch message as OpenAI messages; [] for what the model does not see (notices)."""
     if m.get("role") == "user":
-        return [_user(m, vision, blob, has_vision_helper=has_vision_helper)]
+        return [_user(m, vision, blob)]
     if m.get("role") == "assistant":
         return _assistant(m, vision, blob, keep_reasoning, keep, inline, from_step, fold_before,
-                          folded, has_vision_helper=has_vision_helper)
+                          folded)
     return []
 
 
@@ -489,8 +487,7 @@ def body(model: str, settings: dict, branch: list[dict], *, system: str | None =
          keep_reasoning_from: int = 0, tail: str | None = None,
          tandem: dict | None = None, inline_images: bool = True,
          step_from: tuple[int, int] | None = None, fold_before: str | None = None,
-         window: int | None = None, max_images: int | None = None,
-         has_vision_helper: bool = False) -> dict:
+         window: int | None = None, max_images: int | None = None) -> dict:
     """`keep_reasoning_from`: the branch index from which assistant reasoning goes back (the
     context guard drops it before that); `tail`: a hidden last user line for one call, never
     stored (the empty-turn nudge; a worker's report sent back, or its report at the step cap);
@@ -509,8 +506,7 @@ def body(model: str, settings: dict, branch: list[dict], *, system: str | None =
         msgs.extend(message(m, vision, blob, keep_reasoning=i >= keep_reasoning_from, keep=keep,
                             inline=inline_images,
                             from_step=step_from[1] if step_from and i == step_from[0] else 0,
-                            fold_before=fold_before, folded=folded,
-                            has_vision_helper=has_vision_helper))
+                            fold_before=fold_before, folded=folded))
     if tail:
         msgs.append({"role": "user", "content": tail})
     out: dict = {"model": model, "messages": msgs, "stream": True,

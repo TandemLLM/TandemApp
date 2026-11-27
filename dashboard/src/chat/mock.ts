@@ -502,7 +502,7 @@ export class MockChatBackend implements ChatBackend {
 
   async capabilities(): Promise<Capabilities> {
     const pw = this.scenario === 'signin';
-    return { ...CAPABILITIES, defaults: { ...this.defaults }, session: { ...CAPABILITIES.session, password_set: pw, signed_in: !pw || this.signedIn }, web_search: { provider: this.webSearchStored.provider, providers: ['off', 'duckduckgo', 'searxng'] } };
+    return { ...CAPABILITIES, defaults: { ...this.defaults }, session: { ...CAPABILITIES.session, password_set: pw, signed_in: !pw || this.signedIn }, web_search: { provider: this.webSearchStored.provider, providers: ['off', 'duckduckgo', 'searxng'] }, vision_helper: { default: this.defaults.vision_helper ?? 'auto', auto: CAPABILITIES.vision_helper?.auto ?? null } };
   }
 
   /** the setup guide's sign-in card did the POST; the mock only remembers the result */

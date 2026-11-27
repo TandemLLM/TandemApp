@@ -232,6 +232,12 @@ def summary(st: dict, parts: list[dict] | None = None) -> dict | None:
                                                      else "problems: ") + c["facts"])
     if last and last.get("seen"):
         done.append("the screenshot, by the model")
+    inspected_shot = any(
+        p.get("type") == "tool_call" and p.get("name") == "inspect_image" and
+        p.get("status") == "done" and "/.tandem/shots/" in (p.get("input") or "")
+        for p in (parts or []))
+    if inspected_shot and not (last and last.get("seen")):
+        done.append("the screenshot, via inspect_image")
     if last and last.get("hook"):
         done.append("the page's state hook answered")
     own = own_checks(parts or [])
@@ -240,7 +246,7 @@ def summary(st: dict, parts: list[dict] | None = None) -> dict | None:
         missing.append(f"{tgt['label']} in a browser: {st.get('skip') or 'the check did not run'}")
     elif last["state"] == "not_run":
         missing.append(f"{tgt['label']} in a browser: the check could not run ({last['facts']})")
-    elif not last.get("seen"):
+    elif not (last.get("seen") or inspected_shot):
         missing.append("how it looks: the model read no screenshot (it reads no images here), "
                        "only the page's text and numbers")
     if not any("playtest" in x for x in own):
@@ -412,9 +418,10 @@ class VerifyMixin:
         if not vendor_kit(ws):
             res = tools_mod._render(ctx, {k: tgt[k] for k in ("path", "port") if k in tgt})
             ok = "no console errors" in res.content
+            extra = ("" if vision else
+                     "\nYou read no images here: judge the page by what render_page reported.")
             res.content = (f"The harness checked the app before the run ends (check {n} of "
-                           f"{ROUNDS}) with render_page.\n{res.content}\n" +
-                           check_words({}, tgt, n, vision, playtest).splitlines()[-1])
+                           f"{ROUNDS}) with render_page.\n{res.content}{extra}")
             res.is_error = not ok
             return res, {"state": "passed" if ok else "problems", "seen": vision,
                          "facts": "render_page" if ok else
@@ -442,8 +449,9 @@ class VerifyMixin:
         shot = f"{shots}/page-{WIDTHS[0]}.png"
         tgt = {**tgt, "shot": shot}
         settings = self.settings_of(ctx.cid)
-        has_helper = (not vision) and (
-            self.vision_helper_for(settings, self.model_info(settings.get("model"))) is not None)
+        has_helper = (not vision) and any(
+            t.name == "inspect_image" for t in self.tools_for(
+                settings, self.model_info(settings.get("model")), ctx.cid, listing=False))
         images = []
         try:
             images = [("image/png", ws.read(shot))]

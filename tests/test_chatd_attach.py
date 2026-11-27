@@ -129,11 +129,9 @@ def test_an_attached_image_on_a_non_vision_model_tells_the_model_clearly():
         assert "not shown to you" in out
         assert "Normal file operations" in out
 
-        # with has_vision_helper=True, the prompt tells the model to call inspect_image
-        helper_out = render._user(msg, False, lambda _a: b"\x89PNG\r\n\x1a\nfake",
-                                  has_vision_helper=True)["content"]
-        assert "Call inspect_image on that path" in helper_out
-        assert "/workspace/uploads/shot.png" in helper_out
+        # Invariant attachment prompt mentions inspect_image conditionally without mutating history
+        assert "does not read images" in first_user["content"]
+        assert "If inspect_image is available in your tools" in first_user["content"]
     finally:
         c.close()
 
@@ -150,55 +148,57 @@ def test_tool_image_on_a_non_vision_model_says_image_not_shown():
     assert isinstance(no_vis[1]["content"], str)
     assert no_vis[1]["content"].endswith(render.NO_VISION_IMAGE)
 
-    no_vis_helper = render._assistant(msg, False, lambda _a: b"\x89PNG\r\n\x1a\nfake",
-                                      has_vision_helper=True)
-    assert no_vis_helper[1]["content"].endswith(render.NO_VISION_IMAGE_HELPER)
-
     with_vis = render._assistant(msg, True, lambda _a: b"\x89PNG\r\n\x1a\nfake")
     assert isinstance(with_vis[1]["content"], list)
     assert render.NO_VISION_IMAGE not in with_vis[1]["content"][0]["text"]
 
     verify_msg = {"role": "assistant", "parts": [{**call, "name": "render_page",
                                                    "harness": "verify"}]}
-    verify_out = render._assistant(verify_msg, False, lambda _a: b"\x89PNG\r\n\x1a\nfake",
-                                   has_vision_helper=True)
+    verify_out = render._assistant(verify_msg, False, lambda _a: b"\x89PNG\r\n\x1a\nfake")
     assert render.NO_VISION_IMAGE not in verify_out[1]["content"]
-    assert render.NO_VISION_IMAGE_HELPER not in verify_out[1]["content"]
 
 
 def test_inspect_image_vision_helper_end_to_end():
     import fake_backend
+    from chatd import tools as T
     from test_chatd_agent import calls, requests
 
     cards = {
         "hy4-text": {"owned_by": "local",
                      "tandem": {"capabilities": {"thinking": True, "tools": True, "vision": False}}},
         "vlm-local": {"owned_by": "proxy",
-                      "tandem": {"backend": "proxy", "name": "Local VLM",
+                      "tandem": {"backend": "proxy", "kind": "vllm", "name": "Local VLM",
                                  "capabilities": {"thinking": False, "tools": True, "vision": True}}},
+        "generic-vlm": {"owned_by": "proxy",
+                        "tandem": {"backend": "proxy", "kind": "generic", "name": "Generic VLM",
+                                   "capabilities": {"thinking": False, "tools": True, "vision": True}}},
         "cloud-vision": {"owned_by": "proxy",
                          "tandem": {"backend": "cloud", "cloud": True, "name": "Cloud Vision Flash",
                                     "capabilities": {"thinking": False, "tools": True, "vision": True}}},
     }
-    srv, port = fake_backend.start(models=["hy4-text", "vlm-local", "cloud-vision"])
+    srv, port = fake_backend.start(models=["hy4-text", "vlm-local", "generic-vlm", "cloud-vision"])
     srv.fake.cards = cards
     c = Chat(fake=(srv, port))
     try:
         caps = c.ok("GET", "/capabilities")
         assert caps["vision_helper"] == {"default": "auto", "auto": "vlm-local"}, caps
-        assert caps["defaults"]["vision_helper"] == "auto"
+        assert caps["defaults"]["vision_helper"] is None
+        tool_ids = {t["id"] for t in c.ok("GET", "/tools")}
+        assert "inspect_image" in tool_ids
 
         helper_calls = []
-        orig_post = c.svc.engine.post_json
+        orig_stream = c.svc.engine.stream
 
-        def spy_post(path, body, headers=None, timeout=30.0):
-            if isinstance(body, dict) and body.get("model") == "vlm-local":
-                helper_calls.append((path, body, dict(headers or {})))
-            return orig_post(path, body, headers, timeout)
+        def spy_stream(raw_body, headers, opened=None):
+            b = json.loads(raw_body.decode())
+            if b.get("model") == "vlm-local":
+                helper_calls.append((b, dict(headers or {})))
+            return orig_stream(raw_body, headers, opened=opened)
 
-        c.svc.engine.post_json = spy_post
+        c.svc.engine.stream = spy_stream
 
         cid = c.new()
+        assert c.ok("GET", f"/conversations/{cid}")["settings"]["vision_helper"] is None
         img = upload(c, "shot.png", "image/png", b"\x89PNG\r\n\x1a\nfake")
         txt = upload(c, "notes.txt", "text/plain", b"hello")
         c.ok("POST", f"/conversations/{cid}/messages", {
@@ -217,18 +217,19 @@ def test_inspect_image_vision_helper_end_to_end():
         assert "[Inspected /workspace/uploads/shot.png via Local VLM]" in tool_call["output"]["content"]
         assert "Blue chevron on dark circle" in tool_call["output"]["content"]
 
-        # Main request included inspect_image tool and has_helper prompt line
+        # Main request included inspect_image tool and invariant attachment text
         main_req = requests(c)[0]
         assert any(t["function"]["name"] == "inspect_image" for t in main_req.get("tools") or [])
-        assert "Call inspect_image on that path" in main_req["messages"][-1]["content"]
+        assert "If inspect_image is available in your tools" in main_req["messages"][-1]["content"]
 
-        # Stateless helper request targeted vlm-local with X-Tandem: raw and image_url
+        # Stateless streamed helper request targeted vlm-local with X-Tandem: raw and image_url
         assert len(helper_calls) == 1
-        h_path, h_body, h_hdrs = helper_calls[0]
-        assert h_path == "/v1/chat/completions"
-        assert h_body["stream"] is False
+        h_body, h_hdrs = helper_calls[0]
+        assert h_body["stream"] is True
+        assert h_hdrs.get("X-QSE-Client") == "chat-app"
         assert h_hdrs.get("X-Tandem") == "raw"
         assert h_hdrs.get("X-Tandem-Memory") == "off"
+        assert h_hdrs.get("X-Tandem-Cost") == "1"
         user_parts = h_body["messages"][1]["content"]
         assert user_parts[0] == {"type": "text", "text": "FAKE_SAY Blue chevron on dark circle"}
         assert user_parts[1]["type"] == "image_url"
@@ -251,25 +252,37 @@ def test_inspect_image_vision_helper_end_to_end():
         tc3 = next(p for p in s3["messages"][-1]["parts"] if p.get("type") == "tool_call")
         assert tc3["status"] == "failed"
 
-        # Permission mode: cloud helper asks in auto mode, runs in yolo; local helper runs in auto
-        c.ok("PATCH", f"/conversations/{cid}/settings", {"vision_helper": "cloud-vision", "permission_mode": "auto"})
+        # Scoped Always allow rule matches helper id only (never grants cloud fallback)
+        rule = T.suggested_rule("inspect_image", {"path": "/w/a.png", "question": "q", "_helper": "vlm-local"})
+        assert rule == {"tool": "inspect_image", "match": "vlm-local"}
+        assert T.rule_matches({**rule, "decision": "allow"}, "inspect_image", {"_helper": "vlm-local"}) is True
+        assert T.rule_matches({**rule, "decision": "allow"}, "inspect_image", {"_helper": "cloud-vision"}) is False
+
+        # Generic remote endpoint & cloud helper both ask in auto mode; yolo allows
+        c.ok("PATCH", f"/conversations/{cid}/settings", {"vision_helper": "generic-vlm", "permission_mode": "auto"})
         info = c.svc.model_info("hy4-text")
-        settings = c.svc.settings_of(cid)
-        from chatd import tools as T
-        assert c.svc._decide(cid, T.BY_NAME["inspect_image"], {"path": "/workspace/uploads/shot.png", "question": "q"}, settings) == ("ask", None)
+        assert c.svc._decide(cid, T.BY_NAME["inspect_image"], {"path": "/workspace/uploads/shot.png", "question": "q"}, c.svc.settings_of(cid)) == ("ask", None)
+
+        c.ok("PATCH", f"/conversations/{cid}/settings", {"vision_helper": "cloud-vision", "permission_mode": "auto"})
+        assert c.svc._decide(cid, T.BY_NAME["inspect_image"], {"path": "/workspace/uploads/shot.png", "question": "q"}, c.svc.settings_of(cid)) == ("ask", None)
         c.ok("PATCH", f"/conversations/{cid}/settings", {"permission_mode": "yolo"})
         assert c.svc._decide(cid, T.BY_NAME["inspect_image"], {"path": "/workspace/uploads/shot.png", "question": "q"}, c.svc.settings_of(cid)) == ("allow", "yolo")
 
-        # Off disables inspect_image in tools_for; vision model also excludes inspect_image
+        # Empty string resets override to null; off disables inspect_image in tools_for without rewriting history
+        s_reset = c.ok("PATCH", f"/conversations/{cid}/settings", {"vision_helper": ""})
+        assert s_reset["vision_helper"] is None
         c.ok("PATCH", f"/conversations/{cid}/settings", {"vision_helper": "off"})
         off_tools = [t.name for t in c.svc.tools_for(c.svc.settings_of(cid), info, cid)]
         assert "inspect_image" not in off_tools
         vis_tools = [t.name for t in c.svc.tools_for(c.svc.settings_of(cid), c.svc.model_info("vlm-local"), cid)]
         assert "inspect_image" not in vis_tools
 
-        # Default patch updates global vision_helper default
+        # Default patch updates global vision_helper default & rejects empty default
         d_after = c.ok("PATCH", "/defaults", {"vision_helper": "cloud-vision"})
-        assert d_after["vision_helper"] == "cloud-vision"
+        assert d_after["vision_helper"] is None
+        assert c.ok("GET", "/capabilities")["vision_helper"]["default"] == "cloud-vision"
+        st_bad, _, _ = c.call("PATCH", "/defaults", {"vision_helper": ""})
+        assert st_bad == 400
     finally:
         c.close()
         srv.shutdown()

@@ -39,16 +39,7 @@ describe('the Context panel says why a figure is missing', () => {
     expect(attachmentWords(at({ tokens: 6123, inline: true }))).toEqual({ size: '9 MB · 6.1K tok', warn: null });
     expect(attachmentWords(at({ tokens: 2_363_997, inline: false, path: '/workspace/uploads/TandemLLM-and-StairCut.html' })).warn).toBe('TandemLLM-and-StairCut.html is too long to include (about 2,363,997 tokens): the model gets one line with its name, size and path (/workspace/uploads/TandemLLM-and-StairCut.html).');
     expect(attachmentWords(at({ tokens: 40_000, inline: false })).warn).toMatch(/size and path in the chat's workspace\.$/);
-    expect(attachmentWords(at({ kind: 'image', mime: 'image/png', bytes: 2048, tokens: null })).size).toBe('2 KB');
-    expect(attachmentWords(at({ kind: 'image', name: 'shot.png', mime: 'image/png', bytes: 2048, tokens: null }), { vision: false, modelName: 'Hy4-flash', hasVisionModel: true })).toEqual({
-      size: '2 KB',
-      warn: 'shot.png: Hy4-flash does not read images, so it will not see this image. Switch to a model that reads images.',
-    });
-    expect(attachmentWords(at({ kind: 'image', name: 'shot.png', mime: 'image/png', bytes: 2048, tokens: null }), { vision: false, modelName: 'Hy4-flash', hasVisionModel: false }).warn).toBe(
-      'shot.png: Hy4-flash does not read images, so it will not see this image.',
-    );
-    expect(attachmentWords(at({ kind: 'image', name: 'shot.png', mime: 'image/png', bytes: 2048, tokens: null }), { vision: true, modelName: 'Claude Sonnet 5.5', hasVisionModel: true }).warn).toBeNull();
-    expect(attachmentWords(at({ kind: 'image', name: 'shot.png', mime: 'image/png', bytes: 2048, tokens: null })).warn).toBeNull();
+    expect(attachmentWords(at({ kind: 'image', mime: 'image/png', bytes: 2048, tokens: null }))).toEqual({ size: '2 KB', warn: null });
   });
   it("counts a skill's tokens, or says when they are counted", () => {
     expect(skillTokens(1234)).toBe('1,234 tokens');
@@ -91,10 +82,15 @@ describe('shortFileName and vision helper selection', () => {
     expect(pickVisionModel(models.filter((m) => m.id !== 'local-vl'), 'TandemLLM')?.id).toBe('deepseek-flash');
   });
 
-  it('resolves effectiveVisionHelper from chat override, server default, and model vision', () => {
-    expect(effectiveVisionHelper(caps, { vision_helper: null } as ChatSettings, models[0])?.id).toBe('local-vl');
-    expect(effectiveVisionHelper(caps, { vision_helper: 'deepseek-flash' } as ChatSettings, models[0])?.id).toBe('deepseek-flash');
-    expect(effectiveVisionHelper(caps, { vision_helper: 'off' } as ChatSettings, models[0])).toBeNull();
-    expect(effectiveVisionHelper(caps, { vision_helper: 'auto' } as ChatSettings, models[2])).toBeNull();
+  it('resolves effectiveVisionHelper from chat override, server default, model vision, and tool state', () => {
+    const tools = [{ id: 'inspect_image', enabled: true, policy: 'ask' }];
+    expect(effectiveVisionHelper(caps, { tools: ['inspect_image'], vision_helper: null } as ChatSettings, models[0], tools)?.id).toBe('local-vl');
+    expect(effectiveVisionHelper(caps, { tools: ['inspect_image'], vision_helper: 'deepseek-flash' } as ChatSettings, models[0], tools)?.id).toBe('deepseek-flash');
+    expect(effectiveVisionHelper(caps, { tools: ['inspect_image'], vision_helper: 'off' } as ChatSettings, models[0], tools)).toBeNull();
+    expect(effectiveVisionHelper(caps, { tools: ['inspect_image'], vision_helper: 'auto' } as ChatSettings, models[2], tools)).toBeNull();
+    expect(effectiveVisionHelper(caps, { tools: [], vision_helper: null } as unknown as ChatSettings, models[0], tools)).toBeNull();
+    expect(effectiveVisionHelper(caps, { tools: ['bash'], vision_helper: null } as ChatSettings, models[0], tools)).toBeNull();
+    expect(effectiveVisionHelper(caps, { tools: ['inspect_image'], policies: { inspect_image: 'never' }, vision_helper: null } as unknown as ChatSettings, models[0], tools)).toBeNull();
+    expect(effectiveVisionHelper(caps, { tools: ['inspect_image'], vision_helper: null } as ChatSettings, models[0], [{ id: 'inspect_image', enabled: false, policy: 'ask' }])).toBeNull();
   });
 });

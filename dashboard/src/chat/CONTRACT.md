@@ -619,6 +619,7 @@ A run that built or changed a web page or app checks it in a browser before it e
 - Meanwhile `run.phase` is `verifying`, `now` "Verifying the app: loading <target> in a browser (check N of 2)", `tool` the call. The model then fixes what the check found or answers; at most two checks a run.
 - A completed run that built or changed an app ends with a `VerifyPart` (`part.added`): `state` passed, problems (the last check's, not fixed), not_run (no check could run: no sandbox, the step limit, the sandbox failed) or stale (files changed after the last check); `text` a lead line, then "Checked: ..." and "Not checked: ..." lines with the items of `checked` and `not_checked`. The model never reads it.
 - `ChatSettings.verify` (default true; absent on an older server = on) turns it off; the composer's tools menu has the switch.
+- `inspect_image` & vision helper: `ChatSettings.vision_helper: string | null` (`null` follows `Capabilities.vision_helper.default`; `'auto'`, a model id, or `'off'`). `Capabilities.vision_helper: { default: string; auto: string | null }`. `PATCH /defaults { vision_helper }` updates `vision_helper.default` and emits global event `{ type: 'vision_helper.default', default }`. `inspect_image` calls return `ToolOutput.data: { vision_helper: string; model_name: string }`.
 
 
 ## Tasks (VIS-E15)

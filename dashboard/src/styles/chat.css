@@ -1959,7 +1959,7 @@ qse-chat-composer {
   cursor: pointer;
 }
 .ch-pills {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -3555,8 +3555,9 @@ qse-chat-context {
   .ch-composer-row {
     display: contents;
   }
-  .ch-composer .ch-attachments-draft {
+  .ch-composer .ch-composer-head {
     grid-area: att;
+    min-width: 0;
   }
   .ch-composer textarea {
     grid-area: text;
