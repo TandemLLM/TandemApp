@@ -70,6 +70,20 @@ def unplaced_line(a: dict) -> str:
             f"{MOUNT}/{UPLOADS}/ ({a['unplaced']}), so the sandbox's tools do not have it.]")
 
 
+def image_no_vision_line(a: dict) -> str:
+    """The prompt's line for an attached image when the model cannot read images."""
+    where = (f"It is saved at {a['path']}." if a.get("path") else
+             f"It could not be saved to {MOUNT}/{UPLOADS}/ ({a['unplaced']})." if
+             a.get("unplaced") else
+             "It was attached before attachments were saved to the workspace.")
+    return (f"\n\n[Attached image {a.get('name') or 'image'}: "
+            f"{size_words(int(a.get('bytes') or 0))}. "
+            f"This model does not read images, so the image is not shown to you. "
+            f"{where} Do not try to view it with tools, scripts, or by rendering it; "
+            f"tell the user that this model cannot see images and suggest switching "
+            f"to a model that reads images.]")
+
+
 def unplaced_words(exc: Exception) -> str:
     """Why save_upload failed, for `unplaced`."""
     if isinstance(exc, PathError):

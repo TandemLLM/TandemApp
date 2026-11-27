@@ -80,9 +80,11 @@ def test_a_small_file_is_inlined_as_before_and_saved_too():
         c.ok("POST", f"/conversations/{cid}/messages",
              {"client_msg_id": "a1", "text": "read it", "attachments": [att["id"], img["id"]]})
         s = c.wait_idle(cid)
-        assert c.last_body()["messages"][-1]["content"] == \
-            "read it\n\n```notes.txt\nline one\nline two\n```"
         got = s["messages"][0]["attachments"]
+        assert c.last_body()["messages"][-1]["content"] == (
+            "read it\n\n```notes.txt\nline one\nline two\n```"
+            + attach.image_no_vision_line(got[1])
+        )
         assert [g.get("path") for g in got] == ["/workspace/uploads/notes.txt",
                                                "/workspace/uploads/shot.png"]
         assert got[0]["inline"] is True and "inline" not in got[1]
@@ -90,6 +92,65 @@ def test_a_small_file_is_inlined_as_before_and_saved_too():
         assert sorted(os.listdir(up)) == ["notes.txt", "shot.png"]
     finally:
         c.close()
+
+
+def test_an_attached_image_on_a_non_vision_model_tells_the_model_clearly():
+    c = Chat()
+    try:
+        cid = c.new()
+        img = upload(c, "shot.png", "image/png", b"\x89PNG\r\n\x1a\nfake")
+        c.ok("POST", f"/conversations/{cid}/messages",
+             {"client_msg_id": "img1", "text": "describe the image", "attachments": [img["id"]]})
+        s = c.wait_idle(cid)
+        assert s["messages"][-1]["status"] == "done", s["messages"][-1]
+        first_user = c.last_body()["messages"][-1]
+        assert isinstance(first_user["content"], str)
+        assert "[Attached image shot.png:" in first_user["content"]
+        assert "/workspace/uploads/shot.png" in first_user["content"]
+        assert "does not read images" in first_user["content"]
+        # the next turn renders the exact same bytes for that message (prefix-cache invariant)
+        c.ok("POST", f"/conversations/{cid}/messages", {"client_msg_id": "img2", "text": "ok"})
+        c.wait_idle(cid)
+        users = [m for m in c.last_body()["messages"] if m["role"] == "user"]
+        assert users[0]["content"] == first_user["content"]
+
+        # with vision=True, the image goes as image_url without the no-vision text line
+        msg = s["messages"][0]
+        vis = render._user(msg, True, lambda _a: b"\x89PNG\r\n\x1a\nfake")
+        assert isinstance(vis["content"], list)
+        assert any(p.get("type") == "image_url" for p in vis["content"])
+        assert "does not read images" not in vis["content"][0]["text"]
+
+        # an unplaced image renders cleanly without duplicating unplaced_line
+        unplaced = {**msg, "attachments": [{"id": "u1", "name": "shot.png", "kind": "image",
+                                             "bytes": 12, "unplaced": "disk full"}]}
+        out = render._user(unplaced, False, lambda _a: b"\x89PNG\r\n\x1a\nfake")["content"]
+        assert out.count("disk full") == 1
+        assert "not shown to you" in out
+    finally:
+        c.close()
+
+
+def test_tool_image_on_a_non_vision_model_says_image_not_shown():
+    img = {"id": "i1", "name": "shot.png", "mime": "image/png"}
+    call = {"type": "tool_call", "id": "c1", "name": "read_file", "step": 1, "status": "done",
+            "input": json.dumps({"path": "/workspace/uploads/shot.png"}),
+            "output": {"content": "/workspace/uploads/shot.png: an image, 12 bytes",
+                       "images": [img], "is_error": False}}
+    msg = {"role": "assistant", "parts": [call]}
+    no_vis = render._assistant(msg, False, lambda _a: b"\x89PNG\r\n\x1a\nfake")
+    assert no_vis[1]["role"] == "tool"
+    assert isinstance(no_vis[1]["content"], str)
+    assert no_vis[1]["content"].endswith(render.NO_VISION_IMAGE)
+
+    with_vis = render._assistant(msg, True, lambda _a: b"\x89PNG\r\n\x1a\nfake")
+    assert isinstance(with_vis[1]["content"], list)
+    assert render.NO_VISION_IMAGE not in with_vis[1]["content"][0]["text"]
+
+    verify_msg = {"role": "assistant", "parts": [{**call, "name": "render_page",
+                                                   "harness": "verify"}]}
+    verify_out = render._assistant(verify_msg, False, lambda _a: b"\x89PNG\r\n\x1a\nfake")
+    assert render.NO_VISION_IMAGE not in verify_out[1]["content"]
 
 
 def test_two_attachments_share_one_budget_and_names_never_clash():

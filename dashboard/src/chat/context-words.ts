@@ -119,12 +119,25 @@ export function sandboxCallWords(d: SandboxCallData): string {
   return `The sandbox did not start: ${d.why ?? 'no room'} (waited ${d.waited_s ?? 0} s${gave}). The command did not run.`;
 }
 
-/** an attachment chip's figures, and for a file too long to include, what happens to it
- *  (SRV-487, VIS-169) */
-export function attachmentWords(a: Attachment): { size: string; warn: string | null } {
+/** an attachment chip's figures, and for a file too long to include or an image on a non-vision
+ *  model, what happens to it (SRV-487, VIS-169) */
+export function attachmentWords(
+  a: Attachment,
+  ctx?: { vision?: boolean; modelName?: string; hasVisionModel?: boolean },
+): { size: string; warn: string | null } {
   const size = [bytes(a.bytes, 0), a.tokens != null ? `${compact(a.tokens)} tok` : ''].filter(Boolean).join(' · ');
-  const warn = a.inline === false ? `${a.name} is too long to include (about ${exact(a.tokens)} tokens): the model gets one line with its name, size and path${a.path ? ` (${a.path})` : " in the chat's workspace"}.` : null;
-  return { size, warn };
+  if (a.inline === false) {
+    return {
+      size,
+      warn: `${a.name} is too long to include (about ${exact(a.tokens)} tokens): the model gets one line with its name, size and path${a.path ? ` (${a.path})` : " in the chat's workspace"}.`,
+    };
+  }
+  if (a.kind === 'image' && ctx?.vision === false) {
+    const who = ctx.modelName || 'This model';
+    const tip = ctx.hasVisionModel ? ' Switch to a model that reads images.' : '';
+    return { size, warn: `${a.name}: ${who} does not read images, so it will not see this image.${tip}` };
+  }
+  return { size, warn: null };
 }
 
 /** a skill's size in the prompt */

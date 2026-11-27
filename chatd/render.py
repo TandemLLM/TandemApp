@@ -88,6 +88,9 @@ def _user(m: dict, vision: bool, blob=None) -> dict:
                 images.append({"type": "image_url", "image_url": {
                     "url": f"data:{a.get('mime') or 'image/png'};base64,"
                            + base64.b64encode(data).decode()}})
+            else:
+                text += attach.image_no_vision_line(a)
+                continue
         elif a.get("kind") == "text":
             body = data.decode("utf-8", "replace")
             if not inlined(a):
@@ -126,6 +129,8 @@ def steps(parts: list[dict]) -> list[list[dict]]:
 TOOL_IMAGES_CAP = 16
 TOOL_IMAGES_MIN = 2
 LEFT_OUT = "\n[The image of this result is left out: a newer screenshot follows.]"
+NO_VISION_IMAGE = ("\n[Image not shown: this model does not read images. "
+                   "Do not retry reading or rendering it to view it.]")
 
 
 def _image_part(a: dict, data: bytes) -> dict:
@@ -424,7 +429,10 @@ def _assistant(m: dict, vision: bool, blob=None, keep_reasoning: bool = True,
         images = []
         for c in calls:
             text, own = result_for(c, fold_before, c.get("id") in (folded or ())), []
-            for a in ((c.get("output") or {}).get("images") or []) if vision else []:
+            tool_imgs = (c.get("output") or {}).get("images") or []
+            if tool_imgs and not vision and c.get("harness") != "verify":
+                text += NO_VISION_IMAGE
+            for a in tool_imgs if vision else []:
                 if keep is not None and a.get("id") not in keep:
                     text += LEFT_OUT
                     continue

@@ -255,7 +255,13 @@ export class QseChatComposer extends LightElement {
 
   /** the view forwards drops and pastes from the whole thread */
   acceptFiles(list: FileList | File[]): void {
+    this.dragging = false;
     void this.addFiles(list);
+  }
+
+  private removeFile(id: string): void {
+    this.files = this.files.filter((x) => x.id !== id);
+    this.blobs.delete(id);
   }
 
   private onPaste(e: ClipboardEvent): void {
@@ -272,17 +278,21 @@ export class QseChatComposer extends LightElement {
     const s = this.settings;
     const caps = this.caps;
     const model = caps?.models.find((m) => m.id === s?.model) ?? caps?.models[0];
+    const noVision = model?.capabilities?.vision === false;
+    const hasVisionModel = !!caps?.models.some((m) => m.capabilities?.vision);
+    const attCtx = { vision: model?.capabilities?.vision, modelName: model?.name, hasVisionModel };
     const toolsOn = s ? s.tools.length : 0;
     const mcpOn = s ? s.mcp.length : 0;
     return html`<form class="ch-composer ${this.dragging ? 'is-drag' : ''} ${this.running ? 'is-running' : ''}" @submit=${(e: Event) => (e.preventDefault(), this.send())}
       @dragover=${(e: DragEvent) => (e.preventDefault(), (this.dragging = true))} @dragleave=${() => (this.dragging = false)} @drop=${(e: DragEvent) => {
         e.preventDefault();
+        e.stopPropagation();
         this.dragging = false;
         if (e.dataTransfer?.files.length) void this.addFiles(e.dataTransfer.files);
       }}>
       ${this.slash ? this.renderSlash() : nothing}
       ${this.agentsNote ? html`<p class="ch-agents-note small" role="status">${this.agentsNote}<button type="button" class="btn btn-ghost btn-sm" aria-label="Dismiss" @click=${() => this.fire('ch-agents-note-close')}>${icon('x')}</button></p>` : nothing}
-      ${this.files.length ? html`<div class="ch-attachments ch-attachments-draft">${this.files.map((a) => html`<span class="ch-chip">${a.kind === 'image' && a.preview ? html`<img src=${a.preview} alt="" />` : icon('file')}<span class="ch-chip-name">${a.name}</span><span class="ch-chip-size num">${attachmentWords(a).size}</span>${a.inline === false ? html`<span class="ch-chip-warn warn-ink">as a file</span>` : nothing}<button type="button" class="ch-chip-x" aria-label=${`Remove ${a.name}`} @click=${() => (this.files = this.files.filter((x) => x.id !== a.id))}>${icon('x')}</button></span>`)}</div>${this.files.map((a) => attachmentWords(a).warn).filter(Boolean).map((w) => html`<p class="ch-attach-warn warn-ink small" role="status">${w}</p>`)}` : nothing}
+      ${this.files.length ? html`<div class="ch-attachments ch-attachments-draft">${this.files.map((a) => html`<span class="ch-chip">${a.kind === 'image' && a.preview ? html`<img src=${a.preview} alt="" />` : icon('file')}<span class="ch-chip-name">${a.name}</span><span class="ch-chip-size num">${attachmentWords(a, attCtx).size}</span>${a.inline === false ? html`<span class="ch-chip-warn warn-ink">as a file</span>` : a.kind === 'image' && noVision ? html`<span class="ch-chip-warn warn-ink">no vision</span>` : nothing}<button type="button" class="ch-chip-x" aria-label=${`Remove ${a.name}`} @click=${() => this.removeFile(a.id)}>${icon('x')}</button></span>`)}</div>${this.files.map((a) => attachmentWords(a, attCtx).warn).filter(Boolean).map((w) => html`<p class="ch-attach-warn warn-ink small" role="status">${w}</p>`)}` : nothing}
       <label class="sr-only" for="ch-input">Message</label>
       <textarea id="ch-input" rows="1" placeholder=${this.running ? (this.phone ? 'Steer the run' : 'Steer: goes in after the current step') : this.phone ? 'Message TandemLLM' : 'Message TandemLLM, or / for a command'} .value=${this.text} ?disabled=${this.disabled} @input=${this.onInput} @keydown=${this.onKey} @paste=${this.onPaste}></textarea>
       <div class="ch-composer-row">
