@@ -80,6 +80,8 @@ DEFAULT_SETTINGS = {
     # VIS-E15: Agents mode (the main agent plans and gives the file work to workers, chatd/tasks.py),
     # off: today's single loop, byte for byte; a worker's model calls; the tasks one run may give
     "agents": False, "task_max_steps": 40, "task_max_per_run": 8,
+    # Vision helper model for non-vision chat models ("auto", model id, "off", or null = default)
+    "vision_helper": None,
 }
 # `max`: a provider's own top level (DeepSeek: low, high, max), offered for its models only
 EFFORTS = ("auto", "low", "medium", "high", "xhigh", "max")
@@ -768,13 +770,13 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
         return self.permission_modes()
 
     def patch_defaults(self, body: dict) -> dict:
-        """PATCH /defaults {permission_mode, agents}: the settings a new chat starts with that the
-        user sets; answers the capabilities' defaults."""
+        """PATCH /defaults {permission_mode, agents, vision_helper}: the settings a new chat starts
+        with that the user sets; answers the capabilities' defaults."""
         clean = _clean_settings(body)
-        other = sorted(k for k in clean if k not in ("permission_mode", "agents"))
+        other = sorted(k for k in clean if k not in ("permission_mode", "agents", "vision_helper"))
         if other or not clean:
-            raise ApiError(400, "bad_request", "only permission_mode and agents can be set as "
-                                               "defaults")
+            raise ApiError(400, "bad_request", "only permission_mode, agents and vision_helper can "
+                                               "be set as defaults")
         if "permission_mode" in clean:
             if clean["permission_mode"] is None:
                 raise ApiError(400, "bad_request", f"permission_mode must be one of {', '.join(tools_mod.MODES)}")
@@ -783,6 +785,12 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
             self.store.run("INSERT OR REPLACE INTO meta VALUES ('agents_default', ?)",
                            ("1" if clean["agents"] else "0",))
             self._caps = None
+        if "vision_helper" in clean:
+            vh = clean["vision_helper"] or "auto"
+            self.store.run("INSERT OR REPLACE INTO meta VALUES ('vision_helper_default', ?)",
+                           (vh,))
+            self._caps = None
+            self.emit_global({"type": "vision_helper.default", "default": vh})
         return self.capabilities()["defaults"]
 
     def agents_default(self) -> bool:
@@ -1719,12 +1727,51 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
         caps = {k: v for k, v in self._caps[1].items() if not k.startswith("_")}
         caps["session"] = {"password_set": password_set, "signed_in": signed_in,
                            "sandbox": "ready" if self.sandboxes.available() else "not_installed"}
+        vh_def = self.vision_helper_default()
+        vmodels = self.vision_models()
         caps["defaults"] = {**caps["defaults"],
-                            "tools": [t.name for t in self.available_builtins()]}
+                            "tools": [t.name for t in self.available_builtins()],
+                            "vision_helper": vh_def}
         caps["commands"] = self.commands()
         ws = self.web_search_global()
         caps["web_search"] = {"provider": ws["provider"], "providers": list(websearch.PROVIDERS)}
+        caps["vision_helper"] = {"default": vh_def,
+                                 "auto": vmodels[0]["id"] if vmodels else None}
         return caps
+
+    def vision_models(self) -> list[dict]:
+        """Loaded vision-capable models, preferring local fleet models first, then fast cloud."""
+        self._refresh()
+        models = [m for m in (self._caps[1].get("_models") or [])
+                  if (m.get("capabilities") or {}).get("vision") and m.get("loaded", True)]
+
+        def rank(item):
+            idx, m = item
+            mid = (m.get("id") or "").lower()
+            local = 0 if m.get("backend") != "cloud" else 1
+            fast = 0 if any(k in mid for k in ("flash", "haiku", "mini", "nano")) else 1
+            return (local, fast, idx)
+
+        return [m for _, m in sorted(enumerate(models), key=rank)]
+
+    def vision_helper_default(self) -> str:
+        r = self.store.one("SELECT value FROM meta WHERE key = 'vision_helper_default'")
+        return r["value"] if r and r["value"] else "auto"
+
+    def vision_helper_for(self, settings: dict, info: dict) -> dict | None:
+        if info.get("vision"):
+            return None
+        choice = settings.get("vision_helper")
+        if choice is None:
+            choice = self.vision_helper_default()
+        if choice == "off":
+            return None
+        vmodels = [m for m in self.vision_models() if m.get("id") != info.get("id")]
+        if not vmodels:
+            return None
+        if choice in ("", "auto"):
+            return vmodels[0]
+        return next((m for m in vmodels if m.get("id") == choice), None)
 
     def _build_caps(self, facts: dict) -> dict:
         models = self.engine.models()
@@ -2135,6 +2182,14 @@ def _clean_settings(patch: dict) -> dict:
             out["web_search"] = websearch.clean_override(out["web_search"])
         except websearch.Invalid as exc:
             raise ApiError(400, "bad_request", str(exc), {"field": exc.field}) from None
+    if "vision_helper" in out:
+        vh = out["vision_helper"]
+        if vh is not None:
+            if not isinstance(vh, str) or len(vh) > 160:
+                raise ApiError(400, "bad_request",
+                               "vision_helper must be a model id, 'auto', or 'off'")
+            vh = vh.strip()
+            out["vision_helper"] = "auto" if vh == "" else vh
     return out
 
 

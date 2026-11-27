@@ -497,6 +497,8 @@ export interface ChatSettings {
   /** a worker's model calls (40) and the tasks a run may give (8) */
   task_max_steps?: number;
   task_max_per_run?: number;
+  /** vision helper model for non-vision chats ('auto', model id, 'off', or null = default) */
+  vision_helper?: string | null;
 }
 /** ask: every tool asks unless its policy says always; auto (the default): what stays in the
  *  sandbox runs (commands, reads, workspace writes), the internet asks; yolo: nothing asks */
@@ -638,6 +640,8 @@ export interface Capabilities {
   session: { password_set: boolean; signed_in: boolean; sandbox: 'ready' | 'not_installed' | 'error' };
   /** the global web search provider (absent on an older server) */
   web_search?: { provider: WebSearchProvider; providers: WebSearchProvider[] };
+  /** vision helper default and auto-picked model id (absent on an older server) */
+  vision_helper?: { default: string; auto: string | null };
 }
 
 // ---- web search (SRV-469, VIS-157) -------------------------------------------------------------

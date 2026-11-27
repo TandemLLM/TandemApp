@@ -10,8 +10,9 @@ function defineProps<T extends object>(obj: T, props: Record<string, unknown>): 
   return obj;
 }
 
-describe('composer drag-and-drop and attachment cleanup', () => {
+describe('composer drag-and-drop, chip layout, and vision banner', () => {
   const src = readFileSync(new URL('../src/chat/composer.ts', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/styles/chat.css', import.meta.url), 'utf8');
 
   it('stops drop propagation on the composer form so view.ts does not attach the same files twice', () => {
     const dropIdx = src.indexOf('@drop=${(e: DragEvent) => {');
@@ -62,8 +63,24 @@ describe('composer drag-and-drop and attachment cleanup', () => {
     expect(el.fileOf('a2')).toBeDefined();
   });
 
-  it('shows the no vision chip badge and passes model vision context to attachmentWords', () => {
-    expect(src).toContain('no vision');
-    expect(src).toContain('attachmentWords(a, attCtx)');
+  it('renders a consolidated one-click vision banner and vision helper selector without noisy chip text', () => {
+    expect(src).toContain('ch-vision-banner');
+    expect(src).toContain('ch-vision-switch');
+    expect(src).toContain('shortFileName(a.name)');
+    expect(src).toContain('data-pop-vision-helper');
+    expect(src).not.toContain('>no vision<');
+  });
+
+  it('keeps chip size unwrapped and desktop composer row on one line without clipping popovers', () => {
+    const rule = (sel: string) => {
+      const i = css.indexOf(`\n${sel} {`);
+      expect(i, sel).toBeGreaterThan(-1);
+      return css.slice(i, css.indexOf('}', i));
+    };
+    expect(rule('.ch-chip-name')).toMatch(/min-width:\s*0/);
+    expect(rule('.ch-chip-size')).toMatch(/white-space:\s*nowrap/);
+    expect(rule('.ch-chip-size')).toMatch(/flex:\s*none/);
+    expect(rule('.ch-composer-row')).toMatch(/flex-wrap:\s*nowrap/);
+    expect(rule('.ch-pills')).not.toMatch(/overflow-x/);
   });
 });

@@ -139,6 +139,7 @@ export class QseChatSettings extends LightElement {
       <p class="ch-settings-lead">What the model may call, and when it has to ask. These are the defaults for new chats; a chat's own choices sit in its composer.</p>
       ${this.renderMode()}
       ${this.renderAgents()}
+      ${this.renderVisionHelper()}
       <label class="field field-search ch-settings-search"><span class="sr-only">Search tools</span>${icon('search')}<input type="search" placeholder="Search tools" .value=${this.filter} @input=${(e: Event) => (this.filter = (e.target as HTMLInputElement).value)} /></label>
       <ul class="ch-tool-list">
         ${list.map(
@@ -257,6 +258,22 @@ export class QseChatSettings extends LightElement {
           ? html`<label class="switch ch-agents-row" data-agents="chat"><input type="checkbox" .checked=${on} @change=${(e: Event) => ((e.target as HTMLInputElement).checked = on, flip())} /><span>Agents in "${c.title}"</span></label>
             ${this.confirmAgents ? html`<span class="ch-confirm" data-agents-ask><span class="small">${agentsAsk(c.context.used, !!c.run)}</span><button type="button" class="btn btn-ghost btn-sm" @click=${() => (this.confirmAgents = false)}>Cancel</button><button type="button" class="btn btn-sm btn-primary" @click=${flip}>${on ? 'Turn off' : 'Turn on'}</button></span>` : nothing}`
           : nothing}
+      </div>`;
+  }
+
+  private renderVisionHelper(): TemplateResult | typeof nothing {
+    const vmodels = (this.caps?.models ?? []).filter((m) => m.capabilities?.vision && m.loaded !== false);
+    if (!vmodels.length) return nothing;
+    const def = this.caps?.vision_helper?.default ?? this.caps?.defaults.vision_helper ?? 'auto';
+    const autoName = this.caps?.vision_helper?.auto ? (vmodels.find((m) => m.id === this.caps?.vision_helper?.auto)?.name ?? this.caps?.vision_helper?.auto) : null;
+    return html`<h4 class="ch-settings-h4">Vision helper</h4>
+      <p class="ch-settings-lead">When a chat runs on a text-only model, <code>inspect_image</code> sends only the image and a focused question to this helper so the chat keeps its local context.</p>
+      <div class="ch-add-row">
+        <label class="field ch-ws-field"><span class="sr-only">Default vision helper</span><select data-vision-helper="default" ?disabled=${!this.caps} @change=${(e: Event) => this.fire('ch-defaults-patch', { patch: { vision_helper: (e.target as HTMLSelectElement).value } })}>
+          <option value="auto" ?selected=${def === 'auto'}>Auto${autoName ? ` (${autoName})` : ''}</option>
+          ${vmodels.map((m) => html`<option value=${m.id} ?selected=${def === m.id}>${m.name}</option>`)}
+          <option value="off" ?selected=${def === 'off'}>Off</option>
+        </select></label>
       </div>`;
   }
 

@@ -2,7 +2,7 @@
 // nothing (2026-10-14: "KV for this chat —", "resident prefix —", "running, 0 B", "— tokens").
 
 import { bytes, compact, exact } from '../lib/format';
-import type { Attachment, ContextReport, HarnessMemory, Run, SandboxCallData, SandboxStatus } from './types';
+import type { Attachment, Capabilities, ChatSettings, ContextReport, HarnessMemory, ModelInfo, Run, SandboxCallData, SandboxStatus } from './types';
 
 export const NOT_TRACKED = 'not tracked for this model';
 /** a cloud model's tokens per round and acceptance: nothing drafts on this box */
@@ -138,6 +138,46 @@ export function attachmentWords(
     return { size, warn: `${a.name}: ${who} does not read images, so it will not see this image.${tip}` };
   }
   return { size, warn: null };
+}
+
+/** middle-truncate long filenames (such as sha256 paste/upload names) while keeping the extension */
+export function shortFileName(name: string, max = 24): string {
+  if (name.length <= max) return name;
+  const dot = name.lastIndexOf('.');
+  const ext = dot > 0 && name.length - dot <= 6 ? name.slice(dot) : '';
+  const stem = ext ? name.slice(0, dot) : name;
+  const keep = max - ext.length - 1;
+  if (keep < 4) return name.slice(0, max - 1) + '…';
+  const head = Math.ceil(keep * 0.6);
+  const tail = keep - head;
+  return stem.slice(0, head) + '…' + (tail > 0 ? stem.slice(-tail) : '') + ext;
+}
+
+/** preferred vision-capable model (local first, then fast cloud) */
+export function pickVisionModel(models: ModelInfo[] | undefined, excludeId?: string): ModelInfo | null {
+  const list = (models ?? []).filter((m) => m.capabilities?.vision && m.loaded !== false && m.id !== excludeId);
+  if (!list.length) return null;
+  const score = (m: ModelInfo) =>
+    (m.backend !== 'cloud' ? 0 : 2) + (/flash|haiku|mini|nano/i.test(m.id) ? 0 : 1);
+  return [...list].sort((a, b) => score(a) - score(b))[0];
+}
+
+/** active vision helper model for a non-vision chat, or null when off / unnecessary */
+export function effectiveVisionHelper(
+  caps: Capabilities | null | undefined,
+  s: ChatSettings | null | undefined,
+  activeModel?: ModelInfo | null,
+): ModelInfo | null {
+  if (activeModel?.capabilities?.vision !== false) return null;
+  const choice = s?.vision_helper ?? caps?.vision_helper?.default ?? 'auto';
+  if (choice === 'off') return null;
+  const list = (caps?.models ?? []).filter((m) => m.capabilities?.vision && m.loaded !== false && m.id !== activeModel?.id);
+  if (!list.length) return null;
+  if (!choice || choice === 'auto') {
+    const autoId = caps?.vision_helper?.auto;
+    return (autoId ? list.find((m) => m.id === autoId) : null) ?? pickVisionModel(list);
+  }
+  return list.find((m) => m.id === choice) ?? null;
 }
 
 /** a skill's size in the prompt */

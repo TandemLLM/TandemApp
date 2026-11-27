@@ -36,7 +36,7 @@ import re
 from chatd.ids import iso, now_ms, ulid
 
 PLAN_TOOLS = ("read_file", "glob", "grep", "web_search", "web_fetch", "library_search",
-              "library_read", "present", "todo_write")
+              "library_read", "present", "todo_write", "inspect_image")
 PLAN_REFUSAL = "plan mode: read tools only. Write the plan; the user approves it before any change."
 PLAN_RULE = ("Plan mode is on: investigate with the read tools, change nothing, and answer with a "
              "numbered plan of concrete steps the user can approve. Do not carry it out yet.")

@@ -270,7 +270,7 @@ export class QseChat extends LightElement {
    *  VIS-286: `models.changed`, the engine switched models: the composer names the model that
    *  answers now (chatd's /capabilities holds the new list before it sends the event) */
   private async onGlobal(ev: { type: string; conversation_id?: string; status?: string }): Promise<void> {
-    if (ev.type === 'models.changed') {
+    if (ev.type === 'models.changed' || ev.type === 'vision_helper.default') {
       const run = this.boots.current();
       await this.loadCaps(run);
       return;

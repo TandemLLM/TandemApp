@@ -13,7 +13,7 @@ import type { Attachment, Capabilities, ChatSettings, EffortChoice, ModelInfo, P
 import { defaultEffort, effortsFor, effortWord, nearestEffort, promptArgs, localId, toolLabel } from './types';
 import { modeDesc, modeOf, modeWord, PERMISSION_MODES } from './permission';
 import { chatProvider, providerWord } from './websearch';
-import { attachmentWords } from './context-words';
+import { attachmentWords, effectiveVisionHelper, pickVisionModel, shortFileName } from './context-words';
 import { AGENTS_HINT, agentsAsk } from './tasks';
 import { onFleet, type FleetState } from '../lib/fleet-state';
 import { deploymentOf, isFleet } from '../lib/where';
@@ -279,8 +279,9 @@ export class QseChatComposer extends LightElement {
     const caps = this.caps;
     const model = caps?.models.find((m) => m.id === s?.model) ?? caps?.models[0];
     const noVision = model?.capabilities?.vision === false;
-    const hasVisionModel = !!caps?.models.some((m) => m.capabilities?.vision);
-    const attCtx = { vision: model?.capabilities?.vision, modelName: model?.name, hasVisionModel };
+    const helperModel = effectiveVisionHelper(caps, s, model);
+    const bestVision = noVision ? pickVisionModel(caps?.models, model?.id) : null;
+    const hasImageDraft = this.files.some((a) => a.kind === 'image');
     const toolsOn = s ? s.tools.length : 0;
     const mcpOn = s ? s.mcp.length : 0;
     return html`<form class="ch-composer ${this.dragging ? 'is-drag' : ''} ${this.running ? 'is-running' : ''}" @submit=${(e: Event) => (e.preventDefault(), this.send())}
@@ -292,7 +293,13 @@ export class QseChatComposer extends LightElement {
       }}>
       ${this.slash ? this.renderSlash() : nothing}
       ${this.agentsNote ? html`<p class="ch-agents-note small" role="status">${this.agentsNote}<button type="button" class="btn btn-ghost btn-sm" aria-label="Dismiss" @click=${() => this.fire('ch-agents-note-close')}>${icon('x')}</button></p>` : nothing}
-      ${this.files.length ? html`<div class="ch-attachments ch-attachments-draft">${this.files.map((a) => html`<span class="ch-chip">${a.kind === 'image' && a.preview ? html`<img src=${a.preview} alt="" />` : icon('file')}<span class="ch-chip-name">${a.name}</span><span class="ch-chip-size num">${attachmentWords(a, attCtx).size}</span>${a.inline === false ? html`<span class="ch-chip-warn warn-ink">as a file</span>` : a.kind === 'image' && noVision ? html`<span class="ch-chip-warn warn-ink">no vision</span>` : nothing}<button type="button" class="ch-chip-x" aria-label=${`Remove ${a.name}`} @click=${() => this.removeFile(a.id)}>${icon('x')}</button></span>`)}</div>${this.files.map((a) => attachmentWords(a, attCtx).warn).filter(Boolean).map((w) => html`<p class="ch-attach-warn warn-ink small" role="status">${w}</p>`)}` : nothing}
+      ${this.files.length ? html`<div class="ch-attachments ch-attachments-draft">${this.files.map((a) => {
+        const w = attachmentWords(a);
+        const unseen = a.kind === 'image' && noVision && !helperModel;
+        const via = a.kind === 'image' && noVision && helperModel;
+        return html`<span class="ch-chip ${unseen ? 'is-unseen' : ''}" title=${`${a.name}, ${w.size}`}>${a.kind === 'image' && a.preview ? html`<img src=${a.preview} alt="" />` : icon('file')}<span class="ch-chip-name">${shortFileName(a.name)}</span><span class="ch-chip-size num">${w.size}</span>${a.inline === false ? html`<span class="ch-chip-warn warn-ink">as a file</span>` : via ? html`<span class="ch-chip-via">via ${shortModelName(helperModel!.name)}</span>` : nothing}<button type="button" class="ch-chip-x" aria-label=${`Remove ${a.name}`} @click=${() => this.removeFile(a.id)}>${icon('x')}</button></span>`;
+      })}</div>${this.files.map((a) => attachmentWords(a).warn).filter(Boolean).map((w) => html`<p class="ch-attach-warn warn-ink small" role="status">${w}</p>`)}` : nothing}
+      ${noVision && hasImageDraft && !helperModel ? html`<div class="ch-vision-banner small" role="status"><span>${model?.name ?? 'This model'} doesn't read images — it only gets the file path.</span>${bestVision ? html`<button type="button" class="btn btn-sm ch-vision-switch" @click=${() => this.patch(modelPatch(bestVision))}>Switch to ${shortModelName(bestVision.name)}</button>` : nothing}<button type="button" class="linkish" @click=${(e: Event) => (e.stopPropagation(), (this.pop = 'model'))}>Other models</button></div>` : nothing}
       <label class="sr-only" for="ch-input">Message</label>
       <textarea id="ch-input" rows="1" placeholder=${this.running ? (this.phone ? 'Steer the run' : 'Steer: goes in after the current step') : this.phone ? 'Message TandemLLM' : 'Message TandemLLM, or / for a command'} .value=${this.text} ?disabled=${this.disabled} @input=${this.onInput} @keydown=${this.onKey} @paste=${this.onPaste}></textarea>
       <div class="ch-composer-row">
@@ -404,6 +411,11 @@ export class QseChatComposer extends LightElement {
   private renderToolsPop(s: ChatSettings): TemplateResult {
     const builtin = this.tools.filter((t) => t.source.kind !== 'mcp' && t.enabled);
     const servers = [...new Set(this.tools.filter((t) => t.source.kind === 'mcp').map((t) => (t.source as { id: string }).id))];
+    const visionModels = (this.caps?.models ?? []).filter((m) => m.capabilities?.vision && m.loaded !== false);
+    const active = this.caps?.models.find((m) => m.id === s.model) ?? this.caps?.models[0];
+    const vhCur = s.vision_helper ?? '';
+    const vhDef = this.caps?.vision_helper?.default ?? 'auto';
+    const vhAutoName = this.caps?.vision_helper?.auto ? (visionModels.find((m) => m.id === this.caps?.vision_helper?.auto)?.name ?? this.caps?.vision_helper?.auto) : null;
     const toggle = (id: string) => this.patch({ tools: s.tools.includes(id) ? s.tools.filter((x) => x !== id) : [...s.tools, id] });
     const toggleMcp = (id: string) => this.patch({ mcp: s.mcp.includes(id) ? s.mcp.filter((x) => x !== id) : [...s.mcp, id] });
     return html`<div class="ch-pop ch-pop-wide" role="menu">
@@ -413,6 +425,20 @@ export class QseChatComposer extends LightElement {
       <div class="ch-pop-group"><div class="ch-pop-title">Checks</div>
         <label class="ch-pop-check" data-pop-verify><input type="checkbox" .checked=${s.verify !== false} @change=${() => this.patch({ verify: s.verify === false })} /><code>verify apps</code><span class="ch-pop-desc">a run that builds or changes a page or app loads it in a browser before it ends, and the model reads what the check found</span></label>
       </div>
+      ${visionModels.length && active?.capabilities?.vision === false
+        ? html`<div class="ch-pop-group" data-pop-vision-helper><div class="ch-pop-title">Vision helper</div>
+            <label class="field ch-ws-field"><span class="sr-only">Vision helper in this chat</span><select class="ch-vh-select" @change=${(e: Event) => {
+              const v = (e.target as HTMLSelectElement).value;
+              this.patch({ vision_helper: v === '' ? null : v });
+            }}>
+              <option value="" ?selected=${vhCur === ''}>Default (${vhDef === 'off' ? 'off' : vhAutoName ? `auto: ${shortModelName(vhAutoName)}` : vhDef})</option>
+              <option value="auto" ?selected=${vhCur === 'auto'}>Auto${vhAutoName ? ` (${shortModelName(vhAutoName)})` : ''}</option>
+              ${visionModels.map((m) => html`<option value=${m.id} ?selected=${vhCur === m.id}>${m.name}</option>`)}
+              <option value="off" ?selected=${vhCur === 'off'}>Off (switch model manually)</option>
+            </select></label>
+            <span class="ch-pop-desc">lets ${active.name} call <code>inspect_image</code> on attached or rendered images without switching the chat</span>
+          </div>`
+        : nothing}
       <div class="ch-pop-group" data-pop-priority><div class="ch-pop-title">Memory priority</div>
         <div class="seg" role="radiogroup" aria-label="memory priority">${(['high', 'normal', 'low'] as const).map((p) => html`<button type="button" class="seg-btn ${(s.priority ?? 'normal') === p ? 'is-on' : ''}" role="radio" aria-checked=${(s.priority ?? 'normal') === p} title=${p === 'high' ? 'first in line when memory is tight; its cache is given up last' : p === 'low' ? 'waits behind the other chats; its idle cache is given up first' : 'in line by arrival'} @click=${() => this.patch({ priority: p })}>${p}</button>`)}</div>
         <span class="ch-pop-desc">when several chats need more memory than the box has, the higher one goes first; a waiting chat moves up a step every 30 minutes</span>
@@ -440,6 +466,10 @@ export function modelPatch(m: ModelInfo): Partial<ChatSettings> {
 /** "EXL3 4.0, 256k window": the parts a backend reports, none left empty */
 export function modelDesc(m: ModelInfo): string {
   return [m.weights, m.max_len ? `${Math.round(m.max_len / 1024)}k window` : '', m.capabilities?.vision ? 'reads images' : ''].filter(Boolean).join(', ');
+}
+
+function shortModelName(name: string): string {
+  return name.replace(/\s*\(cloud\)\s*$/i, '');
 }
 
 /** "auto effort" as the value and its word, the word in the quieter ink (VIS-185) */

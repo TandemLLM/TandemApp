@@ -123,7 +123,8 @@ def look_words(lk: dict | None) -> str:
             f", saturation {lk.get('saturation')} %")
 
 
-def check_words(rep: dict, target: dict, n: int, vision: bool, playtest: bool) -> str:
+def check_words(rep: dict, target: dict, n: int, vision: bool, playtest: bool,
+                *, has_helper: bool = False) -> str:
     """The check's result as the model reads it."""
     lines = [f"The harness checked the app before the run ends (check {n} of {ROUNDS}): it loaded "
              f"{target['url']} in headless Chromium at {' and '.join(map(str, WIDTHS))} px."]
@@ -153,7 +154,10 @@ def check_words(rep: dict, target: dict, n: int, vision: bool, playtest: bool) -
         lines.append("The screenshot at 1280 px is attached; the 390 px one is beside it in "
                      f"{posixpath.dirname(target.get('shot') or '') or '/workspace/.tandem/shots'}.")
     elif widths:
-        lines.append("You read no images here: judge the page by these facts.")
+        line = "You read no images here: judge the page by these facts."
+        if has_helper and target.get("shot"):
+            line += f" Call inspect_image on {target['shot']} if you need to check how it looks."
+        lines.append(line)
     if playtest:
         lines.append(f"The {PLAYTEST} package is in this task: a game or a flow of several steps "
                      f"needs its playtest too; this check only loaded the page.")
@@ -437,13 +441,17 @@ class VerifyMixin:
                 {"state": "not_run", "facts": verdict[:200]}
         shot = f"{shots}/page-{WIDTHS[0]}.png"
         tgt = {**tgt, "shot": shot}
+        settings = self.settings_of(ctx.cid)
+        has_helper = (not vision) and (
+            self.vision_helper_for(settings, self.model_info(settings.get("model"))) is not None)
         images = []
         try:
             images = [("image/png", ws.read(shot))]
         except (PathError, OSError):
             pass
         ok = bool(rep.get("ok"))
-        res = Result(check_words(rep, tgt, n, vision, playtest), is_error=not ok, images=images,
+        res = Result(check_words(rep, tgt, n, vision, playtest, has_helper=has_helper),
+                     is_error=not ok, images=images,
                      pane={"kind": "image", "ref": f"file:{shot}", "title": "verify"}
                      if images else None)
         return res, {"state": "passed" if ok else "problems",

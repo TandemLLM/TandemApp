@@ -70,18 +70,26 @@ def unplaced_line(a: dict) -> str:
             f"{MOUNT}/{UPLOADS}/ ({a['unplaced']}), so the sandbox's tools do not have it.]")
 
 
-def image_no_vision_line(a: dict) -> str:
-    """The prompt's line for an attached image when the model cannot read images."""
+def image_no_vision_line(a: dict, *, has_helper: bool = False) -> str:
+    """The prompt's line for an attached image when the model cannot read images inline."""
     where = (f"It is saved at {a['path']}." if a.get("path") else
              f"It could not be saved to {MOUNT}/{UPLOADS}/ ({a['unplaced']})." if
              a.get("unplaced") else
              "It was attached before attachments were saved to the workspace.")
+    if has_helper and a.get("path"):
+        return (f"\n\n[Attached image {a.get('name') or 'image'}: "
+                f"{size_words(int(a.get('bytes') or 0))}. "
+                f"This model does not read images inline. {where} "
+                f"Call inspect_image on that path if you need to see or examine its contents; "
+                f"for plain file operations (copying, moving, linking it in a project), "
+                f"use the path directly.]")
     return (f"\n\n[Attached image {a.get('name') or 'image'}: "
             f"{size_words(int(a.get('bytes') or 0))}. "
-            f"This model does not read images, so the image is not shown to you. "
-            f"{where} Do not try to view it with tools, scripts, or by rendering it; "
-            f"tell the user that this model cannot see images and suggest switching "
-            f"to a model that reads images.]")
+            f"This model does not read images, so the image is not shown to you. {where} "
+            f"If the user wants you to describe, read, or visually inspect the image, tell "
+            f"them this model cannot see images and suggest switching to a vision-capable "
+            f"model—do not try to inspect pixels with Pillow, ASCII art, OCR, or render_page. "
+            f"Normal file operations (copying, moving, or referencing the path in code) are fine.]")
 
 
 def unplaced_words(exc: Exception) -> str:

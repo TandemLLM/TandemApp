@@ -145,6 +145,43 @@ def _bash(ctx, a):
     return Result(out + tail, is_error=bool(code), exit_code=code)
 
 
+MAX_INSPECT_IMAGE_BYTES = 20 * 1024 * 1024
+
+
+def _image_mime(head: bytes) -> str | None:
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def _inspect_image(ctx, a):
+    path = str(a.get("path") or "").strip()
+    question = str(a.get("question") or "").strip()
+    if not path:
+        raise ToolError("path is required")
+    if not question:
+        raise ToolError("question is required")
+    st = ctx.ws.stat(path)
+    if stat.S_ISDIR(st.st_mode):
+        raise ToolError(f"{path} is a directory")
+    if st.st_size > MAX_INSPECT_IMAGE_BYTES:
+        raise ToolError(f"{path} is too large to inspect ({st.st_size:,} bytes; max "
+                        f"{MAX_INSPECT_IMAGE_BYTES:,})")
+    data = ctx.ws.read(path, limit=MAX_INSPECT_IMAGE_BYTES + 1)
+    if len(data) > MAX_INSPECT_IMAGE_BYTES:
+        raise ToolError(f"{path} is too large to inspect (max {MAX_INSPECT_IMAGE_BYTES:,} bytes)")
+    mime = _image_mime(data[:16])
+    if not mime:
+        raise ToolError(f"{path} is not a supported image (png, jpg, gif, webp)")
+    return ctx.inspect_image(path, mime, data, question)
+
+
 def _read(ctx, a):
     path = str(a.get("path") or "")
     st = ctx.ws.stat(path)
@@ -802,22 +839,28 @@ BUILTINS = [
              "id": _S, "text": _S, "state": {"type": "string",
                                             "enum": ["pending", "in_progress", "done"]}},
              ["text", "state"])}}, ["items"]), executor=_todo_write),
+    Tool("inspect_image", "Inspect an image file in /workspace using the configured vision "
+         "helper model. Pass the file path (for example /workspace/uploads/shot.png) and a "
+         "focused question about what to examine, read, or describe in the image.",
+         _obj({"path": _S, "question": _S}, ["path", "question"]),
+         risk="network", default="ask", needs="vision_helper", executor=_inspect_image),
     # last, so the tools before it keep their order: only Agents mode lists it (chatd/agent.py
     # tools_for), never the chat's tool picker
     Tool("task", TASK_DESCRIPTION, TASK_SCHEMA, risk="task", default="allow", executor=_task),
 ]
 BY_NAME = {t.name: t for t in BUILTINS}
 #: the tools a mode adds, not the chat's picker (capabilities, GET /tools)
-MODE_TOOLS = ("task",)
+MODE_TOOLS = ("task", "inspect_image")
 #: a worker's tools (VIS-E15), in BUILTINS order: every file and command tool; no task (depth 1),
 #: no todo_write (the main agent keeps the list), no MCP in phase 1
 WORKER_TOOLS = ("bash", "read_file", "write_file", "edit_file", "glob", "grep", "web_search",
-                "web_fetch", "render_page", "present", "library_search", "library_read")
+                "web_fetch", "render_page", "present", "library_search", "library_read",
+                "inspect_image")
 ONE_TASK = "one task at a time: call it again after you read this report"
 #: SRV-583: a main agent's tools in Agents mode (BUILTINS order, then the chat's MCP tools): no
 #: bash, write_file or edit_file, so no tool brings a whole file in and the work goes to workers
 AGENTS_TOOLS = ("read_file", "glob", "grep", "web_search", "web_fetch", "render_page", "present",
-                "library_search", "library_read", "todo_write", "task")
+                "library_search", "library_read", "todo_write", "inspect_image", "task")
 AGENTS_REFUSAL = "not available in Agents mode: give this to a worker with task"
 #: a call a stop cut short, after Continue (SRV-585): never run again; the model checks and decides
 INTERRUPTED_CALL = ("this call was interrupted and its effect is unknown; check the file before "
@@ -1024,6 +1067,8 @@ def summary(tool: str, args: dict) -> str:
         return f"Fetch {str(args.get('url') or '')[:300]}"
     if tool == "web_search":
         return f"Search the web for \"{str(args.get('query') or '')[:300]}\""
+    if tool == "inspect_image":
+        return f"Inspect image {args.get('path')} ({str(args.get('question') or '')[:160]})"
     if tool == "write_file":
         n = len(str(args.get("content") or "").encode())
         return f"Write {args.get('path')} ({n:,} bytes)"

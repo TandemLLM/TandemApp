@@ -1,8 +1,8 @@
 // The Context panel's words for a figure it has no value for (VIS-137): a value, or why there is
 // none, never a bare dash.
 import { describe, expect, it } from 'vitest';
-import { AFTER_TURN, NEXT_TURN, NOT_TRACKED, attachmentWords, kvWords, partWords, residentWords, sandboxCallWords, sandboxWords, skillTokens, turnFigure } from '../src/chat/context-words';
-import type { Attachment, ContextReport, SandboxStatus } from '../src/chat/types';
+import { AFTER_TURN, NEXT_TURN, NOT_TRACKED, attachmentWords, effectiveVisionHelper, kvWords, partWords, pickVisionModel, residentWords, sandboxCallWords, sandboxWords, shortFileName, skillTokens, turnFigure } from '../src/chat/context-words';
+import type { Attachment, Capabilities, ChatSettings, ContextReport, ModelInfo, SandboxStatus } from '../src/chat/types';
 
 describe('the Context panel says why a figure is missing', () => {
   const mem = (m: Partial<ContextReport['memory']>): ContextReport['memory'] => ({ kv_bytes: null, resident_bytes: null, sandbox_disk_bytes: null, ...m });
@@ -65,5 +65,36 @@ describe('the Context panel says why a figure is missing', () => {
     expect(partWords('system', 0, null, 'engine')).toBe('next turn');
     expect(partWords('tools', 0, undefined, 'proxy')).toBe('not tracked');
     expect(partWords('files', 0, null, 'engine')).toBe('0');
+  });
+});
+
+describe('shortFileName and vision helper selection', () => {
+  const models: ModelInfo[] = [
+    { id: 'TandemLLM', name: 'Hy4-flash', weights: 'hy4-3.56', max_len: 262_144, profiles: [], backend: 'engine', capabilities: { thinking: true, effort_levels: [], tools: true, vision: false, structured: false } },
+    { id: 'claude-opus', name: 'Claude Opus 5.5 (cloud)', weights: '', max_len: 977_000, profiles: [], backend: 'cloud', capabilities: { thinking: true, effort_levels: [], tools: true, vision: true, structured: false } },
+    { id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash (cloud)', weights: '', max_len: 1_048_576, profiles: [], backend: 'cloud', capabilities: { thinking: true, effort_levels: [], tools: true, vision: true, structured: false } },
+    { id: 'local-vl', name: 'Local VL', weights: 'exl3', max_len: 65_536, profiles: [], backend: 'proxy', capabilities: { thinking: false, effort_levels: [], tools: true, vision: true, structured: false } },
+  ];
+  const caps = { models, efforts: ['auto'], commands: [], defaults: {} as ChatSettings, session: { password_set: false, signed_in: true, sandbox: 'ready' }, vision_helper: { default: 'auto', auto: 'local-vl' } } as Capabilities;
+
+  it('middle-truncates long sha256 filenames while preserving the extension', () => {
+    expect(shortFileName('shot.png')).toBe('shot.png');
+    const hashed = 'deb0039a03268ba7e523f1ce6f71917d1b444f02f278fffdf9e8b73a42d453fd.png';
+    const out = shortFileName(hashed);
+    expect(out.endsWith('.png')).toBe(true);
+    expect(out).toContain('…');
+    expect(out.length).toBeLessThanOrEqual(24);
+  });
+
+  it('prefers local vision models over cloud and fast cloud over heavy cloud', () => {
+    expect(pickVisionModel(models, 'TandemLLM')?.id).toBe('local-vl');
+    expect(pickVisionModel(models.filter((m) => m.id !== 'local-vl'), 'TandemLLM')?.id).toBe('deepseek-flash');
+  });
+
+  it('resolves effectiveVisionHelper from chat override, server default, and model vision', () => {
+    expect(effectiveVisionHelper(caps, { vision_helper: null } as ChatSettings, models[0])?.id).toBe('local-vl');
+    expect(effectiveVisionHelper(caps, { vision_helper: 'deepseek-flash' } as ChatSettings, models[0])?.id).toBe('deepseek-flash');
+    expect(effectiveVisionHelper(caps, { vision_helper: 'off' } as ChatSettings, models[0])).toBeNull();
+    expect(effectiveVisionHelper(caps, { vision_helper: 'auto' } as ChatSettings, models[2])).toBeNull();
   });
 });

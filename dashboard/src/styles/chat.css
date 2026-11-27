@@ -762,28 +762,44 @@ qse-chat-thread {
   border-radius: 8px;
   background: var(--bg-2);
   font-size: var(--fs-xs);
-  max-width: 260px;
+  max-width: 280px;
+  min-width: 0;
+}
+.ch-chip.is-unseen {
+  border-color: color-mix(in srgb, var(--warn, #d99b26) 55%, transparent);
 }
 .ch-chip img {
+  flex: none;
   width: 28px;
   height: 28px;
   object-fit: cover;
   border-radius: 4px;
 }
 .ch-chip .icon {
+  flex: none;
   width: 14px;
   height: 14px;
   color: var(--ink-3);
 }
 .ch-chip-name {
+  flex: 1 1 auto;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .ch-chip-size {
+  flex: none;
+  white-space: nowrap;
+  color: var(--ink-3);
+}
+.ch-chip-via {
+  flex: none;
+  white-space: nowrap;
   color: var(--ink-3);
 }
 .ch-chip-x {
+  flex: none;
   display: inline-flex;
   border: 0;
   background: none;
@@ -1936,17 +1952,25 @@ qse-chat-composer {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 .ch-attach-btn {
+  flex: none;
   cursor: pointer;
 }
 .ch-pills {
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
   min-width: 0;
+}
+.ch-enter,
+.ch-send,
+.ch-send-group {
+  flex: none;
+  white-space: nowrap;
 }
 .ch-pillwrap {
   position: relative;
@@ -3727,9 +3751,29 @@ qse-chat-context {
 }
 /* SRV-487, VIS-169: a text attachment too long to include goes as a file */
 .ch-chip-warn {
+  flex: none;
   white-space: nowrap;
 }
 .ch-attach-warn {
   margin: 0 0 6px;
   overflow-wrap: anywhere;
+}
+.ch-vision-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0 0 6px;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--warn, #d99b26) 45%, transparent);
+  border-radius: var(--ch-r-sm);
+  background: color-mix(in srgb, var(--warn, #d99b26) 10%, transparent);
+  color: var(--ink);
+}
+.ch-vision-switch {
+  padding: 2px 8px;
+}
+.ch-vh-select {
+  width: 100%;
+  margin-top: 4px;
 }

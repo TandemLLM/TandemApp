@@ -5,6 +5,7 @@ runs under the conversation's lock when it touches the conversation, like the re
 
 from __future__ import annotations
 
+import base64
 import datetime as _dt
 import json
 import threading
@@ -168,6 +169,12 @@ class ToolCtx:
             except ValueError:
                 q = ""
             return f"Searching the web for \"{str(q)[:120]}\""
+        if name == "inspect_image":
+            try:
+                p = json.loads(self.part.get("input") or "{}").get("path") or ""
+            except ValueError:
+                p = ""
+            return f"Inspecting image {str(p)[:120]}"
         return f"Running {name}"
 
     def output(self, text: str) -> None:
@@ -183,6 +190,9 @@ class ToolCtx:
 
     def search(self, query, max_results=None) -> dict:
         return self.svc.run_web_search(self.cid, query, max_results)
+
+    def inspect_image(self, path: str, mime: str, data: bytes, question: str) -> Result:
+        return self.svc.run_inspect_image(self.cid, path, mime, data, question)
 
     def present(self, pane: dict) -> None:
         self.svc.emit(self.run.conv, {"type": "pane.open", "pane": pane}, run_id=self.run_id)
@@ -361,6 +371,10 @@ class AgentMixin:
                 self.web_search_settings(settings)["provider"] == "off":
             # SRV-469: no provider for this chat, no search tool in its request
             out = [t for t in out if t.needs != "web_search"]
+        if not info.get("vision") and enabled and \
+                (prefs.get("inspect_image") is None or prefs["inspect_image"]["enabled"] in (None, 1)) and \
+                self.vision_helper_for(settings, info) is not None:
+            out.append(tools_mod.BY_NAME["inspect_image"])
         if cid and self.root_cid(cid) != cid:
             return [t for t in out if t.name in tools_mod.WORKER_TOOLS]
         # SRV-363: plan mode runs the read tools and the todo list only; since SRV-663 the request
@@ -438,7 +452,14 @@ class AgentMixin:
         pref = (self._prefs().get(tool.name) or {}).get("policy")
         mode = self.permission_mode(settings)
         fetched = self._fetched_domains(cid) if tool.name == "web_fetch" and mode == "auto" else ()
-        return tools_mod.decide_mode(tool, args, chat, glob, settings, pref, mode, frozenset(fetched))
+        d, by = tools_mod.decide_mode(tool, args, chat, glob, settings, pref, mode,
+                                      frozenset(fetched))
+        if d == "ask" and mode == "auto" and tool.name == "inspect_image" and \
+                (settings.get("policies") or {}).get(tool.name) != "ask" and pref != "ask":
+            helper = self.vision_helper_for(settings, self.model_info(settings.get("model")))
+            if helper is not None and helper.get("backend") != "cloud":
+                return "allow", "auto"
+        return d, by
 
     def _fetched_domains(self, cid: str) -> set[str]:
         """The domains this chat's web_fetch calls have reached (a call that ran: done or failed
@@ -823,6 +844,7 @@ class AgentMixin:
         steps and its stubs. `head`: who asks (`_head`: a worker's block)."""
         b = c[1] if c else 0
         ours = info.get("backend") == "engine"
+        has_helper = not info.get("vision") and any(t.name == "inspect_image" for t in tools)
         if "keep_reasoning_from" in kw:
             kw["keep_reasoning_from"] = max(0, kw["keep_reasoning_from"] - b)
         return render.body(settings.get("model") or info.get("id") or "default", settings,
@@ -835,7 +857,8 @@ class AgentMixin:
                            fold_before=c[3] if c else None, window=int(info.get("max_len") or 0),
                            max_images=info.get("max_images"),
                            levels=info.get("effort_levels"),
-                           effort_off=info.get("effort_off"), **kw)
+                           effort_off=info.get("effort_off"),
+                           has_vision_helper=has_helper, **kw)
 
     def peek_body(self, conv, settings: dict, branch: list[dict]) -> dict:
         """The body of the chat's next call as `request_for` builds it (the system block, the
@@ -1118,3 +1141,47 @@ class AgentMixin:
         if not self.compact(conv, force=True):
             self.emit(conv, {"type": "context.changed", "context": conv.context}, persist=False) \
                 if conv.context else None
+
+    def run_inspect_image(self, cid: str, path: str, mime: str, data: bytes, question: str) -> Result:
+        """Stateless single-turn vision call via the configured vision helper model."""
+        settings = self.settings_of(cid)
+        info = self.model_info(settings.get("model"))
+        helper = self.vision_helper_for(settings, info)
+        if helper is None:
+            raise ToolError("No vision helper model is configured for this chat.")
+        url = f"data:{mime};base64," + base64.b64encode(data).decode()
+        body = {
+            "model": helper["id"],
+            "messages": [
+                {"role": "system", "content": (
+                    "You are a vision helper tool. Answer the question about the attached "
+                    "image concisely and factually using only what is visible in the image.")},
+                {"role": "user", "content": [
+                    {"type": "text", "text": question[:2000]},
+                    {"type": "image_url", "image_url": {"url": url}},
+                ]},
+            ],
+            "stream": False,
+            "max_tokens": 1024,
+        }
+        headers = {"X-Tandem": "raw", "X-Tandem-Memory": "off", "X-Tandem-Cost": "1"}
+        st, obj = self.engine.post_json("/v1/chat/completions", body, headers, timeout=120.0)
+        if st != 200 or not isinstance(obj, dict):
+            msg = ""
+            if isinstance(obj, dict) and isinstance(obj.get("error"), dict):
+                msg = str(obj["error"].get("message") or "")[:200]
+            raise ToolError(
+                f"Vision helper {helper['name']} failed ({st or 'no response'}"
+                + (f": {msg}" if msg else "") + ").")
+        try:
+            text = obj["choices"][0]["message"].get("content") or ""
+        except (KeyError, IndexError, TypeError, AttributeError):
+            text = ""
+        if "</think>" in text:
+            text = text.split("</think>", 1)[1]
+        text = text.strip()
+        if not text:
+            raise ToolError(f"Vision helper {helper['name']} returned an empty answer.")
+        return Result(
+            f"[Inspected {path} via {helper['name']}]\n{text}",
+            data={"vision_helper": helper["id"], "model_name": helper["name"]})
