@@ -97,5 +97,8 @@ describe('shortFileName and vision helper selection', () => {
     expect(effectiveVisionHelper(caps, { tools: [], vision_helper: null } as unknown as ChatSettings, models[0], tools)).toBeNull();
     expect(effectiveVisionHelper(caps, { tools: ['inspect_image'], policies: { inspect_image: 'never' }, vision_helper: null } as unknown as ChatSettings, models[0], tools)).toBeNull();
     expect(effectiveVisionHelper(caps, { tools: ['inspect_image'], vision_helper: null } as ChatSettings, models[0], [{ id: 'inspect_image', enabled: false, policy: 'ask' }])).toBeNull();
+    const capsDefaultOff = { ...caps, vision_helper: { default: 'off', auto: 'local-vl' } } as Capabilities;
+    expect(effectiveVisionHelper(capsDefaultOff, { tools: ['inspect_image'], vision_helper: null } as ChatSettings, models[0], tools)).toBeNull();
+    expect(effectiveVisionHelper(capsDefaultOff, { tools: ['inspect_image'], vision_helper: 'auto' } as ChatSettings, models[0], tools)?.id).toBe('local-vl');
   });
 });

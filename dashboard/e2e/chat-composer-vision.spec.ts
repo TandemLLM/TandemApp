@@ -39,6 +39,7 @@ interface MockSparkOpts {
   toolsOff?: string[];
   visionHelper?: string | null;
   defaultVisionHelper?: string;
+  nativeVision?: boolean;
   noVisionModels?: boolean;
   agents?: boolean;
   permissionMode?: 'ask' | 'auto' | 'yolo';
@@ -59,7 +60,13 @@ async function setupSparkChatApi(page: Page, opts: MockSparkOpts = {}) {
       profiles: [],
       backend: 'engine',
       loaded: true,
-      capabilities: { thinking: true, effort_levels: ['low', 'medium', 'high', 'xhigh'], tools: true, vision: false, structured: false },
+      capabilities: {
+        thinking: true,
+        effort_levels: ['low', 'medium', 'high', 'xhigh'],
+        tools: true,
+        vision: opts.nativeVision ?? false,
+        structured: false,
+      },
     },
     ...(opts.noVisionModels
       ? []
@@ -156,7 +163,7 @@ async function setupSparkChatApi(page: Page, opts: MockSparkOpts = {}) {
         session: { password_set: false, signed_in: true, sandbox: 'ready' },
         web_search: { provider: 'duckduckgo', providers: ['off', 'duckduckgo', 'searxng'] },
         vision_helper: {
-          default: opts.defaultVisionHelper ?? 'auto',
+          default: opts.defaultVisionHelper ?? 'off',
           auto: opts.noVisionModels ? null : 'claude-haiku-5-5',
         },
       });
@@ -273,6 +280,7 @@ async function setupSparkChatApi(page: Page, opts: MockSparkOpts = {}) {
   });
   await login(page, `#/chat/${convId}`);
   await page.locator('qse-chat-composer .ch-composer').waitFor();
+  await expect(page.locator('.ch-pill[title="model"]')).toContainText(opts.modelName ?? 'Hy4-flash');
   return { convId, patches, getUploadCount: () => uploadCount };
 }
 
@@ -369,12 +377,9 @@ async function assertComposerGeometry(page: Page, opts: { expectBanner?: boolean
   }
 }
 
-test('pre-existing chat with legacy 13 tools inherits inspect_image and shows via helper until opted out', async ({ page }) => {
+test('native Hy4-flash vision (capabilities.vision: true): dropping/attaching an image shows native chip with zero Haiku routing and zero banner', async ({ page }) => {
   const errs = consoleErrors(page);
-  const { patches } = await setupSparkChatApi(page, { chatTools: LEGACY_13_TOOLS });
-
-  const toolsPill = page.locator('.ch-pill[title="tools, skills and MCP servers"]');
-  await expect(toolsPill).toContainText('14 tools');
+  const { getUploadCount } = await setupSparkChatApi(page, { nativeVision: true, chatTools: LEGACY_13_TOOLS });
 
   await page.locator('.ch-attach-btn input[type="file"]').setInputFiles({
     name: 'IMG_7320.jpeg',
@@ -385,14 +390,39 @@ test('pre-existing chat with legacy 13 tools inherits inspect_image and shows vi
   const chip = page.locator('.ch-attachments-draft .ch-chip');
   await expect(chip).toHaveCount(1);
   await expect(chip.locator('.ch-chip-size')).toHaveText('114 KB');
-  await expect(chip.locator('.ch-chip-via')).toHaveText('via Claude Haiku 5.5');
+  await expect.poll(getUploadCount).toBe(1);
+  await expect(chip.locator('.ch-chip-via')).toHaveCount(0);
   await expect(chip).not.toHaveClass(/is-unseen/);
   await expect(page.locator('.ch-vision-banner')).toHaveCount(0);
-
   await assertComposerGeometry(page, { expectBanner: false });
+  expect(errs).toEqual([]);
+});
 
-  // Explicit per-chat opt-out: unchecking inspect_image in Tools popover disables helper and shows banner
+test('default vision_helper is off (never silently routes to Haiku); explicit opt-in enables via helper until unchecked', async ({ page }) => {
+  const errs = consoleErrors(page);
+  const { patches } = await setupSparkChatApi(page, { chatTools: LEGACY_13_TOOLS });
+
+  await page.locator('.ch-attach-btn input[type="file"]').setInputFiles({
+    name: 'IMG_7320.jpeg',
+    mimeType: 'image/jpeg',
+    buffer: makePngBytes(114_000),
+  });
+
+  // With default "off", no silent Haiku routing occurs — banner warns instead
+  const chip = page.locator('.ch-attachments-draft .ch-chip');
+  await expect(chip).toHaveCount(1);
+  await expect(chip.locator('.ch-chip-via')).toHaveCount(0);
+  await expect(chip).toHaveClass(/is-unseen/);
+  await expect(page.locator('.ch-vision-banner')).toBeVisible();
+  await assertComposerGeometry(page, { expectBanner: true });
+
+  // Explicit per-chat opt-in in Tools popover ("auto") shows "via Claude Haiku 5.5", and unchecking inspect_image turns it back off
+  const toolsPill = page.locator('.ch-pill[title="tools, skills and MCP servers"]');
   await toolsPill.click();
+  await page.locator('.ch-vh-select').selectOption('auto');
+  await expect(chip.locator('.ch-chip-via')).toHaveText('via Claude Haiku 5.5');
+  await expect(page.locator('.ch-vision-banner')).toHaveCount(0);
+
   const inspectCheck = page.locator('[data-pop-tool="inspect_image"] input[type="checkbox"]');
   await expect(inspectCheck).toBeChecked();
   await inspectCheck.uncheck();

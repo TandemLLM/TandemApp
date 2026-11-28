@@ -442,7 +442,7 @@ export class QseChatComposer extends LightElement {
     const visionModels = allModels.filter((m) => m.capabilities?.vision && m.loaded !== false);
     const active = allModels.find((m) => m.id === s.model) ?? allModels[0];
     const vhCur = s.vision_helper ?? '';
-    const vhDef = this.caps?.vision_helper?.default ?? 'auto';
+    const vhDef = this.caps?.vision_helper?.default ?? 'off';
     const vhAutoName = this.caps?.vision_helper?.auto ? (allModels.find((m) => m.id === this.caps?.vision_helper?.auto)?.name ?? this.caps?.vision_helper?.auto) : null;
     const vhDefLabel = vhDef === 'off' ? 'off' : vhDef === 'auto' ? (vhAutoName ? `auto: ${shortModelName(vhAutoName)}` : 'auto') : shortModelName(allModels.find((m) => m.id === vhDef)?.name ?? vhDef);
     const vhMissing = !!vhCur && vhCur !== 'auto' && vhCur !== 'off' && !visionModels.some((m) => m.id === vhCur);

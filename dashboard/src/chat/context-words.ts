@@ -179,7 +179,7 @@ export function effectiveVisionHelper(
   const ti = tools?.find((t) => t.id === 'inspect_image');
   if (ti && (!ti.enabled || (s?.policies?.[ti.id] ?? ti.policy) === 'never')) return null;
   if (s && !cTools.includes('inspect_image')) return null;
-  const choice = s?.vision_helper ?? caps?.vision_helper?.default ?? 'auto';
+  const choice = s?.vision_helper ?? caps?.vision_helper?.default ?? 'off';
   if (choice === 'off') return null;
   const list = (caps?.models ?? []).filter((m) => m.capabilities?.vision && m.loaded !== false && m.id !== activeModel?.id);
   if (!list.length) return null;

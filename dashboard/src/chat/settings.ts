@@ -264,7 +264,7 @@ export class QseChatSettings extends LightElement {
   private renderVisionHelper(): TemplateResult | typeof nothing {
     const allModels = this.caps?.models ?? [];
     const vmodels = allModels.filter((m) => m.capabilities?.vision && m.loaded !== false);
-    const def = this.caps?.vision_helper?.default ?? this.caps?.defaults.vision_helper ?? 'auto';
+    const def = this.caps?.vision_helper?.default ?? this.caps?.defaults.vision_helper ?? 'off';
     if (!vmodels.length && (def === 'auto' || def === 'off')) return nothing;
     const autoName = this.caps?.vision_helper?.auto ? (allModels.find((m) => m.id === this.caps?.vision_helper?.auto)?.name ?? this.caps?.vision_helper?.auto) : null;
     const defMissing = def !== 'auto' && def !== 'off' && !vmodels.some((m) => m.id === def);

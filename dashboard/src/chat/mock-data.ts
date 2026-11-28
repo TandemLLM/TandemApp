@@ -41,7 +41,7 @@ export const CAPABILITIES: Capabilities = {
     { id: 'deepseek-flash', name: 'DeepSeek V4 Flash (cloud)', weights: '', max_len: 1_048_576, profiles: [], backend: 'cloud', capabilities: { thinking: true, effort_levels: ['low', 'high'], vision: true, tools: true, structured: false } },
     { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro (cloud)', weights: '', max_len: 1_048_576, profiles: [], backend: 'cloud', capabilities: { thinking: true, effort_levels: ['low', 'high'], vision: false, tools: true, structured: false } },
   ],
-  vision_helper: { default: 'auto', auto: 'deepseek-flash' },
+  vision_helper: { default: 'off', auto: 'deepseek-flash' },
   efforts: ['auto', 'low', 'medium', 'high', 'xhigh'],
   commands: [
     { command: 'clear', description: 'start a new chat' },

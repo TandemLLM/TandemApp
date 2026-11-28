@@ -181,10 +181,35 @@ def test_inspect_image_vision_helper_end_to_end():
     c = Chat(fake=(srv, port))
     try:
         caps = c.ok("GET", "/capabilities")
-        assert caps["vision_helper"] == {"default": "auto", "auto": "vlm-local"}, caps
+        assert caps["vision_helper"] == {"default": "off", "auto": "vlm-local"}, caps
         assert caps["defaults"]["vision_helper"] is None
         tool_ids = {t["id"] for t in c.ok("GET", "/tools")}
         assert "inspect_image" in tool_ids
+
+        # By default (`vision_helper.default == "off"`), text-only models NEVER auto-route images to a helper
+        cid = c.new()
+        assert c.ok("GET", f"/conversations/{cid}")["settings"]["vision_helper"] is None
+        info = c.svc.model_info("hy4-text")
+        assert "inspect_image" not in [t.name for t in c.svc.tools_for(c.svc.settings_of(cid), info, cid)]
+
+        # Native vision models (`capabilities.vision: True`, e.g. Hy4-flash with `--vision on`) send `image_url`
+        # directly to the active model and never offer `inspect_image`
+        cid_vis = c.new()
+        c.ok("PATCH", f"/conversations/{cid_vis}/settings", {"model": "vlm-local"})
+        img_nat = upload(c, "native.png", "image/png", b"\x89PNG\r\n\x1a\nfake")
+        c.ok("POST", f"/conversations/{cid_vis}/messages", {
+            "client_msg_id": "nat1", "text": "describe native image", "attachments": [img_nat["id"]],
+        })
+        s_vis = c.wait_idle(cid_vis)
+        assert s_vis["messages"][-1]["status"] == "done"
+        nat_req = requests(c)[-1]
+        assert not any(t["function"]["name"] == "inspect_image" for t in nat_req.get("tools") or [])
+        nat_content = nat_req["messages"][-1]["content"]
+        assert isinstance(nat_content, list) and any(p.get("type") == "image_url" for p in nat_content)
+
+        # Explicit opt-in (`PATCH /defaults {"vision_helper": "auto"}`) enables `inspect_image` for text-only models
+        c.ok("PATCH", "/defaults", {"vision_helper": "auto"})
+        assert c.ok("GET", "/capabilities")["vision_helper"]["default"] == "auto"
 
         helper_calls = []
         orig_stream = c.svc.engine.stream
@@ -197,8 +222,6 @@ def test_inspect_image_vision_helper_end_to_end():
 
         c.svc.engine.stream = spy_stream
 
-        cid = c.new()
-        assert c.ok("GET", f"/conversations/{cid}")["settings"]["vision_helper"] is None
         img = upload(c, "shot.png", "image/png", b"\x89PNG\r\n\x1a\nfake")
         txt = upload(c, "notes.txt", "text/plain", b"hello")
         c.ok("POST", f"/conversations/{cid}/messages", {
@@ -218,7 +241,7 @@ def test_inspect_image_vision_helper_end_to_end():
         assert "Blue chevron on dark circle" in tool_call["output"]["content"]
 
         # Main request included inspect_image tool and invariant attachment text
-        main_req = requests(c)[0]
+        main_req = [r for r in requests(c) if r.get("model") == "hy4-text"][0]
         assert any(t["function"]["name"] == "inspect_image" for t in main_req.get("tools") or [])
         assert "If inspect_image is available in your tools" in main_req["messages"][-1]["content"]
 

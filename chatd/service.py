@@ -1784,7 +1784,7 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
 
     def vision_helper_default(self) -> str:
         r = self.store.one("SELECT value FROM meta WHERE key = 'vision_helper_default'")
-        return r["value"] if r and r["value"] else "auto"
+        return r["value"] if r and r["value"] else "off"
 
     def vision_helper_for(self, settings: dict, info: dict, *,
                           require_loaded: bool = True) -> dict | None:
