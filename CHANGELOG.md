@@ -2,11 +2,18 @@
 
 Releases of TandemApp: the dashboard, the controller (`tandem-app`), Chat (chatd), the conductor and TandemNode. Up to TandemLLM 0.15.4 TandemApp shipped inside the engine's releases; 0.16.0 is its first release of its own, and its first section below is TandemApp's part of the engine's Unreleased section, taken over when the docs were split (ENG-413). Older releases are in the engine's [CHANGELOG.md](https://github.com/TandemLLM/TandemEngine/blob/main/CHANGELOG.md).
 
-## Unreleased
+## 0.16.1, 2026-11-28
 
 ### Chat
 
+- Drag-and-drop onto the Chat composer no longer bubbles to parent handlers, and attaching images on a non-vision model warns clearly instead of failing silently. An optional `inspect_image` vision helper tool is available (default `off`, so images never silently route to helper models), alongside legacy chat `inspect_image` inheritance fixes, mobile and desktop composer overflow fixes, phone grid layout polish, policy/TOCTOU hardening, and blob cleanup.
 - An open Chat page names the model that answers after an engine switch, without a reload (VIS-286). It read the model list only when it started, so after a switch from Flash-Next to Hy4-flash it still said "Qwen Flash-Next". chatd reads the engine's model list while a page listens on its global stream (every 30 s; every 3 s while the list is empty, while our engine is away and for a minute after it came back) and sends `models.changed` when a model's id, name or weights changed; the page reads `/capabilities` again on it, and an open chat's Context panel gets the new model's weights, profile, drafter and window. An engine that is away sends none, so the page keeps the name it shows until the engine serves again.
+
+### Speed and streaming
+
+- Session monitor `sp1_needed` (`engine-ext-v1 3.4`, `SRV-967`): `Supervisor.sp1_needed(reasoning_tokens, stall, share)` tells TandemEngine 0.17.3 when `at_block` has nothing to decide on a quiet `<think>` block while preserving exact `COUNTS` and Prometheus tallies, keeping `QSE_RUNNER_PIPE=1` ahead-drafting active across thinking. TandemApp still declares `EXT_API = "3.2"` so it stays compatible with older engines. `tandemapp/toolcall.py` and its `pythonic`/`argkey` formats mirror the engine's monotonic `_close_scan` cursor.
+- `chatd` batches ephemeral `part.delta` and `tool.output` SQLite writes (`PENDING_EVENTS_MAX=200`, combined 1 Hz live persistence, and an in-memory event ring for zero-SQL `Last-Event-ID` catch-up), flushing losslessly on delete, sweep, and shutdown (`SRV-967`).
+- The controller enables `disable_nagle_algorithm = True` on its HTTP handler and `TCP_NODELAY` plus WebSocket splice flushes on chat forwards, throttles unwatched `/v1/dashboard/system` polling from 10 s to 30 s, and renders streaming Markdown in Chat incrementally by block with LRU memoization and `requestAnimationFrame` scroll coalescing (`SRV-967`).
 
 ### The caller's effort word
 
