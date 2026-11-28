@@ -864,6 +864,25 @@ def test_node_action_plans():
         assert f.ops.drain_of("eng") is None
 
 
+def test_system_poll_throttles_when_unwatched():
+    calls = []
+
+    def fetch(url: str, key=None, timeout=2.0):
+        calls.append(url)
+        return 200, json.dumps({"memory": {"split": {"parts": {"weights": 10 * GIB}}}}).encode()
+
+    probe = nodesource.EngineProbe({"id": "eng", "kind": "tandemllm", "url": "http://127.0.0.1:8000/v1"},
+                                   fetch=fetch)
+    assert probe.system(100.0) is not None and len(calls) == 1
+    # Unwatched (`watched=False`): waits IDLE_EVERY_S (30 s) instead of SYSTEM_EVERY_S (10 s).
+    assert probe.system(115.0, watched=False) is not None and len(calls) == 1
+    assert probe.system(129.9, watched=False) is not None and len(calls) == 1
+    assert probe.system(130.0, watched=False) is not None and len(calls) == 2
+    # Watched (`watched=True`, the default): refreshes after 10 s.
+    assert probe.system(139.9) is not None and len(calls) == 2
+    assert probe.system(140.0) is not None and len(calls) == 3
+
+
 def test_start_stop():
     port = free_port()
     d = tempfile.mkdtemp(prefix="fleet-app-")

@@ -11,7 +11,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { bytes, exact, fixed, money, ms, pct } from '../lib/format';
-import { renderMarkdown } from '../playground/markdown';
+import { renderMarkdown, splitMarkdownBlocks } from '../playground/markdown';
 import { LightElement } from '../ui/base';
 import { copyButton, icon } from '../ui/bits';
 import type { QseWrenFigure } from '../setup/figure';
@@ -45,16 +45,49 @@ export class QseChatThread extends LightElement {
   @state() private openTx = new Set<string>();
   private stickToEnd = true;
   private lastDeltaAt = 0;
+  private scrollRaf = 0;
+  private lastConvId: string | null = null;
+  private tailSrc = '';
+  private tailHtml = '';
+
+  override disconnectedCallback(): void {
+    if (this.scrollRaf) {
+      cancelAnimationFrame(this.scrollRaf);
+      this.scrollRaf = 0;
+    }
+    super.disconnectedCallback();
+  }
 
   updated(changed: Map<string, unknown>): void {
-    if (changed.has('conv') && this.stickToEnd) {
-      const el = this.querySelector<HTMLElement>('.ch-scroll');
-      if (el) el.scrollTop = el.scrollHeight;
-      // Wren's mouth moves on a delta, at most every 140 ms (the figure throttles itself)
-      const fig = this.querySelector<QseWrenFigure>('qse-wren-figure');
-      if (fig && this.conv?.run && (this.conv.run.phase === 'writing' || this.conv.run.phase === 'thinking') && performance.now() - this.lastDeltaAt > 60) {
-        this.lastDeltaAt = performance.now();
-        fig.blip();
+    if (changed.has('conv')) {
+      const cid = this.conv?.id ?? null;
+      const switched = cid !== this.lastConvId;
+      this.lastConvId = cid;
+      if (switched) this.stickToEnd = true;
+      if (this.stickToEnd) {
+        if (!switched && this.conv?.run && typeof requestAnimationFrame === 'function') {
+          if (!this.scrollRaf) {
+            this.scrollRaf = requestAnimationFrame(() => {
+              this.scrollRaf = 0;
+              if (!this.stickToEnd) return;
+              const el = this.querySelector<HTMLElement>('.ch-scroll');
+              if (el) el.scrollTop = el.scrollHeight;
+            });
+          }
+        } else {
+          if (this.scrollRaf) {
+            cancelAnimationFrame(this.scrollRaf);
+            this.scrollRaf = 0;
+          }
+          const el = this.querySelector<HTMLElement>('.ch-scroll');
+          if (el) el.scrollTop = el.scrollHeight;
+        }
+        // Wren's mouth moves on a delta, at most every 140 ms (the figure throttles itself)
+        const fig = this.querySelector<QseWrenFigure>('qse-wren-figure');
+        if (fig && this.conv?.run && (this.conv.run.phase === 'writing' || this.conv.run.phase === 'thinking') && performance.now() - this.lastDeltaAt > 60) {
+          this.lastDeltaAt = performance.now();
+          fig.blip();
+        }
       }
     }
   }
@@ -250,7 +283,7 @@ export class QseChatThread extends LightElement {
         </details>`;
       }
       case 'text':
-        return html`<div class="ch-md ${live && lastPart ? 'is-streaming' : ''}" data-part="text" @click=${(e: Event) => this.onMdClick(e, p.text)}>${unsafeHTML(decorateCode(renderMarkdown(p.text)))}</div>`;
+        return html`<div class="ch-md ${live && lastPart ? 'is-streaming' : ''}" data-part="text" @click=${(e: Event) => this.onMdClick(e, p.text)}>${live && lastPart ? this.renderStreamingMarkdown(p.text) : unsafeHTML(renderDecoratedMarkdown(p.text))}</div>`;
       case 'tool_call':
         return p.name === 'task' && !isHarnessCall(p) ? this.renderTask(c, m, p, live && lastPart) : this.renderCall(c, m, p, live && lastPart);
       case 'error':
@@ -268,6 +301,26 @@ export class QseChatThread extends LightElement {
       case 'artifact':
         return html`<button type="button" class="ch-artifact" data-part="artifact" @click=${() => this.fire('ch-open-pane', { pane: { kind: p.mime.startsWith('image/') ? 'image' : p.mime === 'text/html' ? 'preview' : 'markdown', ref: p.id, title: p.title } as PaneRef })}>${icon('preview')}<span class="ch-artifact-title">${p.title}</span><span class="muted small">v${p.version}, open in a pane</span></button>`;
     }
+  }
+
+  private renderStreamingMarkdown(text: string): TemplateResult | typeof nothing {
+    if (!text) return nothing;
+    const blocks = splitMarkdownBlocks(text);
+    if (!blocks.length) return nothing;
+    const prefix = blocks.slice(0, -1).map((b, idx) => {
+      const rendered = renderDecoratedMarkdown(b);
+      return { key: `${idx}:${rendered}`, html: rendered };
+    });
+    const tail = blocks[blocks.length - 1];
+    if (tail !== this.tailSrc) {
+      this.tailSrc = tail;
+      this.tailHtml = decorateCode(renderMarkdown(tail));
+    }
+    return html`${repeat(
+      prefix,
+      (it) => it.key,
+      (it) => unsafeHTML(it.html),
+    )}${unsafeHTML(this.tailHtml)}`;
   }
 
   /** a click on a code block's own buttons (copy, open in pane), drawn by decorateCode() */
@@ -519,6 +572,27 @@ export function paneWord(k: PaneRef['kind']): string {
 }
 export function paneIcon(k: PaneRef['kind']): string {
   return PANE_WORDS[k]?.[1] ?? 'doc';
+}
+
+const MD_CACHE_MAX = 512;
+const mdCache = new Map<string, string>();
+
+/** Memoized `decorateCode(renderMarkdown(text))` for completed messages and streaming prefix blocks. */
+export function renderDecoratedMarkdown(text: string): string {
+  if (!text) return '';
+  const hit = mdCache.get(text);
+  if (hit !== undefined) {
+    mdCache.delete(text);
+    mdCache.set(text, hit);
+    return hit;
+  }
+  const htmlText = decorateCode(renderMarkdown(text));
+  if (mdCache.size >= MD_CACHE_MAX) {
+    const oldest = mdCache.keys().next().value;
+    if (oldest !== undefined) mdCache.delete(oldest);
+  }
+  mdCache.set(text, htmlText);
+  return htmlText;
 }
 
 /** The code blocks from the Markdown renderer get a toolbar: copy, and "Open in pane" for the

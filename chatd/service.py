@@ -20,6 +20,7 @@ current answer (its text stays) and the queued message goes in at once.
 
 from __future__ import annotations
 
+import collections
 import email.parser
 import email.policy
 import hashlib
@@ -112,6 +113,10 @@ REREAD_WORDS_TOKENS = 8192
 #: worker's transcript as it streams, its prompts and the panes it opens
 TASK_FORWARD = ("message.created", "part.added", "part.delta", "part.done", "tool.asking",
                 "tool.started", "tool.output", "tool.done", "tool.auto_approved", "pane.open")
+#: 50 ms streaming deltas buffered in memory on `Conv.pending_events` and flushed in one batch on
+#: structural events, `_persist_live` (1 s), `attach` fallback, `delete`, `shutdown`, or at 200 rows
+BATCHED_EVENTS = ("part.delta", "tool.output")
+PENDING_EVENTS_MAX = 200
 
 
 def prefill_words(pre: dict) -> str:
@@ -145,6 +150,8 @@ class Conv:
         self.lock = threading.RLock()
         self.fan = Fanout()
         self.last_seq = last_seq
+        self.pending_events: list[tuple] = []
+        self.event_ring: collections.deque = collections.deque(maxlen=RESET_BEHIND)
         self.run: Run | None = None
         self.live: dict | None = None            # the streaming assistant message
         self.persisted_at = 0.0
@@ -438,6 +445,22 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
             raise ApiError(404, "not_found", "no such conversation")
         return row
 
+    def _flush_events(self, conv: Conv, db=None) -> None:
+        """Write buffered delta events under `conv.lock` in one SQLite transaction."""
+        if not conv.pending_events:
+            return
+        last_seq = conv.pending_events[-1][1]
+        if db is not None:
+            db.executemany("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?)", conv.pending_events)
+            db.execute("UPDATE conversations SET last_seq = ? WHERE id = ?", (last_seq, conv.id))
+            conv.pending_events.clear()
+            return
+        with self.store.tx() as tx_db:
+            tx_db.executemany("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?)", conv.pending_events)
+            tx_db.execute("UPDATE conversations SET last_seq = ? WHERE id = ?",
+                          (last_seq, conv.id))
+        conv.pending_events.clear()
+
     def emit(self, conv: Conv, ev: dict, *, run_id: str | None = None,
              persist: bool = True) -> int | None:
         """One event: stored with the next seq (unless ephemeral), then to every subscriber. A task
@@ -453,12 +476,22 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
             seq = None
             if persist:
                 seq = conv.last_seq + 1
-                with self.store.tx() as db:
-                    db.execute("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?)",
-                               (conv.id, seq, now_ms(), run_id, ev["type"], data))
-                    db.execute("UPDATE conversations SET last_seq = ? WHERE id = ?",
-                               (seq, conv.id))
-                conv.last_seq = seq
+                row = (conv.id, seq, now_ms(), run_id, ev["type"], data)
+                if ev["type"] in BATCHED_EVENTS and len(conv.pending_events) + 1 < PENDING_EVENTS_MAX:
+                    conv.last_seq = seq
+                    conv.pending_events.append(row)
+                    conv.event_ring.append((seq, ev["type"], data))
+                else:
+                    with self.store.tx() as db:
+                        if conv.pending_events:
+                            db.executemany("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?)",
+                                           conv.pending_events)
+                        db.execute("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?)", row)
+                        db.execute("UPDATE conversations SET last_seq = ? WHERE id = ?",
+                                   (seq, conv.id))
+                    conv.pending_events.clear()
+                    conv.last_seq = seq
+                    conv.event_ring.append((seq, ev["type"], data))
             conv.fan.send(seq, ev["type"], data)
             return seq
 
@@ -717,12 +750,13 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
         self.store.run("UPDATE conversations SET deleted = ? WHERE id = ? OR parent_id = ?",
                        (t, cid, cid))
         self.store.run("DELETE FROM queue WHERE conversation_id = ?", (cid,))
+        with conv.lock:
+            self._flush_events(conv)
+            for s in list(conv.fan.subs):
+                s.close()
         with self.convs_lock:
             for k in [cid, *kids]:
                 self.convs.pop(k, None)
-        with conv.lock:
-            for s in list(conv.fan.subs):
-                s.close()
         # the chat's sandbox stops with it (its files stay for a restore; the purge removes them)
         self.sandboxes.stop(cid, "deleted")
         self.log(f"[conv] {cid} deleted (trash for 7 days)")
@@ -1059,10 +1093,21 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
             run.open_kind = None
 
     def _persist_live(self, conv: Conv) -> None:
-        if conv.live is not None:
-            self.store.run("UPDATE messages SET parts = ?, status = ? WHERE id = ?",
-                           (dumps(conv.live["parts"]), conv.live["status"], conv.live["id"]))
-            conv.persisted_at = time.monotonic()
+        with conv.lock:
+            if conv.live is None and not conv.pending_events:
+                return
+            with self.store.tx() as db:
+                if conv.pending_events:
+                    db.executemany("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?)",
+                                   conv.pending_events)
+                    db.execute("UPDATE conversations SET last_seq = ? WHERE id = ?",
+                               (conv.pending_events[-1][1], conv.id))
+                if conv.live is not None:
+                    db.execute("UPDATE messages SET parts = ?, status = ? WHERE id = ?",
+                               (dumps(conv.live["parts"]), conv.live["status"], conv.live["id"]))
+            conv.pending_events.clear()
+            if conv.live is not None:
+                conv.persisted_at = time.monotonic()
 
     def learn_ratio(self, conv: Conv, prompt_tokens: int, request_chars: int,
                     image_tokens: int = 0) -> None:
@@ -2003,10 +2048,18 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
             last = conv.last_seq
             if after is None:
                 after = last
-            if after > last or last - after > RESET_BEHIND:
+            if after < 0 or after > last or last - after > RESET_BEHIND:
                 return None, []
             sub = Subscriber()
             conv.fan.add(sub)
+            if after == last:
+                return sub, []
+            ring = conv.event_ring
+            if ring and ring[0][0] <= after + 1 and ring[-1][0] == last:
+                replay = [(s, t, d) for s, t, d in ring if s > after]
+                if len(replay) == last - after:
+                    return sub, replay
+            self._flush_events(conv)
         rows = self.store.all("SELECT seq, type, data FROM events WHERE conversation_id = ? AND "
                               "seq > ? AND seq <= ? ORDER BY seq", (cid, after, last))
         if len(rows) != last - after:
@@ -2134,8 +2187,17 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
         for r in self.store.all("SELECT id FROM conversations WHERE deleted IS NOT NULL AND "
                                 "deleted < ? AND kind = 'chat'", (now - TRASH_KEEP_MS,)):
             self.purge(r["id"])
-        self.store.run("DELETE FROM events WHERE type IN ('part.delta', 'tool.output') AND ts < ?",
-                       (now - DELTA_KEEP_MS,))
+        with self.convs_lock:
+            convs = list(self.convs.values())
+        for conv in convs:
+            with conv.lock:
+                self._flush_events(conv)
+        deleted = self.store.run("DELETE FROM events WHERE type IN ('part.delta', 'tool.output') "
+                                 "AND ts < ?", (now - DELTA_KEEP_MS,))
+        if deleted:
+            for conv in convs:
+                with conv.lock:
+                    conv.event_ring.clear()
         self.store.run("DELETE FROM global_events WHERE ts < ?", (now - DELTA_KEEP_MS,))
         if self.store.path != ":memory:":
             self.store.backup(os.path.join(self.data_dir, "backups"))
@@ -2151,6 +2213,13 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
         for r in runs:
             if r.thread is not None:
                 r.thread.join(10)
+        with self.convs_lock:
+            convs = list(self.convs.values())
+        for conv in convs:
+            with conv.lock:
+                self._flush_events(conv)
+
+    close = shutdown
 
 
 # ---------------------------------------------------------------------- helpers

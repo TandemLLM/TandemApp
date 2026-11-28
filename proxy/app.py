@@ -227,6 +227,7 @@ def clients_path() -> str:
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "TandemLLM-proxy"
+    disable_nagle_algorithm = True            # SSE and chat-forward frames go out at once
 
     def log_message(self, fmt, *args):
         if STATE.get("verbose"):

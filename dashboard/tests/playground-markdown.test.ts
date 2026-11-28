@@ -1,6 +1,6 @@
 // the transcript's Markdown renderer: escaping, fences, inline, lists, links, tables.
 import { describe, expect, it } from 'vitest';
-import { inline, renderMarkdown } from '../src/playground/markdown';
+import { inline, renderMarkdown, splitMarkdownBlocks } from '../src/playground/markdown';
 
 describe('escaping', () => {
   it('nothing from the model is inserted as HTML', () => {
@@ -41,5 +41,91 @@ describe('blocks', () => {
     expect(inline('use `a<b` and **bold** and *it* and ~~no~~')).toBe('use <code>a&lt;b</code> and <strong>bold</strong> and <em>it</em> and <del>no</del>');
     expect(inline('a  \nb')).toBe('a<br>\nb');
     expect(inline('snake_case_word stays')).toBe('snake_case_word stays');
+  });
+});
+
+describe('splitMarkdownBlocks', () => {
+  const checkInvariant = (src: string) => {
+    expect(splitMarkdownBlocks(src).map((b) => renderMarkdown(b)).join('\n')).toBe(renderMarkdown(src));
+  };
+
+  it('matches renderMarkdown block-for-block across headings, paragraphs, lists, quotes, rules, tables, and fences', () => {
+    const doc = [
+      '# Overview',
+      '',
+      'First paragraph with `inline` and **bold**',
+      'spanning two lines.',
+      '',
+      '- item one',
+      '  continued under item one',
+      '- item two',
+      '',
+      '1. ordered one',
+      '2. ordered two',
+      '   indented continuation',
+      '',
+      '> blockquote line 1',
+      '>',
+      '> - quoted list',
+      '',
+      '---',
+      '',
+      '| col | val |',
+      '| :--- | ---: |',
+      '| a | 1 |',
+      '| b | 2 |',
+      '',
+      '```python',
+      'def greet():',
+      '    # heading-like line inside fence',
+      '',
+      '    return "| not | a table |"',
+      '```',
+      '',
+      '~~~ts',
+      'const x = 1;',
+      '~~~',
+      '',
+      'Final paragraph.',
+    ].join('\n');
+    const blocks = splitMarkdownBlocks(doc);
+    expect(blocks.length).toBe(10);
+    checkInvariant(doc);
+    checkInvariant(doc.replace(/\n/g, '\r\n'));
+  });
+
+  it('holds an open fenced code block (including blank lines inside) as one tail block while streaming', () => {
+    const openFence = 'Intro paragraph.\n\n```rust\nfn main() {\n\n    println!("hi");\n';
+    const blocks = splitMarkdownBlocks(openFence);
+    expect(blocks).toEqual(['Intro paragraph.', '```rust\nfn main() {\n\n    println!("hi");\n']);
+    checkInvariant(openFence);
+  });
+
+  it('preserves exact HTML equality at every streaming prefix of a mixed document', () => {
+    const streamDoc = [
+      '## Step 1',
+      '',
+      '1. first item',
+      '2. second item',
+      '',
+      '| k | v |',
+      '|---|---|',
+      '| x | 9 |',
+      '',
+      '```sh',
+      'echo "hello"',
+      '',
+      'echo "done"',
+      '```',
+      '',
+      '> done!',
+    ].join('\n');
+    expect(splitMarkdownBlocks('')).toEqual([]);
+    checkInvariant('');
+    checkInvariant('   \n\n  ');
+    for (let k = 1; k <= streamDoc.length; k += 3) {
+      checkInvariant(streamDoc.slice(0, k));
+    }
+    checkInvariant(streamDoc);
   });
 });

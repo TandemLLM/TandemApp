@@ -8,9 +8,9 @@ reset` and is dropped -- it reloads the conversation, as one that fell 2,000 eve
 
 THE SWITCH FROM REPLAY TO LIVE (SRV-345, "no gap and no duplicate"). `attach()` registers the
 subscriber and reads the conversation's `last_seq` in one step under the lock that `emit` holds
-while it assigns a seq and fans out. Every event up to that seq is in the store (replay reads them
-from there); every event after it lands in the subscriber's queue. Nothing falls between and
-nothing comes twice.
+while it assigns a seq and fans out. Every event up to that seq is replayed from the conversation's
+in-memory `event_ring` (or flushed to and read from the store); every event after it lands in the
+subscriber's queue. Nothing falls between and nothing comes twice.
 """
 
 from __future__ import annotations

@@ -1009,11 +1009,11 @@ class Fleet:
         k_hi = math.floor(t / res + 1e-9)
         return res, k_hi - int(round(step / res)) + 1, k_hi
 
-    def memory(self, now: float) -> dict:
+    def memory(self, now: float, watched: bool = True) -> dict:
         self.ensure_local()
         out = []
         for row, src in self.sources():
-            m = src.memory(now) if hasattr(src, "memory") else None
+            m = src.memory(now, watched=watched) if hasattr(src, "memory") else None
             if m is None:
                 continue
             with self._lock:

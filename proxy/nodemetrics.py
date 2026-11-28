@@ -105,7 +105,7 @@ class Reader:
             return []
 
     # ------------------------------------------------------------------ the sample
-    def sample(self, now: float) -> dict:
+    def sample(self, now: float, watched: bool = True) -> dict:
         h = self.local.host() or {}
         prev, cur = self._prev, {"t": now}
         dt = now - prev["t"] if prev.get("t") is not None and now > prev["t"] else None
@@ -113,7 +113,7 @@ class Reader:
         cpu = h.get("cpu") or {}
         split = None
         try:
-            split = self.local.memory(now, h)
+            split = self.local.memory(now, h, watched=watched)
         except Exception:                                            # noqa: BLE001
             split = None
         g = lambda b: None if b is None else round(b / GIB, 2)       # noqa: E731

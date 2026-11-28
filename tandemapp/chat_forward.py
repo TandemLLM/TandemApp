@@ -276,6 +276,11 @@ def _relay(handler, sock: socket.socket, upgrade: bool) -> None:
     know how the browser's connection goes on (kept alive after a sized answer, closed after a
     stream, spliced after a 101)."""
     conn = getattr(handler, "connection", None)
+    if conn is not None:
+        try:
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
     head = b""
     while b"\r\n\r\n" not in head:
         try:
@@ -326,6 +331,10 @@ def _splice(handler, sock: socket.socket) -> None:
         handler.connection.settimeout(None)
     except OSError:
         return
+    try:
+        handler.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
 
     def up():
         try:
@@ -348,6 +357,7 @@ def _splice(handler, sock: socket.socket) -> None:
             if not data:
                 break
             handler.wfile.write(data)
+            handler.wfile.flush()
     except (OSError, ValueError):
         pass
     try:

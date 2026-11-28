@@ -559,6 +559,32 @@ class Supervisor:
                         decision=PASS if cap else None)
         return prompt, in_think
 
+    def sp1_needed(self, reasoning_tokens: int, stall: str | None = None,
+                   share: float | None = None) -> bool:
+        """engine-ext-v1 3.4 (optional supervisor method `sp1_needed`): whether `at_block` has
+        anything to decide or journal inside `<think>` at `reasoning_tokens` (`stall`, `share`
+        from ThinkBudget). When False, every SP1 task's rule would return None, so the passes are
+        tallied here (`COUNTS` and `qse_conductor_checks_total` stay identical)."""
+        if self._budget is not None and self.think_budget and reasoning_tokens >= self.think_budget:
+            return True
+        for task in self._at["SP1"]:
+            if task.rule == "reasoning_loop":
+                if stall is not None:
+                    return True
+                rep = (task["arms"] or {}).get("repeat")
+                if (rep and share is not None and rep["grey"] <= share < rep["act"]
+                        and not self.memo.get(task.id + ":grey")):
+                    return True
+            elif task.rule == "reasoning_backstop":
+                limit = tier0._backstop_limit(task, self)
+                if limit > 0 and reasoning_tokens >= limit:
+                    return True
+            else:
+                return True
+        for task in self._at["SP1"]:
+            self._tally(task, self._effective(task), "PASS")
+        return False
+
     def at_block(self, ev, room: int) -> Action | None:
         """SP1, after a block inside the reasoning. A SET_THINK_BUDGET cap closes first."""
         if (self._budget is not None and ev.inside

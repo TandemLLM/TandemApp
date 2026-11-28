@@ -260,13 +260,15 @@ class EngineProbe:
             self._cards = out
         return out
 
-    def system(self, now: float) -> dict | None:
-        """A TandemLLM engine's `/v1/dashboard/system` memory block and limits, every 10 s (the
-        engine takes 0.1 to 0.6 s to answer it; an always-on reader asks less often)."""
+    def system(self, now: float, watched: bool = True) -> dict | None:
+        """A TandemLLM engine's `/v1/dashboard/system` memory block and limits, every 10 s while
+        watched and every 30 s (`IDLE_EVERY_S`) otherwise (the engine takes 0.1 to 0.6 s to answer
+        it; an always-on reader asks less often)."""
         if self.kind != "tandemllm":
             return None
+        every = self.system_every if watched else max(self.system_every, IDLE_EVERY_S)
         with self._lock:
-            if now - self._system_at < self.system_every:
+            if now - self._system_at < every:
                 return self._system
             self._system_at = now
         try:
@@ -600,7 +602,7 @@ class LocalNode:
                      .get("total_bytes"))
         return None if total is None else round(total / GIB, 2)
 
-    def memory(self, now: float, h: dict | None = None) -> dict | None:
+    def memory(self, now: float, h: dict | None = None, watched: bool = True) -> dict | None:
         """{weights, kv, cache, other, page, ceiling, usable} in GiB: the engines' own split
         (TandemLLM's `/v1/dashboard/system`), the rest of what the machine uses as `other`, the
         page cache apart; None without a memory reading. `h`: a host entry already read."""
@@ -612,7 +614,7 @@ class LocalNode:
         weights = kv = cache = 0.0
         ceiling = None
         for p in self.engines():
-            doc = p.system(now) or {}
+            doc = p.system(now, watched=watched) or {}
             sp = (doc.get("memory") or {}).get("split") or {}
             parts = sp.get("parts") or {}
             weights += sum(_num(parts.get(k)) or 0.0 for k in WEIGHT_PARTS)
@@ -936,7 +938,7 @@ class AgentNode:
                         for f in (s.get("disks") or {}).get("fs") or [] if isinstance(f, dict)],
                        [x for g in said for x in g.get("throttle") or []] if said else None)
 
-    def memory(self, now: float) -> dict | None:
+    def memory(self, now: float, watched: bool = True) -> dict | None:
         with self._lock:
             m = (self._latest or {}).get("memory") or {}
         if _num(m.get("total")) is None or _num(m.get("other")) is None:
@@ -1039,7 +1041,7 @@ class Unreachable:
     def sample(self, now: float, watched: bool = True) -> dict:
         return {"node": {}, "backends": {}}
 
-    def memory(self, now: float) -> None:
+    def memory(self, now: float, watched: bool = True) -> None:
         return None
 
     def checks(self) -> dict:

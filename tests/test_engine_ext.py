@@ -3,8 +3,8 @@ engine's interface engine-ext-v1 at the version PIN names, through the reference
 (contracts/engine-ext-v1/fake_host.py). No engine and no model: the host is the reference's.
 
   1  the module is an extension of the pinned interface: EXT_API is the minor it needs, at or below
-     ext.json's version (3.2 under the pinned 3.3: the close counts are optional, and a 3.2 engine,
-     which refuses a 3.3 extension, still starts it), and the reference host takes it (a 1.x or a 2.x
+     ext.json's version (3.2 under the pinned 3.4: close_counts and sp1_needed are optional, and a 3.2 engine,
+     which refuses a newer minor, still starts it), and the reference host takes it (a 1.x or a 2.x
      host does not: 3.0), NAME tandemapp, VERSION TandemApp's
      release, every hook, every optional call (extension.calls, 3.0's included) and the module's
      optional functions with exactly ext.json's arguments, no interim `writer` and nothing kept
@@ -131,7 +131,7 @@ def _chat_host():
 
 def test_the_module_fits_the_interface():
     X = engine_ext
-    assert H.accepts(X.EXT_API) is None and SPEC["version"] == "3.3", (X.EXT_API, SPEC["version"])
+    assert H.accepts(X.EXT_API) is None and SPEC["version"] == "3.4", (X.EXT_API, SPEC["version"])
     assert H.accepts(X.EXT_API, "3.2") is None, "a 3.2 engine starts it (ENG-476: no bump for close_counts)"
     assert H.accepts(X.EXT_API, "1.2") is not None and X.EXT_API == "3.2"
     assert H.accepts(X.EXT_API, "3.0") is not None                    # a 3.0 host does not take it (3.1)

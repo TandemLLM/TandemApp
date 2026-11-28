@@ -27,6 +27,81 @@ export function inline(src: string): string {
 }
 
 const FENCE = /^(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/;
+const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
+const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
+const TABLE_ROW = /^\s*\|.*\|\s*$/;
+const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+
+/** Top-level Markdown blocks in the exact slices `renderMarkdown` consumes, so
+ *  `splitMarkdownBlocks(s).map(renderMarkdown).join('\n') === renderMarkdown(s)`. */
+export function splitMarkdownBlocks(src: string): string[] {
+  const lines = src.replace(/\r\n?/g, '\n').split('\n');
+  const out: string[] = [];
+  let i = 0;
+  let para: string[] = [];
+  const flushPara = () => {
+    if (para.length) {
+      out.push(para.join('\n'));
+      para = [];
+    }
+  };
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = FENCE.exec(line);
+    if (fence) {
+      flushPara();
+      const start = i;
+      const mark = fence[1];
+      i++;
+      while (i < lines.length && !(lines[i].startsWith(mark) && lines[i].trim() === mark)) i++;
+      if (i < lines.length) i++;
+      out.push(lines.slice(start, i).join('\n'));
+      continue;
+    }
+    if (/^\s*$/.test(line)) {
+      flushPara();
+      i++;
+      continue;
+    }
+    if (HEADING.test(line) || RULE.test(line)) {
+      flushPara();
+      out.push(line);
+      i++;
+      continue;
+    }
+    if (/^\s*>/.test(line)) {
+      flushPara();
+      const start = i;
+      while (i < lines.length && /^\s*>/.test(lines[i])) i++;
+      out.push(lines.slice(start, i).join('\n'));
+      continue;
+    }
+    if (/^\s*[-*+]\s+/.test(line) || /^\s*\d+[.)]\s+/.test(line)) {
+      flushPara();
+      const start = i;
+      const ordered = /^\s*\d+[.)]\s+/.test(line);
+      const re = ordered ? /^\s*\d+[.)]\s+/ : /^\s*[-*+]\s+/;
+      while (i < lines.length && re.test(lines[i])) {
+        i++;
+        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !re.test(lines[i]) && !FENCE.test(lines[i])) i++;
+      }
+      out.push(lines.slice(start, i).join('\n'));
+      continue;
+    }
+    if (TABLE_ROW.test(line) && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1])) {
+      flushPara();
+      const start = i;
+      i += 2;
+      while (i < lines.length && TABLE_ROW.test(lines[i])) i++;
+      out.push(lines.slice(start, i).join('\n'));
+      continue;
+    }
+    para.push(line);
+    i++;
+  }
+  flushPara();
+  return out;
+}
 
 export function renderMarkdown(src: string): string {
   const lines = src.replace(/\r\n?/g, '\n').split('\n');
