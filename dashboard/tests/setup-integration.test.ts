@@ -135,7 +135,7 @@ describe('the second model (OPS-97)', () => {
     const ms = new MockSetup();
     const tiles = (await call(ms, 'GET', '/v1/setup/models')).body.models as { id: string; recommended: boolean; best_speed: unknown }[];
     expect(tiles.map((t) => [t.id, t.recommended])).toEqual([['qwen3.8-27b', true], ['qwen3.8-flash-next', false], ['lfm2.5-24b-a2b', false],
-      ['nemotron-3.5-bolt-74b-a9b', true], ['nemotron-3.5-super-vl-120b-a12b', false]]);
+      ['nemotron-3.5-bolt-74b-a9b', true], ['nemotron-3.5-super-vl-120b-a12b', false], ['inkling-2-mini', false]]);
     // its measured row (3.05, the served speculation): the fastest greedy-512 cell, with its pack
     expect(tiles[1].best_speed).toEqual({ tok_s: 82.69, task: 'code', profile: 'flashnext-3.05' });
     const fn = (await call(ms, 'GET', '/v1/setup/models/qwen3.8-flash-next')).body as SetupModel;
@@ -180,6 +180,24 @@ describe('the Nemotron 3.5 tiles (VIS-177)', () => {
       expect(m.id).toBe(id);
       expect((await call(ms, 'GET', `/v1/setup/models/${id}/current`)).body.selection).toEqual({ model: id });
     }
+  });
+});
+describe('Inkling-2-Mini tile', () => {
+  it('the mock lists Inkling-2-Mini with its DFlash2 default profile, required drafter asset, and 8-lane 262k estimate', async () => {
+    const ms = new MockSetup();
+    const tiles = (await call(ms, 'GET', '/v1/setup/models')).body.models as { id: string; recommended: boolean }[];
+    expect(tiles[5]).toMatchObject({ id: 'inkling-2-mini', recommended: false });
+    const m = (await call(ms, 'GET', '/v1/setup/models/inkling-2-mini')).body as SetupModel;
+    expect(m.profiles.map((p) => p.id)).toEqual(['inkling2-mini-derisked-nvfp4', 'inkling2-mini-nvfp4']);
+    expect(m.profiles.find((p) => p.recommended)?.id).toBe('inkling2-mini-derisked-nvfp4');
+    expect(m.profiles[0].assets_required).toEqual(['inkling2-mini-dflash2']);
+    expect(m.profiles[1].assets_required).toEqual(['inkling2-mini-dflash2']);
+    expect(m.assets.some((a) => a.id === 'inkling2-mini-dflash2' && a.hf_repo === 'incoai/Inkling-2-Mini-DFlash2')).toBe(true);
+    expect(m.profiles.every((p) => p.max_window === 262_144)).toBe(true);
+    const est = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...defaults(m), model: m.id } })).body;
+    expect(est.fits).toBe(true);
+    expect(est.kv_bytes_per_token).toBe(32_768);
+    expect((await call(ms, 'GET', '/v1/setup/models/inkling-2-mini/current')).body.selection).toEqual({ model: 'inkling-2-mini' });
   });
 });
 describe('the mock answers as the server does', () => {
