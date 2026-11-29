@@ -58,6 +58,14 @@ def test_tandemapp_channel_json():
     assert "glob" in call_format("channel_json", "glob", "path")
     assert "malformed" in diagnose(f"glob{INVOKE_TAG}{{bad", "channel_json")
 
+    rw = ChannelJsonCalls()
+    assert rw.open_len() is None and rw.open_text() is None and rw.drop_open() is False
+    assert rw.feed("Hi " + MSG_OPEN + "bash" + INVOKE_TAG + '{"name":"bash","args":{"command":"x') == "Hi "
+    assert rw.open_len() == len("bash" + INVOKE_TAG + '{"name":"bash","args":{"command":"x')
+    assert rw.open_text().startswith("bash" + INVOKE_TAG)
+    assert rw.drop_open() is True
+    assert rw.open_len() is None and rw.finish(eos=False) == ""
+
 
 if __name__ == "__main__":
     test_tandemapp_channel_json()

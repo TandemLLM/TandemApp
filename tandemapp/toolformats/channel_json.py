@@ -88,6 +88,7 @@ class ChannelJsonCalls:
         self._buf = ""
         self._state = "idle"      # "idle" | "header" | "body"
         self._author = ""
+        self._close_scan = 0
         self.blocks = 0
         self.bad = 0
 
@@ -135,16 +136,38 @@ class ChannelJsonCalls:
                     return "".join(out)
                 self._author = self._buf[:idx]
                 self._buf = self._buf[idx + len(INVOKE_TAG):]
+                self._close_scan = 0
                 self._state = "body"
                 continue
 
-            j = self._buf.find(MSG_CLOSE)
+            j = self._buf.find(MSG_CLOSE, self._close_scan)
             if j < 0:
+                self._close_scan = max(0, len(self._buf) - (len(MSG_CLOSE) - 1))
                 return "".join(out)
             out.append(self._close(self._author, self._buf[:j], closed=True))
             self._buf = self._buf[j + len(MSG_CLOSE):]
             self._author = ""
+            self._close_scan = 0
             self._state = "idle"
+
+    def open_len(self) -> int | None:
+        if self._state == "body":
+            return len(self._author) + len(INVOKE_TAG) + len(self._buf)
+        return None
+
+    def open_text(self) -> str | None:
+        if self._state == "body":
+            return self._author + INVOKE_TAG + self._buf
+        return None
+
+    def drop_open(self) -> bool:
+        if self._state != "body":
+            return False
+        self._buf, self._author, self._close_scan, self._state = "", "", 0, "idle"
+        return True
+
+    def cut(self) -> None:
+        self._buf, self._author, self._close_scan, self._state = "", "", 0, "idle"
 
     def _close(self, author: str, body: str, closed: bool) -> str:
         got = channel_json_block(author, body)
@@ -156,7 +179,7 @@ class ChannelJsonCalls:
 
     def finish(self, eos: bool = False) -> str:
         buf, state, author = self._buf, self._state, self._author
-        self._buf, self._state, self._author = "", "idle", ""
+        self._buf, self._state, self._author, self._close_scan = "", "idle", "", 0
         if state == "idle":
             return buf
         if state == "header":
