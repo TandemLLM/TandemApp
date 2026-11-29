@@ -2,6 +2,14 @@
 
 Releases of TandemApp: the dashboard, the controller (`tandem-app`), Chat (chatd), the conductor and TandemNode. Up to TandemLLM 0.15.4 TandemApp shipped inside the engine's releases; 0.16.0 is its first release of its own, and its first section below is TandemApp's part of the engine's Unreleased section, taken over when the docs were split (ENG-413). Older releases are in the engine's [CHANGELOG.md](https://github.com/TandemLLM/TandemEngine/blob/main/CHANGELOG.md).
 
+## 0.16.2, 2026-11-29
+
+### Inkling-2-Mini
+
+- Inkling-2 `channel_json` tool-call format parser (`tandemapp/toolformats/channel_json.py`, `tests/test_channel_json_toolformat.py`): parses Inkling-2 channel JSON tool invocations across single, parallel, streaming, and back-to-back calls, matching `contracts/engine-api-v1/toolcalls/channel_json.json`.
+- Inkling-2-Mini Setup Guide model card (`dashboard/mock/setup/inkling-2-mini.json`, `dashboard/mock/setup.ts`, `dashboard/mock/deploy.ts`, `dashboard/tests/setup-integration.test.ts`): adds the Inkling-2-Mini tile and weight cards (`inkling2-mini-derisked-nvfp4` default and `inkling2-mini-nvfp4`, both fetching `incoai/Inkling-2-Mini-DFlash2` automatically), 8-lane 262,144-token memory estimate, and 26.4B placement planner entry.
+- Engine contracts pinned to TandemEngine 0.18.0 (`contracts/engine-api-v1/PIN` updated with the `channel_json` tool-call contract fixture).
+
 ## 0.16.1, 2026-11-28
 
 ### Chat
