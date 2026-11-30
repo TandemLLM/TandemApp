@@ -55,6 +55,30 @@ def _text(content) -> str:
     return ""
 
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_ISO_TS_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b")
+_CLOCK_RE = re.compile(r"\b\d{2}:\d{2}:\d{2}(?:\.\d+)?\b")
+_UUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+_HEX_ADDR_RE = re.compile(r"\b0x[0-9a-fA-F]{6,}\b")
+_PID_RE = re.compile(r"(?i)\b(pid\s*[:= ]\s*)\d+\b")
+_DUR_RE = re.compile(r"(?i)\b\d+(?:\.\d+)?\s*(?:ns|us|µs|μs|ms|msec|s|sec|secs|second|seconds)\b")
+_TMP_RE = re.compile(r"/tmp/tmp[A-Za-z0-9_-]{6,}")
+
+
+def norm_result(text: str) -> str:
+    """Strip volatile runtime noise (ANSI codes, timestamps, durations, PIDs, hex addresses,
+    UUIDs, temp paths) while keeping error text, line numbers, and counts intact."""
+    s = _ANSI_RE.sub("", text)
+    s = _ISO_TS_RE.sub("<TS>", s)
+    s = _CLOCK_RE.sub("<TIME>", s)
+    s = _UUID_RE.sub("<UUID>", s)
+    s = _HEX_ADDR_RE.sub("<ADDR>", s)
+    s = _PID_RE.sub(r"\1<PID>", s)
+    s = _DUR_RE.sub("<DUR>", s)
+    s = _TMP_RE.sub("/tmp/<TMP>", s)
+    return s
+
+
 def _hash(content) -> str:
     raw = content if isinstance(content, str) else json.dumps(content, sort_keys=True,
                                                                ensure_ascii=False)
@@ -92,7 +116,7 @@ def tool_history(messages) -> list[dict]:
                 rec = {"name": str(fn.get("name") or ""), "args": _args(fn.get("arguments")),
                        "args_hash": args_hash(fn.get("arguments") or "{}"),
                        "args_text": _canon(fn.get("arguments")),
-                       "result_hash": None, "result_line": "",
+                       "result_hash": None, "result_norm_hash": None, "result_line": "",
                        "id": str(c.get("id") or ""), "turn": users}
                 calls.append(rec)
                 pending.append(rec)
@@ -107,7 +131,9 @@ def tool_history(messages) -> list[dict]:
                 pending.remove(rec)
             content = m.get("content")
             rec["result_hash"] = _hash(content)
-            rec["result_line"] = next((ln.strip() for ln in _text(content).splitlines()
+            txt = _text(content)
+            rec["result_norm_hash"] = _hash(norm_result(txt)) if txt else rec["result_hash"]
+            rec["result_line"] = next((ln.strip() for ln in txt.splitlines()
                                        if ln.strip()), "")
             if not rec["id"] and m.get("tool_call_id"):
                 rec["id"] = str(m["tool_call_id"])
@@ -136,6 +162,17 @@ def turn_history(messages) -> list[dict]:
 # the share of difflib's ratio at or above which two calls' arguments are near-identical
 NEAR_RATIO = 0.8
 _NEAR_CHARS = 4000
+_TARGET_KEYS = ("filePath", "file_path", "path", "file", "url")
+
+
+def _same_target(a: dict, b: dict) -> bool:
+    """Two calls with different explicit target paths/URLs are different operations, even when
+    their short JSON keys make raw string similarity high (e.g. `src/a.ts` vs `src/b.ts`)."""
+    for k in _TARGET_KEYS:
+        va, vb = a.get(k), b.get(k)
+        if isinstance(va, str) and isinstance(vb, str) and va != vb:
+            return False
+    return True
 
 
 def _near(a: str, b: str, ratio: float) -> bool:
@@ -149,12 +186,21 @@ def _near(a: str, b: str, ratio: float) -> bool:
     return m.real_quick_ratio() >= ratio and m.quick_ratio() >= ratio and m.ratio() >= ratio
 
 
+CYCLE_PERIODS = (2, 3)
+
+
+def _res_key(rec: dict) -> str | None:
+    if rec.get("result_hash") is None:
+        return None
+    return rec.get("result_norm_hash") or rec["result_hash"]
+
+
 def streak(hist: list[dict], need: int, waits: dict | None = None, wait_s: float = 0.0,
            near: float | None = None) -> list[dict] | None:
     """The last `need` calls of `hist` when they are one call repeated without progress, else
-    None. Repeated: the same tool, every one with a result and all results identical, and the
-    same arguments (canonical: key order and whitespace do not count) -- or, with `near`, each
-    earlier call's arguments at least `near` similar to the newest's (difflib's ratio on the
+    None. Repeated: the same tool, every one with a result and all normalized results identical,
+    and the same arguments (canonical: key order and whitespace do not count) -- or, with `near`,
+    each earlier call's arguments at least `near` similar to the newest's (difflib's ratio on the
     canonical JSON). A call whose result came back after the client took `wait_s` seconds or more
     (`waits`: seconds by call id, the gap between the answer that issued it and the request that
     carried its result) is a wait, a poll of something running: no streak."""
@@ -164,13 +210,14 @@ def streak(hist: list[dict], need: int, waits: dict | None = None, wait_s: float
     head = last[-1]
     if not head["name"] or any(c["name"] != head["name"] for c in last):
         return None
-    results = {c["result_hash"] for c in last}
+    results = {_res_key(c) for c in last}
     if None in results or len(results) != 1:
         return None
     if near is None:
         if any(c["args_hash"] != head["args_hash"] for c in last):
             return None
-    elif any(not _near(c["args_text"], head["args_text"], near) for c in last[:-1]):
+    elif any(not _same_target(c["args"], head["args"])
+             or not _near(c["args_text"], head["args_text"], near) for c in last[:-1]):
         return None
     if wait_s > 0 and waits:
         if any(c["id"] and waits.get(c["id"], 0.0) >= wait_s for c in last):
@@ -178,14 +225,60 @@ def streak(hist: list[dict], need: int, waits: dict | None = None, wait_s: float
     return last
 
 
+def cycle_streak(hist: list[dict], period: int, cycles: int = 2, waits: dict | None = None,
+                 wait_s: float = 0.0, near: float | None = NEAR_RATIO) -> list[dict] | None:
+    """The last `period * cycles` calls of `hist` when they repeat a non-trivial sequence of
+    length `period` (>= 2) `cycles` times in a row without progress, else None. Each slot in the
+    period must have the same tool name, identical normalized results across cycles, and matching
+    (exact or `near`-similar) arguments. Any call that waited `>= wait_s` exempts the cycle."""
+    need = period * cycles
+    if period < 2 or cycles < 2 or len(hist) < need:
+        return None
+    last = hist[-need:]
+    if any(not c["name"] or _res_key(c) is None for c in last):
+        return None
+    if wait_s > 0 and waits:
+        if any(c["id"] and waits.get(c["id"], 0.0) >= wait_s for c in last):
+            return None
+    # A period-1 streak (A, A, A, A) belongs to `streak()`, not `cycle_streak()`.
+    if len({(last[i]["name"], last[i]["args_hash"]) for i in range(period)}) < 2:
+        return None
+    for i in range(period):
+        slot = [last[i + k * period] for k in range(cycles)]
+        head = slot[-1]
+        if any(c["name"] != head["name"] for c in slot):
+            return None
+        if len({_res_key(c) for c in slot}) != 1:
+            return None
+        if near is None:
+            if any(c["args_hash"] != head["args_hash"] for c in slot):
+                return None
+        elif any(not _same_target(c["args"], head["args"])
+                 or not _near(c["args_text"], head["args_text"], near) for c in slot[:-1]):
+            return None
+    return last
+
+
+def _matching_cycle(hist: list[dict], cycles: int, waits: dict | None = None,
+                    wait_s: float = 0.0, near: float | None = None) -> tuple[int, list[dict]] | None:
+    for period in CYCLE_PERIODS:
+        got = cycle_streak(hist, period, cycles=cycles, waits=waits, wait_s=wait_s, near=near)
+        if got is not None:
+            return period, got
+    return None
+
+
 def can_repeat(sup, task) -> bool:
     """C3 can fire on this request: the current turn's history ends with `repeats - 1` runs of
-    one call with identical results. Only then are the answer's calls held for C3 (every other
-    request streams its calls live, as with the pack off)."""
+    one call (or a period-2/3 cycle) with identical normalized results. Only then are the answer's
+    calls held for C3 (every other request streams its calls live, as with the pack off)."""
     need = int(task["repeats"]) - 1
     hist = _memo(sup, "tool:turn", lambda: turn_history(sup.req.messages))
-    return streak(hist, need, waits=getattr(sup.session, "waits", None),
-                  wait_s=float(task.get("wait_s", 0.0) or 0.0)) is not None
+    waits = getattr(sup.session, "waits", None)
+    wait_s = float(task.get("wait_s", 0.0) or 0.0)
+    if streak(hist, need, waits=waits, wait_s=wait_s) is not None:
+        return True
+    return _matching_cycle(hist, max(2, need), waits=waits, wait_s=wait_s, near=None) is not None
 
 
 def system_text(messages) -> str:
@@ -426,20 +519,38 @@ def repeated_call(ev, task, sup):
     A call whose earlier results differ (a screenshot, a file being written), a streak broken by
     another call (an edit before the test runs again) or by a user message, and a poll that waited
     pass."""
+    # SRV-975: also catches period-2/3 multi-tool cycles and normalizes volatile timestamps/durations.
     if ev.error is not None or not ev.name:
         return None
     need = task["repeats"] - 1
     hist = _memo(sup, "tool:turn", lambda: turn_history(sup.req.messages))
-    last = streak(hist, need, waits=getattr(sup.session, "waits", None),
-                  wait_s=float(task.get("wait_s", 0.0) or 0.0))
-    if last is None or last[-1]["name"] != ev.name or last[-1]["args_hash"] != args_hash(
-            ev.arguments):
+    waits = getattr(sup.session, "waits", None)
+    wait_s = float(task.get("wait_s", 0.0) or 0.0)
+    ev_hash = args_hash(ev.arguments)
+    last = streak(hist, need, waits=waits, wait_s=wait_s)
+    if last is not None and last[-1]["name"] == ev.name and last[-1]["args_hash"] == ev_hash:
+        line = last[-1]["result_line"][:task["first_line_chars"]]
+        text = (_nth(task["texts"], sup.task_acts.get(task.id, 0)).replace("{name}", ev.name)
+                .replace("{count}", str(need)).replace("{first_line}", line))
+        return Action(REGENERATE_CALL, reason=f"repeated({ev.name} x{task['repeats']})", text=text,
+                      detail={"name": ev.name, "count": need, "first_line": line})
+    cycles = max(2, need)
+    got = _matching_cycle(hist, cycles, waits=waits, wait_s=wait_s, near=None)
+    if got is None:
         return None
-    line = last[-1]["result_line"][:task["first_line_chars"]]
-    text = (_nth(task["texts"], sup.task_acts.get(task.id, 0)).replace("{name}", ev.name)
-            .replace("{count}", str(need)).replace("{first_line}", line))
-    return Action(REGENERATE_CALL, reason=f"repeated({ev.name} x{task['repeats']})", text=text,
-                  detail={"name": ev.name, "count": need, "first_line": line})
+    period, cyc = got
+    nxt = cyc[-period]
+    if nxt["name"] != ev.name or nxt["args_hash"] != ev_hash:
+        return None
+    names = [c["name"] for c in cyc[-period:]]
+    chain = " -> ".join(names)
+    line = (nxt["result_line"] or next((c["result_line"] for c in reversed(cyc[-period:])
+                                        if c["result_line"]), ""))[:task["first_line_chars"]]
+    text = (_nth(task["texts"], sup.task_acts.get(task.id, 0)).replace("{name}", chain)
+            .replace("{count}", str(cycles)).replace("{first_line}", line))
+    return Action(REGENERATE_CALL, reason=f"repeated_cycle({chain} x{cycles + 1})", text=text,
+                  detail={"name": ev.name, "cycle": names, "period": period, "count": cycles,
+                          "first_line": line})
 
 
 # ------------------------------------------------------------------ C5: one mutation per turn

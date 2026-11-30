@@ -50,13 +50,15 @@ from tandemapp.conductor.monitor import toolcheck
 
 NEAR_CALLS = 3            # near-repeats: this many calls of one tool in a row
 REPEATS = 3               # C3's `repeats` when the request has no policy
+CYCLE_REPEATS = 2         # completed period-2/3 cycles before loop escape engages
 WAIT_S = 10.0             # C3's `wait_s` when the request has no policy
 CARD_KEYS = ("temperature", "top_p", "top_k")
 
 
 def card_sampling(model_dir: str | None) -> dict | None:
     """The checkpoint's own sampling (generation_config.json): {temperature, top_p, top_k,
-    source}, or None when the file is missing, says `do_sample: false` or has no temperature."""
+    source}, or None when the file is missing, says `do_sample: false` or has no temperature.
+    Hugging Face / vLLM cards write `top_k: -1` to disable top-k; normalize `-1` to `0`."""
     if not model_dir:
         return None
     path = os.path.join(model_dir, "generation_config.json")
@@ -73,6 +75,8 @@ def card_sampling(model_dir: str | None) -> dict | None:
         k = int(cfg.get("top_k", 0) or 0)
     except (KeyError, TypeError, ValueError):
         return None
+    if k == -1:
+        k = 0
     if not 0.0 < t <= 2.0 or not 0.0 < p <= 1.0 or k < 0:
         return None
     return {"temperature": t, "top_p": p, "top_k": k, "source": path}
@@ -96,8 +100,8 @@ def waits_now(session, messages, now: float) -> dict:
 
 def signal(messages, waits: dict | None = None, repeats: int = REPEATS,
            wait_s: float = WAIT_S) -> dict | None:
-    """{why, name, count} when the current user turn ends in a repeat or a near-repeat, else
-    None (the module's docstring has the rule)."""
+    """{why, name, count[, period]} when the current user turn ends in a repeat, a near-repeat,
+    or a period-2/3 multi-tool cycle without progress, else None."""
     hist = toolcheck.turn_history(messages)
     got = toolcheck.streak(hist, max(1, int(repeats) - 1), waits=waits, wait_s=wait_s)
     if got is not None:
@@ -106,6 +110,12 @@ def signal(messages, waits: dict | None = None, repeats: int = REPEATS,
                            near=toolcheck.NEAR_RATIO)
     if got is not None:
         return {"why": "near_repeat", "name": got[-1]["name"], "count": len(got)}
+    for period in toolcheck.CYCLE_PERIODS:
+        got = toolcheck.cycle_streak(hist, period, cycles=CYCLE_REPEATS, waits=waits,
+                                     wait_s=wait_s, near=toolcheck.NEAR_RATIO)
+        if got is not None:
+            names = " -> ".join(c["name"] for c in got[-period:])
+            return {"why": "cycle", "name": names, "count": CYCLE_REPEATS, "period": period}
     return None
 
 
