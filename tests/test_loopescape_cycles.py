@@ -221,3 +221,8 @@ def test_c3_can_repeat_and_repeated_call_block_third_pass_of_cycle():
     ev_other_args = ToolCallEvent(index=0, name="edit", arguments=json.dumps({
         "filePath": "src/App.tsx", "oldString": "baz", "newString": "qux"}))
     assert tc.repeated_call(ev_other_args, c3, sup) is None
+
+
+if __name__ == "__main__":
+    from scriptmode import run
+    run(globals())
