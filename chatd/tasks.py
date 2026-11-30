@@ -173,11 +173,30 @@ _CODE_LINE = re.compile(
     r"|^\s*[\w.$]+\(.*\)\s*$")                                  # a call on its own line
 
 
+def _is_dense_code(ln: str, is_label: bool = False) -> bool:
+    """True when a single line carries minified/inline code rather than a semicolon-separated
+    prose list (e.g. a Constraints: line with 9+ `; ` clauses and no `{}` blocks)."""
+    braces = ln.count("{") + ln.count("}")
+    semis = ln.count(";")
+    if braces + semis <= CODE_DENSE_MAX:
+        return False
+    if re.search(r"\{[^{}]*;[^{}]*\}", ln):
+        return True
+    unspaced_semis = len(re.findall(r";(?=\S)", ln))
+    if unspaced_semis >= 3:
+        return True
+    code_ops = len(re.findall(
+        r"(?:==|!=|<=|>=|=>|&&|\|\||\+\+|--|\b(?:var|let|const|function|return)\b)", ln))
+    if code_ops >= 3:
+        return True
+    return braces >= (4 if is_label else 2)
+
+
 def code_lines(brief: str) -> list[int]:
     """The brief's lines (0-based) that carry code: a fenced block, every tag line when there are
     more than CODE_TAGS_MAX tags, a run of more than CODE_RUN_MAX code lines (blank lines and a
-    single other line between code lines go on with it; a labelled line ends it), a line with more
-    than CODE_DENSE_MAX of ; { }, and a "CODE:"/"exact content:" block that holds any of these
+    single other line between code lines go on with it; a labelled line ends it), a line with
+    minified code (`_is_dense_code`), and a "CODE:"/"exact content:" block that holds any of these
     signs. Inline names (`tick()`, `<canvas>`) and a one-line snippet are none of them."""
     lines = brief.splitlines()
     label = [bool(_BRIEF_LINE.match(ln)) for ln in lines]
@@ -198,8 +217,7 @@ def code_lines(brief: str) -> list[int]:
     if sum(tags) > CODE_TAGS_MAX:                     # a labelled line names tags, the code follows
         found.update([i for i, n in enumerate(tags) if n and not label[i]] or
                      [i for i, n in enumerate(tags) if n])
-    found.update(i for i, ln in enumerate(lines)
-                 if sum(ln.count(ch) for ch in ";{}") > CODE_DENSE_MAX)
+    found.update(i for i, ln in enumerate(lines) if _is_dense_code(ln, label[i]))
     nonblank = [i for i, ln in enumerate(lines) if ln.strip()]
     start = last = None
     count = 0
@@ -427,6 +445,31 @@ def _claimed(check: dict, calls: list[dict], shots: set) -> bool:
     return False
 
 
+_REMOTE_FETCH = re.compile(
+    r"https?://(?!(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|/|$))", re.I)
+_LOCAL_URL = re.compile(
+    r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|/|$)", re.I)
+_TEST_CMD = re.compile(
+    r"\b(?:pytest|unittest|jest|vitest|playwright|mocha|node\s+--check|tsc\b|npm\s+(?:run\s+)?test)\b",
+    re.I)
+
+
+def _is_check_call(p: dict) -> bool:
+    """Calls reported under 'Checks that ran': render_page and bash commands, excluding pure
+    remote download commands (e.g. CDN curl/wget asset fetches) that are not checks."""
+    if p.get("name") == "render_page":
+        return True
+    if p.get("name") != "bash":
+        return False
+    cmd = str(_args(p).get("command") or "").strip()
+    if (re.search(r"(?:^|[;&|]\s*)(?:curl|wget)\b", cmd)
+            and _REMOTE_FETCH.search(cmd)
+            and not _LOCAL_URL.search(cmd)
+            and not _TEST_CMD.search(cmd)):
+        return False
+    return True
+
+
 def chatd_check(diff: dict, parts: list[dict], report: dict | None) -> list[str]:
     """chatd's own lines below a report: from the task's snapshot diff and the calls that ran,
     never from the worker's words."""
@@ -447,7 +490,7 @@ def chatd_check(diff: dict, parts: list[dict], report: dict | None) -> list[str]
     left = [_rel(f["path"]) for f in diff.get("files") or [] if _rel(f["path"]) not in said]
     every = [p for p in parts if p.get("type") == "tool_call" and
              p.get("status") in ("done", "failed")]
-    ran = [_ran(p) for p in every if p.get("name") in ("render_page", "bash")][-CHECK_CALLS_MAX:]
+    ran = [_ran(p) for p in every if _is_check_call(p)][-CHECK_CALLS_MAX:]
     shots = {p["shot"] for p in parts if p.get("shot")}
     claims = [c for c in (report or {}).get("checks") or [] if not _claimed(c, every, shots)]
     lines = [f"- Changed in /workspace (snapshot diff): {changed or 'none'}",
@@ -612,6 +655,36 @@ class TasksMixin:
         row = self._new_task(parent, part, title, brief, expect, settings)
         return self._run_task(parent, row)
 
+    def _request_message(self, cid: str, user_mid: str | None) -> dict | None:
+        """The user message carrying the user's specification: when a run started from plan
+        approval (`plans.APPROVED`), walk back along the branch to the user message that asked
+        for the plan so workers receive the original requirements and attachments verbatim."""
+        from chatd.plans import APPROVED
+        if not user_mid:
+            return None
+        msgs = self._messages(cid)
+        cur = msgs.get(user_mid)
+        if cur is None:
+            return None
+        plain = "".join(p.get("text") or "" for p in cur.get("parts") or []
+                        if p.get("type") == "text").strip()
+        if plain != APPROVED or (cur.get("attachments") or []):
+            return cur
+        pid = cur.get("parent_id")
+        seen = {cur["id"]}
+        while pid and pid not in seen:
+            seen.add(pid)
+            m = msgs.get(pid)
+            if m is None:
+                break
+            if m.get("role") == "user":
+                t = "".join(p.get("text") or "" for p in m.get("parts") or []
+                            if p.get("type") == "text").strip()
+                if t and t != APPROVED:
+                    return m
+            pid = m.get("parent_id")
+        return cur
+
     def _new_task(self, parent, part: dict, title: str, brief: str, expect: str,
                   settings: dict) -> dict:
         from chatd.service import EMPTY_UI
@@ -631,11 +704,9 @@ class TasksMixin:
                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)",
                            (tid, root, parent.id, part["id"], n, title, brief, expect, tcid, steps,
                             t))
-            um = self.store.one("SELECT parts, attachments FROM messages WHERE id = ?",
-                                (parent.user_message_id,))
-            request = request_text(json.loads(um["parts"]) if um else [],
-                                   json.loads(um["attachments"]) if um and um["attachments"] else
-                                   None)
+            um = self._request_message(root, parent.user_message_id)
+            request = request_text(um["parts"] if um else [],
+                                   um.get("attachments") if um else None)
             text = first_message(n, title, brief, expect, self.todos(root), request)
             self._insert_message(tcid, None, "user", [{"type": "text", "text": text}], "done")
         try:                                     # the task's diff starts here (SRV-581's check)
@@ -783,17 +854,43 @@ class TasksMixin:
                "completion_tokens": int(stats.get("completion_tokens") or 0)}
         self._end_task(worker, status, rep, source, check, fig)
 
+    def task_progress(self, worker) -> None:
+        """Persist incremental step and token totals on the running tasks row after each model
+        call so `GET /tasks` and SQL queries stay current while the worker is running."""
+        if worker.task is None:
+            return
+        pt = sum(int(u.get("prompt_tokens") or 0) for u in worker.step_usage)
+        ct = int(worker.acc["completion"] or worker.tokens)
+        ca = sum(int(u.get("cached_tokens") or 0) for u in worker.step_usage)
+        fl = getattr(worker, "_task_flushed", None)
+        if fl is None:
+            fl = [0, 0, 0]
+            worker._task_flushed = fl
+        dp, dc, dca = max(0, pt - fl[0]), max(0, ct - fl[1]), max(0, ca - fl[2])
+        fl[0] += dp
+        fl[1] += dc
+        fl[2] += dca
+        self.store.run("UPDATE tasks SET steps = ?, prompt_tokens = prompt_tokens + ?, "
+                       "completion_tokens = completion_tokens + ?, cached_tokens = cached_tokens "
+                       "+ ? WHERE id = ?",
+                       (worker.step, dp, dc, dca, worker.task["id"]))
+
     def _end_task(self, worker, status: str, report: dict | None, source: str | None,
                   check: str | None, fig: dict) -> None:
         task = worker.task
         t = now_ms()
-        # a worker resumed by Continue adds its calls to the ones before
+        fl = getattr(worker, "_task_flushed", None) or [0, 0, 0]
+        dp = max(0, int(fig["prompt_tokens"]) - fl[0])
+        dc = max(0, int(fig["completion_tokens"]) - fl[1])
+        dca = max(0, int(fig["cached_tokens"]) - fl[2])
+        worker._task_flushed = [fl[0] + dp, fl[1] + dc, fl[2] + dca]
+        # a worker resumed by Continue adds its unflushed calls to the ones before
         self.store.run("UPDATE tasks SET status = ?, steps = ?, prompt_tokens = prompt_tokens + ?, "
                        "completion_tokens = completion_tokens + ?, cached_tokens = cached_tokens "
                        "+ ?, ended = ?, report = ?, report_source = ?, check_text = ?, error = ? "
                        "WHERE id = ?",
-                       (status, worker.step, fig["prompt_tokens"], fig["completion_tokens"],
-                        fig["cached_tokens"], t, dumps(report) if report is not None else None,
+                       (status, worker.step, dp, dc,
+                        dca, t, dumps(report) if report is not None else None,
                         source, check, worker.error, task["id"]))
         row = self.task_row(task["id"])
         parent = self.conv(worker.conv.parent_id)

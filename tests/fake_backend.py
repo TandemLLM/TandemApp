@@ -857,6 +857,7 @@ def make_handler(fake: Fake):
                                 len(reasoning))
             words = ("FAKE_DROP " if got.get("drop") else "") + \
                 ("FAKE_FINISH_ERROR " if got.get("finish") == "error" else "") + \
+                ("FAKE_FINISH_LENGTH " if got.get("finish") == "length" else "") + \
                 (f"FAKE_TPS {got['tps']} " if got.get("tps") else "")
             extra = list((got.get("headers") or {}).items())
             if not body.get("stream"):
@@ -1193,7 +1194,9 @@ def make_handler(fake: Fake):
                     for part in ('{"path"', ': "a', '.txt"}'):
                         self._event(chunk({"tool_calls": [{"index": i, "function": {
                             "arguments": part}}]}))
-            fin = chunk(finish="tool_calls" if tools else "stop")
+            fin_reason = ("length" if "FAKE_FINISH_LENGTH" in text and not tools else
+                          "tool_calls" if tools else "stop")
+            fin = chunk(finish=fin_reason)
             if on_finish and usage is not None:
                 fin["usage"] = usage
             self._event(fin)

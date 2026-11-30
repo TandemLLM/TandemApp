@@ -64,6 +64,7 @@ import json
 import re
 import threading
 import time
+import zlib
 
 from chatd import engine as engine_mod, stall as stall_mod, verify
 from chatd.engine import EngineError
@@ -184,6 +185,44 @@ def over_window(exc: EngineError) -> bool:
     return exc.status == 400 and _WINDOW.search(exc.args[0]) is not None
 
 
+def _has_repetition_loop(text: str) -> bool:
+    """True when `text` ends in a degenerate repetition loop (either an exact periodic tail or
+    a near-verbatim high-compression loop with low 6-word n-gram novelty)."""
+    if not text or len(text) < 1024:
+        return False
+    s = text[-16384:]
+    n = len(s)
+    # 1. Verbatim periodic tail: scan backward from the last 16 chars
+    probe = s[-16:]
+    pos = s.rfind(probe, 0, n - 16)
+    max_p = min(4096, n // 4)
+    checked = 0
+    while pos != -1 and checked < 128:
+        p = (n - 16) - pos
+        if p > max_p:
+            break
+        checked += 1
+        k = 4 if p >= 256 else max(8, (2048 + p - 1) // p)
+        if n >= k * p:
+            unit = s[n - p:]
+            if s[n - k * p:] == unit * k:
+                return True
+        pos = s.rfind(probe, 0, pos)
+    # 2. Near-verbatim loop (e.g. slight counter/punctuation drift)
+    w = s[-4096:]
+    if len(w) >= 2048:
+        words = w.lower().split()
+        if len(words) >= 80:
+            grams = [tuple(words[i:i + 6]) for i in range(len(words) - 5)]
+            novelty = len(set(grams)) / len(grams)
+            if novelty < 0.35:
+                raw = w.encode("utf-8", errors="ignore")
+                ratio = len(raw) / max(1, len(zlib.compress(raw, level=1)))
+                if ratio >= 10.0:
+                    return True
+    return False
+
+
 class GuardError(Exception):
     """The request cannot go: it does not fit the window even after a compaction, or its user
     message is empty."""
@@ -257,8 +296,10 @@ class Run:
         self.step_parts: list[int] = []        # this step's tool_call part indexes, in order
         self.tc_parts: dict[int, int] = {}     # this step's tool_calls[].index -> part index
         self.length_continued = False
+        self.loop_stops = 0
         self.empty_retries = 0
         self.engine_errors = 0                 # calls the engine ended with finish reason error
+        self._task_flushed = [0, 0, 0]         # (prompt, completion, cached) already flushed to tasks table
         self.tail: str | None = None            # a hidden last user line for the next call (render.body)
         self.recent_calls: collections.deque = collections.deque(maxlen=3)
         # the sandbox's own failures in a row (not the command's): three alike end the run
@@ -486,9 +527,41 @@ class Run:
                 if end is not None:
                     return end
                 continue
-            if self.finish_reason == "length" and not self.length_continued:
-                self.length_continued, self.continue_final = True, True
-                continue
+            step_txt = self.svc.step_text(self, "text")
+            step_think = self.svc.step_text(self, "thinking")
+            looping = _has_repetition_loop(step_txt) or _has_repetition_loop(step_think)
+            if self.finish_reason == "length":
+                if looping:
+                    self.loop_stops += 1
+                    if self.parent is not None:
+                        if self.loop_stops == 1 and self.svc.task_report(self):
+                            continue
+                        self.notice = ("The worker hit a repetition loop at the output length "
+                                       "limit and was stopped.")
+                        return "completed"
+                    self.notice = ("The model hit a repetition loop at the output length limit "
+                                   "and was stopped instead of continuing.")
+                    self.interrupt = "stall"
+                    return "interrupted"
+                if not self.length_continued:
+                    self.length_continued, self.continue_final = True, True
+                    # Keep the continuation inside the same step so the cut text is merged into
+                    # one assistant message instead of splitting mid-token across two steps.
+                    self.resume_same_step = True
+                    continue
+                # A second consecutive length cap should not start a fresh verify_step loop.
+                if self.parent is not None and self.svc.task_report(self):
+                    continue
+                return "completed"
+            if looping:
+                self.loop_stops += 1
+                if self.parent is not None:
+                    if self.loop_stops == 1 and self.svc.task_report(self):
+                        continue
+                    self.notice = "The worker hit a repetition loop and stopped."
+                    return "completed"
+                self.notice = "The model hit a repetition loop and was stopped."
+                return "completed"
             if self.parent is None and self.svc.step_empty(self):
                 if self.empty_retries == 0:
                     self.empty_retries, self.tail = 1, NUDGE
@@ -742,6 +815,10 @@ class Run:
                 if comp:                             # the call's exact counts
                     self.tokens = self.call_base[0] + comp
                     self.thinking_tokens = self.call_base[1] + reas
+                if reas > 0 and hasattr(self.svc, "stamp_thinking_tokens"):
+                    self.svc.stamp_thinking_tokens(self, reas)
+                if self.parent is not None and hasattr(self.svc, "task_progress"):
+                    self.svc.task_progress(self)
                 self.svc.learn_ratio(self.conv, prompt_tokens, self.request_chars,
                                      self.request_images)
             for ch in obj.get("choices") or []:
@@ -976,26 +1053,31 @@ class Run:
             if self.step_usage[0].get("ttft_ms") is not None:
                 ttft = self.step_usage[0]["ttft_ms"]
             total = float(now_ms() - self.started_ms)
+        prompt_toks = client_prompt_of(u)
+        cached_toks = cached_of(u)
+        prefill_tps = t.get("prompt_per_second") or None
+        if prompt_toks > 0 and cached_toks >= max(0, prompt_toks - 16):
+            prefill_tps = None
         out = {
             "finish": finish,
             "ttft_ms": ttft,
             "decode_tps": turn["decode_tps"] or t.get("predicted_per_second") or None,
             "total_ms": total,
-            "prompt_tokens": client_prompt_of(u),
+            "prompt_tokens": prompt_toks,
             "completion_tokens": int(self.acc["completion"] or u.get("completion_tokens") or
                                      self.tokens),
             "reasoning_tokens": int(self.acc["reasoning"] or ctd.get("reasoning_tokens") or
                                     self.thinking_tokens),
             "steps": self.step,
             "step_usage": self.step_usage[-50:],
-            "cached_tokens": cached_of(u),
+            "cached_tokens": cached_toks,
             "tokens_per_round": turn["tokens_per_round"] or t.get("tokens_per_block") or
             spec.get("mean_acceptance_length"),
             "acceptance": turn["acceptance"] if turn["acceptance"] is not None else
             spec.get("draft_acceptance_rate"),
             "cache_source": t.get("cache_source") or ("provider" if self.backend != "engine"
                                                       and u else None),
-            "prefill_tps": t.get("prompt_per_second") or None,
+            "prefill_tps": prefill_tps,
             "cost_usd": round(self.cost_micros / 1e6, 6) if self.cost_micros is not None
             else None,
         }

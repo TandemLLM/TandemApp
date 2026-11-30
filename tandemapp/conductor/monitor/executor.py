@@ -406,10 +406,10 @@ class Supervisor:
                 self._write("SP4", task, act, eff)
                 continue
             if act.kind == PROMPT_TAIL_NOTE:
-                act.ids = self.monitor.ids(self.policy.templates["tail_note"]
+                act.ids = self.monitor.ids(self._templates()["tail_note"]
                                            .replace("{text}", act.text))
             elif act.kind == SET_THINK_BUDGET and act.budget == 0:
-                act.ids = self.monitor.ids(self.policy.templates["think_off"])
+                act.ids = self.monitor.ids(self._templates()["think_off"])
             elif act.kind == SET_THINK_BUDGET and (act.budget or 0) > 0:
                 if not self._closing(act):          # the budget's close needs its closer
                     self._write("SP4", task, act, "act", cap="no_closer", decision=PASS)
@@ -479,7 +479,7 @@ class Supervisor:
         if self.mode != "on":
             self._write("SP4", None, act, "shadow")
             return None
-        act.ids = self.monitor.ids(self.policy.templates["tail_note"].replace("{text}", act.text))
+        act.ids = self.monitor.ids(self._templates()["tail_note"].replace("{text}", act.text))
         self.memo["session_note"] = "A1"
         return act
 
@@ -507,7 +507,7 @@ class Supervisor:
         if self.mode != "on":
             self._write("SP4", None, act, "shadow")
             return None
-        act.ids = self.monitor.ids(self.policy.templates["tail_note"].replace("{text}", act.text))
+        act.ids = self.monitor.ids(self._templates()["tail_note"].replace("{text}", act.text))
         self.memo["session_note"] = "C3"
         return act
 
@@ -530,21 +530,48 @@ class Supervisor:
             self.think_budget, self._budget = budget, act
         return True
 
+    def _templates(self) -> dict:
+        """Policy templates overlaid with the loaded tokenizer's native channel/turn templates."""
+        t = dict(self.policy.templates)
+        fn = getattr(self.monitor.tok, "conductor_templates", None)
+        if callable(fn):
+            try:
+                own = fn()
+                if isinstance(own, dict):
+                    t.update(own)
+            except Exception:                                      # noqa: BLE001
+                pass
+        return t
+
     def apply_request(self, prompt: list[int], in_think: bool, actions: list[Action]
                       ) -> tuple[list[int], bool]:
         """SP4's actions applied to the prompt's tail: `(prompt ids, still inside <think>)`.
         Each action is journaled here, applied or not (`cap=no_shape` when the prompt does not
         have the shape it needs)."""
-        t = self.policy.templates
+        t = self._templates()
         for act in actions:
             hidden, cap = 0, None
             if act.kind == PROMPT_TAIL_NOTE:
-                got = tail_note(prompt, act.ids, self.monitor.ids(t["turn_start"]),
-                                self.monitor.ids(t["turn_end"]))
-                hidden = len(act.ids)
+                ts = self.monitor.ids(t["turn_start"])
+                te = self.monitor.ids(t["turn_end"])
+                img_ids = self.monitor.ids(t["image_tag"]) if t.get("image_tag") else None
+                note_turn_ids = (self.monitor.ids(t["note_turn"].replace("{text}", act.text))
+                                 if t.get("note_turn") else None)
+                got = tail_note(prompt, act.ids, ts, te,
+                                image_tag=img_ids, note_turn=note_turn_ids)
+                if got is None:
+                    fn_marks = getattr(self.monitor.tok, "template_marks", None)
+                    marks = fn_marks() if callable(fn_marks) else None
+                    if marks:
+                        got = tail_note(prompt, act.ids, [int(marks[0])], [int(marks[2])])
+                hidden = (len(got) - len(prompt)) if got is not None else 0
             elif act.budget == 0:
-                got = think_off(prompt, self.monitor.ids(t["think_open"]), act.ids)
-                hidden = len(act.ids) - len(self.monitor.ids(t["think_open"]))
+                think_open_ids = self.monitor.ids(t["think_open"])
+                off_ids = (self.monitor.ids(t["think_off"])
+                           if t.get("think_off") != self.policy.templates.get("think_off")
+                           else act.ids)
+                got = think_off(prompt, think_open_ids, off_ids)
+                hidden = (len(got) - len(prompt)) if got is not None else 0
             else:
                 got = prompt                     # a budget closes at SP1; nothing to splice
             if got is None:
@@ -726,7 +753,7 @@ class Supervisor:
                          detail={"findings": found, "calls": len(items)})
             cap = self._cap(act)
             if cap is None:
-                act.ids = self.monitor.ids(self.policy.templates["regen_turn"]
+                act.ids = self.monitor.ids(self._templates()["regen_turn"]
                                            .replace("{text}", act.text))
                 act.visible = []
                 if not self._room(act, room, "SP3", task):
@@ -872,7 +899,7 @@ class Supervisor:
         sp, task, facts, eff, room, pos = self._pending
         self._pending = None
         from tandemapp.conductor import incontext
-        tmpl, tok = self.policy.templates["hidden_turn"], self.monitor.tok
+        tmpl, tok = self._templates()["hidden_turn"], self.monitor.tok
         t0 = time.perf_counter()
 
         def ids_of(text: str) -> list[int]:
@@ -939,7 +966,7 @@ class Supervisor:
 
     def _closing(self, act: Action) -> bool:
         """A hidden close: the phrase up to the closer is hidden, the closer on is visible."""
-        close = self.policy.templates["think_close"]
+        close = self._templates()["think_close"]
         i = act.text.find(close)
         if i < 0:
             return False
@@ -950,10 +977,11 @@ class Supervisor:
 
     def _resolve(self, act: Action) -> bool:
         """The token ids of an SP1/SP2 action; False when its text cannot be used."""
+        t = self._templates()
         if act.kind == CONTINUE_HIDDEN and act.detail.get("case") == "C":
             # SRV-199's lift: the model's own call tokens, visible, after the closer when the
             # reasoning is still open (the newline before it hidden)
-            lift = [int(t) for t in (self.lift_ids or ())]
+            lift = [int(x) for x in (self.lift_ids or ())]
             if not lift:
                 return False
             if act.text:
@@ -967,12 +995,11 @@ class Supervisor:
             # the note's result: a tool response after a `tandem_memory` call, a hidden user
             # turn after a block (server/memblock.py)
             tmpl = "regen_turn" if act.detail.get("call") else "hidden_turn"
-            act.ids = self.monitor.ids(self.policy.templates[tmpl].replace("{text}", act.text))
+            act.ids = self.monitor.ids(t[tmpl].replace("{text}", act.text))
             act.visible = []
             return True
         if act.kind == CONTINUE_HIDDEN and act.detail.get("case") == "B":
-            act.ids = self.monitor.ids(self.policy.templates["hidden_turn"]
-                                       .replace("{text}", act.text))
+            act.ids = self.monitor.ids(t["hidden_turn"].replace("{text}", act.text))
             act.visible = []
             return True
         if act.kind in (CLOSE_REASONING, CONTINUE_HIDDEN):
@@ -1075,16 +1102,26 @@ def _find_last(seq: list[int], sub: list[int], end: int | None = None) -> int:
 
 
 def tail_note(prompt: list[int], note: list[int], turn_start: list[int],
-              turn_end: list[int]) -> list[int] | None:
+              turn_end: list[int], image_tag: list[int] | None = None,
+              note_turn: list[int] | None = None) -> list[int] | None:
     """`prompt` with `note` at the end of the last message, just before its turn end -- the
-    turn end that precedes the generation prompt's turn start. None when the shape is not there
-    (a completions prompt, a template without turns)."""
+    turn end that precedes the generation prompt's turn start. When the preceding block is a
+    channel-tagged image block (`image_tag` present since the previous `turn_end`), insert
+    `note_turn` right before `turn_start` instead of inside the image block. None when the shape
+    is not there (a completions prompt, a template without turns)."""
+    if not turn_start or not turn_end:
+        return None
     s = _find_last(prompt, turn_start)
     if s < 0:
         return None
     e = _find_last(prompt, turn_end, s)
     if e < 0:
         return None
+    if image_tag and note_turn:
+        prev_e = _find_last(prompt, turn_end, e)
+        img_at = _find_last(prompt, image_tag, e)
+        if img_at > prev_e:
+            return prompt[:s] + list(note_turn) + prompt[s:]
     return prompt[:e] + list(note) + prompt[e:]
 
 

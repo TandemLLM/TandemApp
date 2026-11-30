@@ -525,7 +525,8 @@ def _render(ctx, a):
         full = ctx.ws.resolve(str(a.get("path") or "index.html"), must_exist=True)
         url = "file://" + ctx.ws.show(full)
         cwd = ""
-    kit = _render_kit(ctx, url, w, a.get("port") and int(a["port"]), cwd)
+    h_req = min(2400, max(240, int(a["height"]))) if a.get("height") else None
+    kit = _render_kit(ctx, url, w, a.get("port") and int(a["port"]), cwd, h=h_req)
     if kit is not None:
         return kit
     shot = f"/workspace/{SHOTS_DIR}/{ctx.call_id}.png"
@@ -612,7 +613,8 @@ def kit_ok(ctx) -> bool:
     return verify.vendor_kit(ctx.ws)
 
 
-def _render_kit(ctx, url: str, w: int, port: int | None = None, cwd: str = "") -> Result | None:
+def _render_kit(ctx, url: str, w: int, port: int | None = None, cwd: str = "",
+                h: int | None = None) -> Result | None:
     """render_page through the laya kit's page check (Chrome under DevTools, real time): the
     page's console errors, uncaught exceptions and failed loads, after the page has loaded. Live
     (2026-10-17, pagoda replay 3) a module the page imports answered 404, the app stayed on its
@@ -623,8 +625,10 @@ def _render_kit(ctx, url: str, w: int, port: int | None = None, cwd: str = "") -
         return None
     from chatd import verify
     shots = f"/workspace/{SHOTS_DIR}/{ctx.call_id}"
+    h_eff = int(h) if h else (844 if w < 600 else 900)
+    h_flag = f"--height {h_eff} " if h else ""
     cmd = (f"cd /workspace && python3 {verify.KIT_IN_BOX} page {shlex.quote(url)} --no-laya "
-           f"--widths {w} --shots {shots} --timeout 60 "
+           f"--widths {w} {h_flag}--shots {shots} --timeout 60 "
            f"--step {shlex.quote('read:' + GRAPHICS_PROBE)}")
     mark = len(ctx.output_text())
     ctx.exec(["bash", "-lc", cmd], timeout=90, quiet=True)
@@ -638,9 +642,8 @@ def _render_kit(ctx, url: str, w: int, port: int | None = None, cwd: str = "") -
                             f"A lighter page or a smaller width and height may fit",
                             oom_data()) from None
         return None
-    h = 844 if w < 600 else 900
     shot = f"{shots}/page-{w}.png"
-    msg = (f"rendered {url} at {w}x{h} just now (a fresh render of the current file, "
+    msg = (f"rendered {url} at {w}x{h_eff} just now (a fresh render of the current file, "
            f"{time.strftime('%H:%M:%S')}, image sha256 {hashlib.sha256(png).hexdigest()[:12]}); "
            f"screenshot {shot}\n")
     errors = quote_lines(ctx, rep.get("errors") or [], port, cwd)

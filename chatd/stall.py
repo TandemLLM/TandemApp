@@ -63,6 +63,12 @@ CHECK_TOOLS = ("render_page",)
 EDIT_TOOLS = ("write_file", "edit_file")
 _NUM = re.compile(r"\d+(?:[.,]\d+)*")
 _WS = re.compile(r"\s+")
+# bash commands that edit workspace files directly (python heredoc/write, sed -i, tee, redirection)
+_BASH_EDIT = re.compile(
+    r"(?:\bsed\s+-i\b|\btee\s+|\bopen\s*\([^)]*['\"][wa]|\bwrite_text\s*\(|\bwrite_bytes\s*\("
+    r"|(?:^|[;&|]\s*)(?:cat|echo|printf)\b[^>]*>>?\s*(?!/dev/null)\S)"
+)
+_BASH_FILE = re.compile(r"([A-Za-z0-9_./-]+\.(?:html|js|mjs|ts|tsx|jsx|css|py|json|wgsl|glsl|svg|md))")
 
 
 def thumb(data: bytes, gw: int = THUMB[0], gh: int = THUMB[1]) -> list[int] | None:
@@ -212,6 +218,13 @@ class Watch:
                     self.edits[str(args["path"]).removeprefix("/workspace/")] += 1
                 return None
             if name == "bash":
+                raw_cmd = str(args.get("command") or "")
+                if _BASH_EDIT.search(raw_cmd):
+                    m_file = _BASH_FILE.search(raw_cmd)
+                    key = (m_file.group(1).removeprefix("/workspace/").removeprefix("./")
+                           if m_file else "bash-edit")
+                    self.edits[key] += 1
+                    return None
                 cmd = _target(name, args)
                 if cmd not in self.commands:
                     self.commands.add(cmd)

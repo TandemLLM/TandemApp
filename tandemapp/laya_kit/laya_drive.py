@@ -811,10 +811,12 @@ class PageCheck:
     """One page in the kit's headless Chrome: steps with real input, then a screenshot and a
     layout reading at each width."""
 
-    def __init__(self, url: str, widths: list[int], shots: str, cdp: str | None = None):
-        self.url, self.widths, self.shots = url, widths, shots
+    def __init__(self, url: str, widths: list[int], shots: str, cdp: str | None = None,
+                 height: int | None = None):
+        self.url, self.widths, self.shots, self.height = url, widths, shots, height
         t0 = time.monotonic()
-        self.b = Browser(url, cdp, headless=True, width=widths[0], height=900,
+        init_h = int(height) if height else (844 if widths[0] < 600 else 900)
+        self.b = Browser(url, cdp, headless=True, width=widths[0], height=init_h,
                          watch=True, need_state=False)
         self.cdp = self.b.cdp
         # Chrome's start and the first load: where a wait at the first network request shows
@@ -822,8 +824,9 @@ class PageCheck:
 
     def size(self, width: int) -> None:
         mobile = width < 600
+        h = int(self.height) if self.height else (844 if mobile else 900)
         self.cdp.call("Emulation.setDeviceMetricsOverride", width=width,
-                      height=844 if mobile else 900, deviceScaleFactor=1, mobile=mobile)
+                      height=h, deviceScaleFactor=1, mobile=mobile)
         self.cdp.call("Emulation.setTouchEmulationEnabled", enabled=mobile)
 
     def settle(self, ms: int = 300) -> None:
@@ -1026,7 +1029,8 @@ def page_verdict(rep: dict, laya_url: str | None = None) -> dict:
 
 
 def page_check(url: str, steps: list[str], widths: list[int], shots: str,
-               cdp: str | None = None, timeout: float = PAGE_TIMEOUT_S) -> tuple[dict, int]:
+               cdp: str | None = None, timeout: float = PAGE_TIMEOUT_S,
+               height: int | None = None) -> tuple[dict, int]:
     """(the report, the exit code: 0 pass, 1 a problem in the page or a step, 2 no browser here or
     the check itself failed). Chrome is closed on every path."""
     if cdp is None and find_chrome() is None:
@@ -1042,7 +1046,7 @@ def page_check(url: str, steps: list[str], widths: list[int], shots: str,
         signal.alarm(max(1, int(timeout)))
     pc = None
     try:
-        pc = PageCheck(url, widths, shots, cdp)
+        pc = PageCheck(url, widths, shots, cdp, height=height)
         rep = pc.run(steps)
         return rep, 0 if rep["ok"] else 1
     except (PageTimeout, OSError, RuntimeError, SystemExit) as exc:
@@ -1199,6 +1203,7 @@ def main(argv=None) -> int:
                    help="click:SEL|text=Label, key:Name[*ms], type:SEL=text, wait:ms, read:JS, "
                         "expect:JS, shot:name (in order; repeat the flag)")
     p.add_argument("--widths", default="1280,390", help="viewport widths, the steps run at the first")
+    p.add_argument("--height", type=int, default=None, help="explicit viewport height in px (default: 844 mobile, 900 desktop)")
     p.add_argument("--shots", default=None, help="where the screenshots go (default: beside the kit)")
     p.add_argument("--cdp", default=None, help="a running Chrome's DevTools (http://127.0.0.1:9222)")
     p.add_argument("--timeout", type=float, default=PAGE_TIMEOUT_S, help="seconds for the whole check")
@@ -1229,7 +1234,7 @@ def main(argv=None) -> int:
     if a.mode == "page":
         widths = [int(w) for w in a.widths.split(",") if w.strip()] or [1280]
         shots = a.shots or os.path.dirname(os.path.abspath(__file__))
-        rep, code = page_check(a.page, a.step, widths, shots, a.cdp, a.timeout)
+        rep, code = page_check(a.page, a.step, widths, shots, a.cdp, a.timeout, height=a.height)
         if not a.no_laya and code in (0, 1):
             rep["laya"] = page_verdict(rep, a.url)
         print(json.dumps(rep, indent=1, ensure_ascii=False))

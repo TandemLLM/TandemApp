@@ -45,6 +45,23 @@ STATES = ("pending", "in_progress", "done")
 MAX_ITEMS = 50
 
 
+def _clip_todo(text: str, limit: int = 300) -> str:
+    """Clip a todo item cleanly at a word boundary without leaving unbalanced inline backticks."""
+    s = (text or "").strip()
+    if len(s) <= limit:
+        return s
+    cut = s[:max(1, limit - 1)]
+    ws = max(cut.rfind(" "), cut.rfind("\t"))
+    if ws >= max(1, len(cut) - 60):
+        cut = cut[:ws]
+    if cut.count("`") % 2 == 1:
+        bt = cut.rfind("`")
+        if bt > 0:
+            cut = cut[:bt]
+    cut = cut.rstrip(" \t([{,:;-–—`")
+    return (cut + "…") if cut else s[:limit]
+
+
 def plan_items(text: str) -> list[str]:
     """The steps of a plan answer: its numbered lines (1. or 1)), else its bullets, each with
     its own text; the whole answer as one item when it has neither."""
@@ -57,8 +74,8 @@ def plan_items(text: str) -> list[str]:
         m = re.match(r"^\s{0,3}[-*+]\s+(?:\[[ xX]\]\s+)?(.+)", line)
         if m:
             bullets.append(m.group(1).strip())
-    items = numbered or bullets or ([" ".join(text.split())[:300]] if (text or "").strip() else [])
-    return [re.sub(r"\*\*(.+?)\*\*", r"\1", i)[:300] for i in items][:MAX_ITEMS]
+    items = numbered or bullets or ([_clip_todo(" ".join(text.split()))] if (text or "").strip() else [])
+    return [_clip_todo(re.sub(r"\*\*(.+?)\*\*", r"\1", i)) for i in items][:MAX_ITEMS]
 
 
 def todo_text(items: list[dict]) -> str:
@@ -87,7 +104,7 @@ class PlansMixin:
             if state not in STATES:
                 raise ApiError(400, "bad_request", "state is pending, in_progress or done")
             clean.append({"id": str(it.get("id") or f"t{n + 1}")[:40],
-                          "text": str(it["text"]).strip()[:300], "state": state})
+                          "text": _clip_todo(str(it["text"]).strip()), "state": state})
         conv = self.conv(cid)
         with conv.lock:
             self.store.run("INSERT OR REPLACE INTO todos VALUES (?, ?, ?)",

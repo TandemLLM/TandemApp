@@ -324,6 +324,16 @@ class AgentMixin:
                        for p in live["parts"] if p.get("step") == run.step
                        and p.get("type") != "thinking")
 
+    def step_text(self, run, kind: str = "text") -> str:
+        """All streamed text of `kind` ("text" or "thinking") in the current step."""
+        with run.conv.lock:
+            self.flush(run)
+            live = run.conv.live
+            if live is None:
+                return ""
+            return "".join(p.get("text") or "" for p in live["parts"]
+                           if p.get("step") == run.step and p.get("type") == kind)
+
     def queued(self, conv) -> bool:
         return self.store.one("SELECT 1 FROM queue WHERE conversation_id = ? LIMIT 1",
                               (conv.id,)) is not None

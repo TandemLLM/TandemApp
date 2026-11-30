@@ -1085,23 +1085,53 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
                 return
             part = conv.live["parts"][run.open_index]
             part["done"] = True
-            part["tokens"] = tokens
+            if tokens is not None:
+                part["tokens"] = tokens
+            tok = part.get("tokens")
             if run.think_started is not None:
                 part["duration_ms"] = int((time.monotonic() - run.think_started) * 1000)
             self.emit(conv, {"type": "part.done", "message_id": run.message_id,
-                             "index": run.open_index, "tokens": tokens}, run_id=run.id)
+                             "index": run.open_index, "tokens": tok}, run_id=run.id)
             run.open_kind = None
+
+    def stamp_thinking_tokens(self, run: Run, tokens: int) -> None:
+        """Backfill the engine's reasoning token count onto this step's thinking part once
+        usage arrives (multi-step runs close thinking before the stream's usage frame)."""
+        if not tokens:
+            return
+        conv = run.conv
+        with conv.lock:
+            if conv.live is None:
+                return
+            parts = conv.live["parts"]
+            if (run.open_kind == "thinking" and run.open_index is not None
+                    and run.open_index < len(parts)
+                    and int(parts[run.open_index].get("step") or 1) == run.step
+                    and parts[run.open_index].get("tokens") is None):
+                parts[run.open_index]["tokens"] = int(tokens)
+                return
+            step_think = [i for i, p in enumerate(parts)
+                          if p.get("type") == "thinking" and int(p.get("step") or 1) == run.step
+                          and p.get("done") and p.get("tokens") is None]
+            if len(step_think) == 1:
+                i = step_think[0]
+                parts[i]["tokens"] = int(tokens)
+                self.emit(conv, {"type": "part.done", "message_id": run.message_id,
+                                 "index": i, "tokens": int(tokens)}, run_id=run.id)
 
     def _persist_live(self, conv: Conv) -> None:
         with conv.lock:
             if conv.live is None and not conv.pending_events:
                 return
+            t = now_ms()
             with self.store.tx() as db:
                 if conv.pending_events:
                     db.executemany("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?)",
                                    conv.pending_events)
-                    db.execute("UPDATE conversations SET last_seq = ? WHERE id = ?",
-                               (conv.pending_events[-1][1], conv.id))
+                    db.execute("UPDATE conversations SET last_seq = ?, updated = ? WHERE id = ?",
+                               (conv.pending_events[-1][1], t, conv.id))
+                elif conv.live is not None:
+                    db.execute("UPDATE conversations SET updated = ? WHERE id = ?", (t, conv.id))
                 if conv.live is not None:
                     db.execute("UPDATE messages SET parts = ?, status = ? WHERE id = ?",
                                (dumps(conv.live["parts"]), conv.live["status"], conv.live["id"]))
