@@ -342,13 +342,15 @@ class Chat:
 
     # ------------------------------------------------------------------ what runs
     def view(self) -> dict:
+        # Snapshot job before reading process status and watch state so a caller polling for
+        # job["state"] == "done" never sees stale pre-action status or hand_stop flags.
+        job = dict(self.job) if self.job else None
         up, lines = self.status()
         st = _parse_status(lines)
         w = self._watch()
         h = self.engine_health() if self.own else None
         ok, why, says = self.hands_over(h) if self.own else (None, None, None)
         e = self.engine()
-        job = self.job
         if not self.own:
             owner = "engine"
         elif ok is False:
@@ -363,7 +365,7 @@ class Chat:
                 "watch": {"hour": w.get("hour"), "starts": int(w.get("n") or 0),
                           "gave_up": int(w.get("n") or 0) > MAX_STARTS,
                           "stopped_by_hand": bool(w.get("hand_stop"))},
-                "job": dict(job) if job else None}
+                "job": job}
 
     # ------------------------------------------------------------------ hand verbs
     def act(self, action: str, who: str) -> dict:

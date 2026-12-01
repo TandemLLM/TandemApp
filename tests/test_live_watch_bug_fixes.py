@@ -532,3 +532,8 @@ def test_stall_watch_counts_file_mutating_bash_commands():
     w.observe(5, "bash", {"command": "cat <<'EOF' > index.html\n<html></html>\nEOF"}, "", False, [])
     assert sum(w.edits.values()) == 3
     assert w.edits["index.html"] == 1
+
+
+if __name__ == "__main__":
+    from scriptmode import run
+    run(globals())

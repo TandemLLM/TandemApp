@@ -191,6 +191,7 @@ def test_case_m_resolves_to_a_tool_response():
     pol = policy_mod.load_default()
     seen = []
     sup = types.SimpleNamespace(policy=pol, lift_ids=None,
+                                _templates=lambda: dict(pol.templates),
                                 monitor=types.SimpleNamespace(ids=lambda s: seen.append(s) or [1]))
     act = policy_mod.Action(policy_mod.CONTINUE_HIDDEN, text="Saved.", detail={"case": "M",
                                                                                "call": True})
