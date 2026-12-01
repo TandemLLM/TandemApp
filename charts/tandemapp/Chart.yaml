@@ -2,8 +2,8 @@ apiVersion: v2
 name: tandemapp
 description: TandemApp's controller (gateway, ledger, fleet, page) with its own chatd, from a stock Python image and a release archive
 type: application
-version: 0.16.2
-appVersion: "0.16.2"
+version: 0.16.3
+appVersion: "0.16.3"
 kubeVersion: ">=1.27.0-0"
 keywords:
   - llm

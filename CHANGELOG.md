@@ -2,6 +2,14 @@
 
 Releases of TandemApp: the dashboard, the controller (`tandem-app`), Chat (chatd), the conductor and TandemNode. Up to TandemLLM 0.15.4 TandemApp shipped inside the engine's releases; 0.16.0 is its first release of its own, and its first section below is TandemApp's part of the engine's Unreleased section, taken over when the docs were split (ENG-413). Older releases are in the engine's [CHANGELOG.md](https://github.com/TandemLLM/TandemEngine/blob/main/CHANGELOG.md).
 
+## 0.16.3, 2026-12-01
+
+### Conductor and loop recovery
+
+- `card_sampling()` accepts Hugging Face `top_k: -1` in `generation_config.json` and maps it to `0` (disabled) instead of rejecting the entire model card (SRV-971). Checkpoints that ship `top_k: -1` (including Hy4-flash) now supply their recommended sampling defaults to `/health` and to loop-escape recovery.
+- Tool-call loop detection handles multi-tool cycles and noisy command outputs (SRV-975). `toolcheck.norm_result()` strips volatile ANSI escape sequences, timestamps, durations, hex addresses, UUIDs, PIDs, and temp paths before comparing outputs while keeping error counts, line numbers, and messages intact. `loopescape.signal()` detects period-2 and period-3 cycles across alternating tools (such as `edit -> bash -> edit -> bash` or `grep -> read -> bash`), and session monitor task C3 (`repeated_call()`) blocks a third pass of an unchanged cycle via `REGENERATE_CALL`.
+- Added unit and script-mode regression tests in `tests/test_loopescape_cycles.py`.
+
 ## 0.16.2, 2026-11-29
 
 ### Inkling-2-Mini
