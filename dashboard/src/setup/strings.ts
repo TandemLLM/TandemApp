@@ -123,6 +123,7 @@ export const S = {
   colTtft8: 'First token at 8k',
   colTtft32: 'First token at 32k',
   colKl: 'KL',
+  colToolEval: 'Tool calling',
   colLossless: 'Same text',
   tokPerS: 'tok/s',
   seconds: 's',
@@ -152,6 +153,10 @@ export const S = {
 
   // weights
   weightsKl: 'KL vs original',
+  weightsToolEval: 'Tool calling',
+  toolEvalValue: (score: number, scenarios: number) => (scenarios === 69 ? `${score} / 100` : `${score} / 100 (${scenarios})`),
+  toolEvalTitle: (points: number, maxPoints: number, scenarios: number, effort: string, build: string, date: string) =>
+    `${points} of ${maxPoints} points across ${scenarios} tool-calling scenarios (effort ${effort}, build ${build}, ${date})`,
   weightsTop1: 'Same top token',
   weightsSpeed: 'Prose and code',
   weightsMemory: 'Memory',

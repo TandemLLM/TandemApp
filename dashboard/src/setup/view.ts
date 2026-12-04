@@ -934,6 +934,9 @@ export class QseSetup extends LightElement {
             </span>
             <span class="wcard-facts num">
               <span><span class="wcard-k">${S.weightsKl}</span> ${p.quality.kl_vs_bf16 != null ? p.quality.kl_vs_bf16.toFixed(4) : '–'}</span>
+              ${p.tool_eval
+                ? html`<span data-tool-eval title=${S.toolEvalTitle(p.tool_eval.points, p.tool_eval.max_points, p.tool_eval.scenarios, p.tool_eval.effort, p.tool_eval.build, p.tool_eval.date)}><span class="wcard-k">${S.weightsToolEval}</span> ${S.toolEvalValue(p.tool_eval.score, p.tool_eval.scenarios)}</span>`
+                : nothing}
               <span><span class="wcard-k">${S.weightsMemory}</span> ${p.weights_gib.toFixed(1)} GiB</span>
               <span><span class="wcard-k">${S.weightsDisk}</span> ${here ? S.onDisk : S.toDownload(p.disk_gb)}</span>
               ${cardLine(m, p.id) ? html`<span data-parallel-line><span class="wcard-k">${S.weightsAtOnce}</span> ${cardLine(m, p.id)}</span>` : nothing}

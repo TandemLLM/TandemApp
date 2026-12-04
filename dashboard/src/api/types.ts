@@ -1094,6 +1094,18 @@ export interface SetupQuality {
   date: string;
   source: string;
 }
+/** Optional tool-eval-bench score backed by a raw measurements JSON file (absent on older servers). */
+export interface SetupToolEval {
+  score: number;
+  points: number;
+  max_points: number;
+  scenarios: number;
+  effort: string;
+  date: string;
+  build: string;
+  raw: string;
+  row?: string;
+}
 /** One weight profile: one ops/profiles/<id>.env. */
 export interface SetupProfile {
   id: string;
@@ -1126,6 +1138,8 @@ export interface SetupProfile {
   components_gib?: Record<string, number>;
   /** VIS-175: who made the weights; `repo` when they are not hf_repo's files (Bolt's IQ2 GGUF) */
   made_by: SetupMaker;
+  /** optional tool-eval-bench summary (absent on older servers or unmeasured profiles) */
+  tool_eval?: SetupToolEval;
   /** page-side only (setup/community.ts withCommunityProfiles): the community entry this profile
    *  stands for, so the reducer, the estimate and Wren's select_profile treat a pack like one of
    *  ours; absent on our own profiles and in the API */
@@ -1411,6 +1425,8 @@ export interface SetupModel {
   measurements: SetupMeasurements;
   /** SPD-245: the weight cards' speed rows (absent: none measured) */
   parallel?: SetupParallel;
+  /** optional model-level tool-eval-bench summary (absent on older servers) */
+  tool_eval?: SetupToolEval;
   components: SetupComponent[];
   parallelism: SetupParallelism;
   methods: SetupField[];

@@ -12,7 +12,7 @@ import { S } from './strings';
 type Mode = 'greedy' | 'sampled';
 type Len = '512' | '128';
 type Group = 'everyday' | 'long';
-type Col = 'profile' | SetupMeasureTask | 'ttft8' | 'ttft32' | 'kl' | 'lossless';
+type Col = 'profile' | SetupMeasureTask | 'ttft8' | 'ttft32' | 'kl' | 'tool_eval' | 'lossless';
 
 export interface TableView {
   mode: Mode;
@@ -27,8 +27,13 @@ export function modeKey(v: Pick<TableView, 'mode' | 'len' | 'group'>): SetupMeas
   return `${v.mode}_${v.len}` as SetupMeasureMode;
 }
 
-export function columns(group: Group): Col[] {
-  return group === 'everyday' ? ['profile', 'prose', 'chat', 'code', 'ttft8', 'kl', 'lossless'] : ['profile', 'long32k', 'long64k', 'ttft32', 'kl'];
+export function hasToolEval(m: SetupModel | null | undefined): boolean {
+  return Boolean(m?.profiles.some((p) => p.tool_eval != null));
+}
+
+export function columns(group: Group, m?: SetupModel | null): Col[] {
+  if (group === 'long') return ['profile', 'long32k', 'long64k', 'ttft32', 'kl'];
+  return hasToolEval(m) ? ['profile', 'prose', 'chat', 'code', 'ttft8', 'kl', 'tool_eval', 'lossless'] : ['profile', 'prose', 'chat', 'code', 'ttft8', 'kl', 'lossless'];
 }
 
 const COL_LABEL: Record<Col, string> = {
@@ -41,6 +46,7 @@ const COL_LABEL: Record<Col, string> = {
   ttft8: S.colTtft8,
   ttft32: S.colTtft32,
   kl: S.colKl,
+  tool_eval: S.colToolEval,
   lossless: S.colLossless,
 };
 
@@ -58,6 +64,8 @@ export function cellValue(m: SetupModel, r: SetupMeasureRow, col: Col, v: TableV
       return r.ttft_s['32768'] ?? null;
     case 'kl':
       return m.profiles.find((x) => x.id === r.profile)?.quality.kl_vs_bf16 ?? null;
+    case 'tool_eval':
+      return m.profiles.find((x) => x.id === r.profile)?.tool_eval?.score ?? null;
     case 'lossless':
       return r.lossless ? r.lossless.identical : null;
     default:
@@ -92,21 +100,21 @@ export class QseMeasureTable extends LightElement {
 
   private set(p: Partial<TableView>): void {
     const next = { ...this.view, ...p };
-    if (p.group && !columns(p.group).includes(next.sort)) next.sort = p.group === 'long' ? 'long32k' : 'code';
+    if (p.group && !columns(p.group, this.model).includes(next.sort)) next.sort = p.group === 'long' ? 'long32k' : 'code';
     this.view = next;
   }
 
   private sortBy(c: Col): void {
     if (this.view.sort === c) this.set({ dir: this.view.dir === 'asc' ? 'desc' : 'asc' });
-    // speed: fastest first; time, KL: smallest first
-    else this.set({ sort: c, dir: SPEED.includes(c) || c === 'lossless' ? 'desc' : 'asc' });
+    // speed, tool_eval, lossless: largest first; time, KL: smallest first
+    else this.set({ sort: c, dir: SPEED.includes(c) || c === 'lossless' || c === 'tool_eval' ? 'desc' : 'asc' });
   }
 
   render() {
     const m = this.model;
     if (!m) return nothing;
     const v = this.view;
-    const cols = columns(v.group);
+    const cols = columns(v.group, m);
     const { main, apart } = sortRows(m, v);
     const max: Partial<Record<Col, number>> = {};
     for (const c of SPEED) max[c] = Math.max(0, ...main.map((r) => cellValue(m, r, c, v) ?? 0));
@@ -160,6 +168,11 @@ export class QseMeasureTable extends LightElement {
         const val = cellValue(m, r, c, v);
         if (val == null) return html`<td class="num-col mt-na">–</td>`;
         if (c === 'kl') return html`<td class="num-col num">${val.toFixed(4)}</td>`;
+        if (c === 'tool_eval') {
+          const te = p?.tool_eval;
+          if (!te) return html`<td class="num-col mt-na">–</td>`;
+          return html`<td class="num-col num" data-tool-eval title=${S.toolEvalTitle(te.points, te.max_points, te.scenarios, te.effort, te.build, te.date)}>${S.toolEvalValue(te.score, te.scenarios)}</td>`;
+        }
         if (c === 'lossless') {
           const l = r.lossless!;
           return html`<td class="num-col num" title=${S.losslessTitle(l.identical, l.near_tie)}>${l.identical} + ${l.near_tie}</td>`;

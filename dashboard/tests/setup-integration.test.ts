@@ -135,7 +135,7 @@ describe('the second model (OPS-97)', () => {
     const ms = new MockSetup();
     const tiles = (await call(ms, 'GET', '/v1/setup/models')).body.models as { id: string; recommended: boolean; best_speed: unknown }[];
     expect(tiles.map((t) => [t.id, t.recommended])).toEqual([['qwen3.8-27b', true], ['qwen3.8-flash-next', false], ['lfm2.5-24b-a2b', false],
-      ['nemotron-3.5-bolt-74b-a9b', true], ['nemotron-3.5-super-vl-120b-a12b', false], ['inkling-2-mini', false], ['minicpm5-15b-a2.5b', false]]);
+      ['nemotron-3.5-bolt-74b-a9b', true], ['nemotron-3.5-super-vl-120b-a12b', false], ['inkling-2-mini', false], ['minicpm5-15b-a2.5b', false], ['qwen4-35b-a3b', false]]);
     // its measured row (3.05, the served speculation): the fastest greedy-512 cell, with its pack
     expect(tiles[1].best_speed).toEqual({ tok_s: 82.69, task: 'code', profile: 'flashnext-3.05' });
     const fn = (await call(ms, 'GET', '/v1/setup/models/qwen3.8-flash-next')).body as SetupModel;
@@ -211,12 +211,32 @@ describe('MiniCPM5-15B-A2.5B tile', () => {
     expect(m.profiles.every((p) => JSON.stringify(p.assets_required) === JSON.stringify(['minicpm5-15b-a2.5b-dspark']))).toBe(true);
     expect(m.assets.some((a) => a.id === 'minicpm5-15b-a2.5b-dspark' && a.hf_repo === 'openbmb/MiniCPM5-15B-A2.5B-DSpark')).toBe(true);
     expect(m.profiles.every((p) => p.max_window === 262_144)).toBe(true);
-    expect(m.parallel?.rows?.[0]).toMatchObject({ profile: 'minicpm5-15b-a2.5b-nvfp4', decode: { code: 146.0, prose: 87.5 } });
+    expect(m.parallel?.rows?.[0]).toMatchObject({ profile: 'minicpm5-15b-a2.5b-nvfp4', decode: { code: 164.5, prose: 105.8 } });
+    expect(m.profiles[0].tool_eval).toMatchObject({ score: 89, points: 121, max_points: 136, scenarios: 69 });
     const est = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...defaults(m), model: m.id } })).body;
     expect(est.fits).toBe(true);
     expect(est.kv_bytes_per_token).toBe(33_792);
     expect(est.lanes_full).toBe(8);
     expect((await call(ms, 'GET', '/v1/setup/models/minicpm5-15b-a2.5b/current')).body.selection).toEqual({ model: 'minicpm5-15b-a2.5b' });
+  });
+});
+describe('Qwen4-35B-A3B tile', () => {
+  it('the mock lists Qwen4-35B-A3B with its NVFP4 default profile, required DFlash2 asset, parallel row, tool_eval, and 8-lane 262k estimate', async () => {
+    const ms = new MockSetup();
+    const tiles = (await call(ms, 'GET', '/v1/setup/models')).body.models as { id: string; recommended: boolean }[];
+    expect(tiles[7]).toMatchObject({ id: 'qwen4-35b-a3b', recommended: false });
+    const m = (await call(ms, 'GET', '/v1/setup/models/qwen4-35b-a3b')).body as SetupModel;
+    expect(m.profiles.map((p) => p.id)).toEqual(['qwen4-35b-a3b-nvfp4']);
+    expect(m.profiles.find((p) => p.recommended)?.id).toBe('qwen4-35b-a3b-nvfp4');
+    expect(m.profiles[0].assets_required).toEqual(['qwen4-35b-a3b-dflash2']);
+    expect(m.assets.some((a) => a.id === 'qwen4-35b-a3b-dflash2' && a.hf_repo === 'RadixArk/Qwen4-35B-A3B-Dflash2')).toBe(true);
+    expect(m.profiles[0].max_window).toBe(262_144);
+    expect(m.parallel?.rows?.[0]).toMatchObject({ profile: 'qwen4-35b-a3b-nvfp4', decode: { code: 99.4, prose: 60.0 } });
+    expect(m.profiles[0].tool_eval).toMatchObject({ score: 96, points: 71, max_points: 74, scenarios: 37 });
+    const est = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...defaults(m), model: m.id } })).body;
+    expect(est.fits).toBe(true);
+    expect(est.kv_bytes_per_token).toBe(25_600);
+    expect((await call(ms, 'GET', '/v1/setup/models/qwen4-35b-a3b/current')).body.selection).toEqual({ model: 'qwen4-35b-a3b' });
   });
 });
 describe('the mock answers as the server does', () => {

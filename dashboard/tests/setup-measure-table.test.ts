@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import bolt from '../mock/setup/nemotron-3.5-bolt-74b-a9b.json';
 import superVl from '../mock/setup/nemotron-3.5-super-vl-120b-a12b.json';
 import type { SetupModel } from '../src/api/types';
-import { cellValue, QseMeasureTable, sortRows, type TableView } from '../src/setup/measure-table';
+import { cellValue, columns, QseMeasureTable, sortRows, type TableView } from '../src/setup/measure-table';
 import { S } from '../src/setup/strings';
 
 const VIEW: TableView = { mode: 'greedy', len: '512', group: 'everyday', sort: 'code', dir: 'desc' };
@@ -63,5 +63,29 @@ describe.each([
       expect(mine[0]).toContain(m.profiles.find((p) => p.id === sel)!.label);
       expect(html).toContain(S.measuredOn(m.measurements.build, m.measurements.date));
     }
+  });
+});
+
+describe('optional tool_eval column', () => {
+  it('stays hidden when no profile carries tool_eval and renders score/scenarios when present', () => {
+    const base = bolt as unknown as SetupModel;
+    expect(columns('everyday', base)).not.toContain('tool_eval');
+    expect(rendered(base, base.profiles[0].id)).not.toContain('data-tool-eval');
+
+    const withTe: SetupModel = {
+      ...base,
+      profiles: base.profiles.map((p, i) =>
+        i === 0
+          ? { ...p, tool_eval: { score: 89, points: 121, max_points: 136, scenarios: 69, effort: 'medium', date: '2026-12-03', build: '0.19.0', raw: 'models/example/measurements/2026-12-04-tool-eval-bench.json' } }
+          : i === 1
+            ? { ...p, tool_eval: { score: 96, points: 71, max_points: 74, scenarios: 37, effort: 'low', date: '2026-12-04', build: '0.19.0', raw: 'models/example/measurements/2026-12-04-tool-eval-bench.json' } }
+            : p,
+      ),
+    };
+    expect(columns('everyday', withTe)).toContain('tool_eval');
+    const html = rendered(withTe, withTe.profiles[0].id);
+    expect(html).toContain(S.colToolEval);
+    expect(html).toContain('89 / 100');
+    expect(html).toContain('96 / 100 (37)');
   });
 });
