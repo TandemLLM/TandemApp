@@ -2,6 +2,14 @@
 
 Releases of TandemApp: the dashboard, the controller (`tandem-app`), Chat (chatd), the conductor and TandemNode. Up to TandemLLM 0.15.4 TandemApp shipped inside the engine's releases; 0.16.0 is its first release of its own, and its first section below is TandemApp's part of the engine's Unreleased section, taken over when the docs were split (ENG-413). Older releases are in the engine's [CHANGELOG.md](https://github.com/TandemLLM/TandemEngine/blob/main/CHANGELOG.md).
 
+## 0.16.5, 2026-12-04
+
+### Setup Guide: Qwen4-35B-A3B, MiniCPM5-15B updates, and `tool_eval`
+
+- Qwen4-35B-A3B Setup Guide model card (`dashboard/mock/setup/qwen4-35b-a3b.json`, `dashboard/mock/setup.ts`, `dashboard/mock/deploy.ts`, `dashboard/tests/setup-integration.test.ts`): registers the Qwen4-35B-A3B tile paired with TandemEngine 0.20.0 (`qwen4-35b-a3b-nvfp4` profile, automatic `RadixArk/Qwen4-35B-A3B-Dflash2` asset, 8-lane 262,144-token memory estimate at 25,600 bytes per token, served `parallel` speed row, `tool_eval` score, and 35B placement planner entry).
+- Optional `tool_eval` display (`dashboard/src/api/types.ts`, `dashboard/src/setup/view.ts`, `dashboard/src/setup/measure-table.ts`, `dashboard/src/setup/strings.ts`, `dashboard/tests/setup-measure-table.test.ts`): surfaces verified `tool-eval-bench` scores (`score / 100`, with explicit scenario counts for subsets) next to KL on weight cards and as an optional sortable column in the measured table, staying hidden automatically when absent on older engine releases.
+- MiniCPM5-15B-A2.5B Setup Guide mock refreshed (`dashboard/mock/setup/minicpm5-15b-a2.5b.json`): synced to TandemEngine 0.20.0 served benchmarks (164.5 tok/s solo code, 105.8 to 110.0 solo prose, 336.8 tok/s across 8 lanes, 7,432 tok/s 32k prefill) and `tool_eval` score (89/100 across 69 scenarios).
+
 ## 0.16.4, 2026-12-04
 
 ### MiniCPM5-15B-A2.5B
