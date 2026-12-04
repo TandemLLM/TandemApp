@@ -2,6 +2,14 @@
 
 Releases of TandemApp: the dashboard, the controller (`tandem-app`), Chat (chatd), the conductor and TandemNode. Up to TandemLLM 0.15.4 TandemApp shipped inside the engine's releases; 0.16.0 is its first release of its own, and its first section below is TandemApp's part of the engine's Unreleased section, taken over when the docs were split (ENG-413). Older releases are in the engine's [CHANGELOG.md](https://github.com/TandemLLM/TandemEngine/blob/main/CHANGELOG.md).
 
+## 0.16.4, 2026-12-04
+
+### MiniCPM5-15B-A2.5B
+
+- MiniCPM5 `xml_attr` tool-call format parser (`tandemapp/toolformats/xml_attr.py`, `tests/test_xml_attr_toolformat.py`): parses `<function name="..."><param name="...">...</param></function>` blocks and `<![CDATA[...]]>` payloads across single, parallel, and streaming calls, matching `contracts/engine-api-v1/toolcalls/xml_attr.json`.
+- MiniCPM5-15B-A2.5B Setup Guide model card (`dashboard/mock/setup/minicpm5-15b-a2.5b.json`, `dashboard/mock/setup.ts`, `dashboard/mock/deploy.ts`, `dashboard/tests/setup-integration.test.ts`): adds the MiniCPM5-15B-A2.5B tile, weight cards (`minicpm5-15b-a2.5b-nvfp4` default, `minicpm5-15b-a2.5b-mxfp8`, and `minicpm5-15b-a2.5b-bf16`, all fetching `openbmb/MiniCPM5-15B-A2.5B-DSpark` automatically), served `parallel` benchmark row, 8-lane 262,144-token memory estimate, and 15B placement planner entry.
+- Engine contracts pinned to TandemEngine 0.19.0 (`contracts/engine-api-v1/PIN` updated to `55b44b75` with the `xml_attr` tool-call contract fixture).
+
 ## 0.16.3, 2026-12-01
 
 ### Conductor and loop recovery
