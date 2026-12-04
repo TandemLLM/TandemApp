@@ -11,7 +11,7 @@ class Tandemapp < Formula
   desc "Controller and dashboard for OpenAI-compatible LLM engines and cloud APIs"
   homepage "https://github.com/TandemLLM/TandemApp"
   url "https://github.com/TandemLLM/TandemApp/archive/refs/tags/v0.16.4.tar.gz"
-  sha256 "db6e03394e8019c8e2c1c0c8481b6e580b80e4ac6bf8754c44437799bc4fa17f"
+  sha256 "1eb1732f5add5aabcde0914736d1870bbf0a753b1e47b58d140c7bebe8432374"
   license "AGPL-3.0-only"
 
   head do
@@ -27,7 +27,7 @@ class Tandemapp < Formula
   # against its manifest
   resource "dashboard" do
     url "https://github.com/TandemLLM/TandemApp/releases/download/v0.16.4/tandemapp-dashboard-0.16.4.tar.gz"
-    sha256 "e2a566de095c85570bfc367a190bb4289fceacbe0b3a1c1d5a6a8bf772ee0856"
+    sha256 "c9bd0eb14c87b26d9c03060d432cab2a14ad600a3b10c8a61d4d02056cec95fb"
   end
 
   resource "psutil" do
