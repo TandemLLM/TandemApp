@@ -1,10 +1,10 @@
-# The engine's contracts, copied whole from TandemEngine at one commit (ENG-427, SRV-839); never edited here.
+# TandemApp's copy of the engine's contracts (ENG-427). Do not edit these folders here.
 # Copy: git -C ENGINE archive COMMIT contracts/engine-api-v1 contracts/engine-ext-v1 contracts/engine-ctl-v1 contracts/engine-pair-v1 | tar -x,
 # then these lines: the commit, each folder's version and git tree id (this file left out of the first).
 # tests/test_contract_pin.py hashes the four folders from disk against them.
-engine_commit 8b456a5f4d0036edfd1ac3c0ed7b84f82785cacc
+engine_commit 55b44b75006bd7a34ae43b5369a12425d9440847
 engine_api 1.9
-engine-api-v1 2d61f029cf86c8c2ea7ff98b2f2a70e1ab2d9c63
+engine-api-v1 cfd3fc1fdce1565ffda897f93fe7aaf012eb563a
 ext_api 3.4
 engine-ext-v1 d0aa6869934ce95b450a5470ea4b20dd0af17ba5
 ctl_api 1.1

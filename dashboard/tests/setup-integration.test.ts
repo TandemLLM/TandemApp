@@ -135,7 +135,7 @@ describe('the second model (OPS-97)', () => {
     const ms = new MockSetup();
     const tiles = (await call(ms, 'GET', '/v1/setup/models')).body.models as { id: string; recommended: boolean; best_speed: unknown }[];
     expect(tiles.map((t) => [t.id, t.recommended])).toEqual([['qwen3.8-27b', true], ['qwen3.8-flash-next', false], ['lfm2.5-24b-a2b', false],
-      ['nemotron-3.5-bolt-74b-a9b', true], ['nemotron-3.5-super-vl-120b-a12b', false], ['inkling-2-mini', false]]);
+      ['nemotron-3.5-bolt-74b-a9b', true], ['nemotron-3.5-super-vl-120b-a12b', false], ['inkling-2-mini', false], ['minicpm5-15b-a2.5b', false]]);
     // its measured row (3.05, the served speculation): the fastest greedy-512 cell, with its pack
     expect(tiles[1].best_speed).toEqual({ tok_s: 82.69, task: 'code', profile: 'flashnext-3.05' });
     const fn = (await call(ms, 'GET', '/v1/setup/models/qwen3.8-flash-next')).body as SetupModel;
@@ -198,6 +198,25 @@ describe('Inkling-2-Mini tile', () => {
     expect(est.fits).toBe(true);
     expect(est.kv_bytes_per_token).toBe(32_768);
     expect((await call(ms, 'GET', '/v1/setup/models/inkling-2-mini/current')).body.selection).toEqual({ model: 'inkling-2-mini' });
+  });
+});
+describe('MiniCPM5-15B-A2.5B tile', () => {
+  it('the mock lists MiniCPM5-15B-A2.5B with its calibrated NVFP4 default profile, required DSpark asset, parallel row, and 8-lane 262k estimate', async () => {
+    const ms = new MockSetup();
+    const tiles = (await call(ms, 'GET', '/v1/setup/models')).body.models as { id: string; recommended: boolean }[];
+    expect(tiles[6]).toMatchObject({ id: 'minicpm5-15b-a2.5b', recommended: false });
+    const m = (await call(ms, 'GET', '/v1/setup/models/minicpm5-15b-a2.5b')).body as SetupModel;
+    expect(m.profiles.map((p) => p.id)).toEqual(['minicpm5-15b-a2.5b-nvfp4', 'minicpm5-15b-a2.5b-mxfp8', 'minicpm5-15b-a2.5b-bf16']);
+    expect(m.profiles.find((p) => p.recommended)?.id).toBe('minicpm5-15b-a2.5b-nvfp4');
+    expect(m.profiles.every((p) => JSON.stringify(p.assets_required) === JSON.stringify(['minicpm5-15b-a2.5b-dspark']))).toBe(true);
+    expect(m.assets.some((a) => a.id === 'minicpm5-15b-a2.5b-dspark' && a.hf_repo === 'openbmb/MiniCPM5-15B-A2.5B-DSpark')).toBe(true);
+    expect(m.profiles.every((p) => p.max_window === 262_144)).toBe(true);
+    expect(m.parallel?.rows?.[0]).toMatchObject({ profile: 'minicpm5-15b-a2.5b-nvfp4', decode: { code: 146.0, prose: 87.5 } });
+    const est = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...defaults(m), model: m.id } })).body;
+    expect(est.fits).toBe(true);
+    expect(est.kv_bytes_per_token).toBe(33_792);
+    expect(est.lanes_full).toBe(8);
+    expect((await call(ms, 'GET', '/v1/setup/models/minicpm5-15b-a2.5b/current')).body.selection).toEqual({ model: 'minicpm5-15b-a2.5b' });
   });
 });
 describe('the mock answers as the server does', () => {
