@@ -783,6 +783,12 @@ qse-setup .mtile:hover .mtile-go .btn {
   padding: 0;
   border-bottom: 1px solid var(--rule-strong);
 }
+.pt-table thead th {
+  padding: 6px 10px;
+}
+.pt-table .mt-unit {
+  margin-left: 5px;
+}
 .mt-sort {
   display: inline-flex;
   align-items: baseline;

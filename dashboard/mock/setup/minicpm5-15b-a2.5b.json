@@ -7,7 +7,7 @@
  "params": "15B total (160 experts, top-16 + 1 shared), 2.5B active",
  "recommended": false,
  "order": 13,
- "pitch": "OpenBMB's 15B sparse MoE reasoning and tool-calling model (2.5B active, 524K context, 28 KiB/tok KV) with calibrated NVFP4 experts and an official 5-layer DSpark Markov drafter.",
+ "pitch": "OpenBMB's 15B sparse MoE reasoning and tool-calling model (2.5B active, 524K context, 33 KiB/tok KV, 28 target + 5 DSpark) with calibrated NVFP4 experts and an official 5-layer DSpark Markov drafter.",
  "architecture": "28 decoder layers (layer 0 dense SwiGLU, layers 1..27 sparse MoE with 160 routed experts top-16, intermediate 512, FP32 DeepSeek-V3 sigmoid+bias router with scale 3.66, and 1 shared expert); 32Q/2KV gated GQA (head_dim 128, no QK-norm, full-head NeoX RoPE, 524K native context via YaRN); `<think>` reasoning and XML-attribute + CDATA tool calling; paired with openbmb/MiniCPM5-15B-A2.5B-DSpark (5 non-causal Qwen3 layers, block_size 7, anchor-first depth 7, rank-256 Markov head with exact Cauchy-Schwarz top-1 pruning, and confidence head).",
  "license": "Apache-2.0 (see openbmb/MiniCPM5-15B-A2.5B on Hugging Face; TandemEngine is AGPL-3.0 or commercial).",
  "icon": null,
@@ -112,7 +112,7 @@
  "profiles": [
   {
    "id": "minicpm5-15b-a2.5b-nvfp4",
-   "label": "Calibrated imatrix NVFP4 + FP8 dense (DSpark)",
+   "label": "NVFP4 (DSpark)",
    "format": "nvfp4",
    "bpw": 4.5,
    "disk_gb": 10.31,
@@ -156,7 +156,7 @@
   },
   {
    "id": "minicpm5-15b-a2.5b-mxfp8",
-   "label": "On-the-fly MXFP8 + FP8 dense (DSpark)",
+   "label": "MXFP8 (DSpark)",
    "format": "bf16",
    "bpw": 8.5,
    "disk_gb": 30.02,
@@ -186,7 +186,7 @@
   },
   {
    "id": "minicpm5-15b-a2.5b-bf16",
-   "label": "Official BF16 reference (DSpark)",
+   "label": "BF16 (DSpark)",
    "format": "bf16",
    "bpw": 16,
    "disk_gb": 30.02,
@@ -315,22 +315,29 @@
  "memory": {
   "parts": [
    {
-    "id": "engine",
-    "label": "Engine state, CUDA graphs, and DSpark ring TapSink (slot 0)",
-    "gib": 1.08,
+    "id": "drafter",
+    "label": "Official DSpark drafter + Markov table",
+    "gib": 2.09,
     "kind": "fixed",
-    "source": "Measured on DGX Spark GB10 live 8-lane server at max_len=262,144 with kv_pool=on (2026-12-03): 9.59 GiB weights, 2.09 GiB DSpark drafter + Markov table, 1.08 GiB slot 0 graphs/taps, 1.20 GiB 7 side slots -> 13.96 GiB total allocated leaving ~100.5 GiB MemAvailable."
+    "source": "Measured on DGX Spark GB10 live 8-lane server (2026-12-04): openbmb/MiniCPM5-15B-A2.5B-DSpark weights + Markov head/tables (2.09 GiB)."
+   },
+   {
+    "id": "engine",
+    "label": "Engine state, CUDA graphs, cached FP8 shared experts, and DSpark ring TapSink (slot 0)",
+    "gib": 1.66,
+    "kind": "fixed",
+    "source": "Measured on DGX Spark GB10 live 8-lane server at max_len=262,144 with kv_pool=on (2026-12-04): 9.59 GiB weights, 2.09 GiB DSpark drafter + Markov table, 1.66 GiB slot 0 graphs/taps/cached FP8 shared experts, 1.20 GiB 7 side slots -> 14.54 GiB total allocated leaving ~99.6 GiB MemAvailable."
    },
    {
     "id": "allocator",
     "label": "Allocator reserve",
-    "gib": 1.2,
+    "gib": 1.05,
     "kind": "reserve",
-    "source": "Reserved less allocated on DGX Spark with expandable_segments:True (15.14 - 13.96 = 1.18 GiB)."
+    "source": "Reserved less allocated on DGX Spark with expandable_segments:True (15.59 - 14.54 = 1.05 GiB)."
    }
   ],
   "sources": [
-   "Measured on DGX Spark GB10 at --max-len 262144 with kv_pool=on (2026-12-03)."
+   "Measured on DGX Spark GB10 at --max-len 262144 with kv_pool=on (2026-12-04)."
   ],
   "per_window_parts": [
    {
