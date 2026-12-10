@@ -135,7 +135,7 @@ describe('the second model (OPS-97)', () => {
     const ms = new MockSetup();
     const tiles = (await call(ms, 'GET', '/v1/setup/models')).body.models as { id: string; recommended: boolean; best_speed: unknown }[];
     expect(tiles.map((t) => [t.id, t.recommended])).toEqual([['qwen3.8-27b', true], ['qwen3.8-flash-next', false], ['lfm2.5-24b-a2b', false],
-      ['nemotron-3.5-bolt-74b-a9b', true], ['nemotron-3.5-super-vl-120b-a12b', false], ['inkling-2-mini', false], ['minicpm5-15b-a2.5b', false], ['qwen4-35b-a3b', false]]);
+      ['nemotron-3.5-bolt-74b-a9b', true], ['nemotron-3.5-super-vl-120b-a12b', false], ['inkling-2-mini', false], ['minicpm5-15b-a2.5b', false], ['qwen4-35b-a3b', false], ['hc-cascade-qwen4-35b-a3b', false]]);
     // its measured row (3.05, the served speculation): the fastest greedy-512 cell, with its pack
     expect(tiles[1].best_speed).toEqual({ tok_s: 82.69, task: 'code', profile: 'flashnext-3.05' });
     const fn = (await call(ms, 'GET', '/v1/setup/models/qwen3.8-flash-next')).body as SetupModel;
@@ -237,6 +237,29 @@ describe('Qwen4-35B-A3B tile', () => {
     expect(est.fits).toBe(true);
     expect(est.kv_bytes_per_token).toBe(25_600);
     expect((await call(ms, 'GET', '/v1/setup/models/qwen4-35b-a3b/current')).body.selection).toEqual({ model: 'qwen4-35b-a3b' });
+  });
+});
+describe('HC-Cascade v4.0 Qwen4-35B-A3B tile', () => {
+  it('the mock lists HC-Cascade v4.0 with shared Qwen4 NVFP4 base weights, standalone FP32 adapter + DFlash2 assets, tool_eval, and 8-lane 262k estimate', async () => {
+    const ms = new MockSetup();
+    const tiles = (await call(ms, 'GET', '/v1/setup/models')).body.models as { id: string; recommended: boolean }[];
+    expect(tiles[8]).toMatchObject({ id: 'hc-cascade-qwen4-35b-a3b', recommended: false });
+    const m = (await call(ms, 'GET', '/v1/setup/models/hc-cascade-qwen4-35b-a3b')).body as SetupModel;
+    expect(m.profiles.map((p) => p.id)).toEqual(['hc-cascade-v40-qwen4-35b-a3b-nvfp4']);
+    const p = m.profiles[0];
+    expect(p.recommended).toBe(true);
+    expect(p.hf_repo).toBe('RadixArk/Qwen4-35B-A3B-NVFP4');
+    expect(p.hf_revision).toBe('7d83fac3c8f038eebf69d6373e332853fb5001a7');
+    expect(p.made_by).toEqual({ kind: 'ours', name: '0xBakeer', github: '0xBakeer', repo: '0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B' });
+    expect(p.assets_required).toEqual(['hc-cascade-v40-qwen4-35b-a3b', 'qwen4-35b-a3b-dflash2']);
+    expect(m.assets.some((a) => a.id === 'hc-cascade-v40-qwen4-35b-a3b' && a.hf_repo === '0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B')).toBe(true);
+    expect(m.assets.some((a) => a.id === 'qwen4-35b-a3b-dflash2' && a.hf_repo === 'RadixArk/Qwen4-35B-A3B-Dflash2')).toBe(true);
+    expect(p.max_window).toBe(262_144);
+    expect(p.tool_eval).toMatchObject({ score: 91, points: 126, max_points: 138, scenarios: 69 });
+    const est = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...defaults(m), model: m.id } })).body;
+    expect(est.fits).toBe(true);
+    expect(est.kv_bytes_per_token).toBe(25_600);
+    expect((await call(ms, 'GET', '/v1/setup/models/hc-cascade-qwen4-35b-a3b/current')).body.selection).toEqual({ model: 'hc-cascade-qwen4-35b-a3b' });
   });
 });
 describe('the mock answers as the server does', () => {

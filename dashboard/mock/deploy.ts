@@ -61,7 +61,7 @@ const FIXED = 12;
 const PARAMS: Record<string, number> = {
   'qwen3.8-27b': 27, 'qwen3.8-flash-next': 80, 'ornith-1.5-122b': 122, 'nemotron-3.5-bolt-74b-a9b': 74,
   'nemotron-3.5-super-vl-120b-a12b': 120, 'nemotron-3.5-lightning-30b-a3b': 30, 'lfm2.5-24b-a2b': 24, flint: 32,
-  'inkling-2-mini': 26.4, 'minicpm5-15b-a2.5b': 15, 'qwen4-35b-a3b': 35,
+  'inkling-2-mini': 26.4, 'minicpm5-15b-a2.5b': 15, 'qwen4-35b-a3b': 35, 'hc-cascade-qwen4-35b-a3b': 35,
 };
 /** the nodes on the fabric switch (fleet4) or the direct cable (fleet2-split) */
 const FABRIC = [['r1', 'r2', 'r3'], ['s1', 's2']];

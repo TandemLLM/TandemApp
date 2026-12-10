@@ -9,6 +9,7 @@ import flashNext from '../mock/setup/qwen3.8-flash-next.json';
 import bolt from '../mock/setup/nemotron-3.5-bolt-74b-a9b.json';
 import superVl from '../mock/setup/nemotron-3.5-super-vl-120b-a12b.json';
 import lfm from '../mock/setup/lfm2.5-24b-a2b.json';
+import hcCascade from '../mock/setup/hc-cascade-qwen4-35b-a3b.json';
 import type { CommunityEntry, CommunitySync, SetupDevice, SetupModel } from '../src/api/types';
 import { howToFix } from '../src/setup/checks';
 import { avatarUrl, boxState, cardOf, cardsOf, communityProfiles, countText, httpsUrl, initials, isCommunity, modalityStates, ownProfiles, packVisionOff, profileOfEntry, searchCards, socialLinks, SORT_KEYS, sortCards, sourceLine, speedOf, withCommunityProfiles } from '../src/setup/community';
@@ -244,9 +245,17 @@ describe('who made the weights', () => {
   it('our own packs say TandemLLM and @0xBakeer', () => {
     expect(of(lfm as unknown as SetupModel, 'lfm25-exl3-3.5')).toMatchObject({ kind: 'ours', label: 'TandemLLM quant', by: '@0xBakeer', byUrl: 'https://github.com/0xBakeer', repo: '0xBakeer/TandemLLM-LFM2.5-24B-A2B-EXL3-3.5' });
     expect(of(OWN, 'exl3-4.5')).toMatchObject({ kind: 'ours', repo: '0xBakeer/TandemLLM-Qwen3.8-27B-EXL3-4.5' });
+    expect(of(hcCascade as unknown as SetupModel, 'hc-cascade-v40-qwen4-35b-a3b-nvfp4')).toMatchObject({
+      kind: 'ours',
+      label: 'TandemLLM quant',
+      by: '@0xBakeer',
+      byUrl: 'https://github.com/0xBakeer',
+      repo: '0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B',
+      repoUrl: 'https://huggingface.co/0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B',
+    });
   });
   it("every profile of every mocked model has a maker and an owner/name repository", () => {
-    for (const m of [OWN, FN, superVl, bolt, lfm] as unknown as SetupModel[]) {
+    for (const m of [OWN, FN, superVl, bolt, lfm, hcCascade] as unknown as SetupModel[]) {
       for (const p of ownProfiles(m)) {
         const s = sourceLine(p);
         expect(s.repo, p.id).toMatch(/^[^/]+\/[^/]+$/);

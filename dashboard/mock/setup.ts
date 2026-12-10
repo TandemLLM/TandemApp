@@ -63,6 +63,7 @@ import superVl from './setup/nemotron-3.5-super-vl-120b-a12b.json';
 import inkling2 from './setup/inkling-2-mini.json';
 import minicpm5 from './setup/minicpm5-15b-a2.5b.json';
 import qwen4 from './setup/qwen4-35b-a3b.json';
+import hcCascade from './setup/hc-cascade-qwen4-35b-a3b.json';
 
 // the community packs (CONTRACT.md 2026-10-13, "API (as built)"): GET models/{id} lists the 27B's
 // entries in `community` with `community_sync` (the cached list, synced 12 min ago); POST
@@ -82,7 +83,8 @@ const SUPER_VL = superVl as unknown as SetupModel;
 const INKLING2 = inkling2 as unknown as SetupModel;
 const MINICPM5 = minicpm5 as unknown as SetupModel;
 const QWEN4 = qwen4 as unknown as SetupModel;
-const MODELS = [MODEL, FLASH_NEXT, LFM25, BOLT, SUPER_VL, INKLING2, MINICPM5, QWEN4];
+const HC_CASCADE = hcCascade as unknown as SetupModel;
+const MODELS = [MODEL, FLASH_NEXT, LFM25, BOLT, SUPER_VL, INKLING2, MINICPM5, QWEN4, HC_CASCADE];
 const modelOf = (id: string | undefined): SetupModel => MODELS.find((m) => m.id === id) ?? MODEL;
 const GIB = 2 ** 30;
 

@@ -14,6 +14,11 @@ import { S } from './strings';
 
 type Row = SetupInstalledWeights['weights'][number];
 
+/** VIS-215: every profile sharing a collapsed folder row (server/setup/remove.py requires all of them) */
+export function removeTargets(r: Row): string[] {
+  return [...new Set([r.profile, ...r.shared_with])];
+}
+
 /** VIS-215: the confirmation's words for a row (pure; tests/setup-remove.test.ts) */
 export function removeQuestion(r: Row): { title: string; body: string; again: string } {
   return {
@@ -61,7 +66,7 @@ export class QseInstalledWeights extends LightElement {
   private async removeRow(r: Row): Promise<void> {
     this.busy = true;
     try {
-      const res = await setupApi.remove([r.profile]);
+      const res = await setupApi.remove(removeTargets(r));
       this.done = S.removed(r.label, res.freed_gb, res.log ?? 'run/weights-removed.txt');
       this.asking = null;
       this.dispatchEvent(new CustomEvent('weights-removed', { detail: res, bubbles: true }));

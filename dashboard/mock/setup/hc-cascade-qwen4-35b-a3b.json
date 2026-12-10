@@ -1,0 +1,886 @@
+{
+ "schema": 1,
+ "id": "hc-cascade-qwen4-35b-a3b",
+ "name": "HC-Cascade v4.0 Qwen4-35B-A3B",
+ "family": "Qwen4",
+ "engine": "hc_cascade_qwen4_moe",
+ "params": "35B physical (+18.20M / 72.83 MB FP32 HC-Cascade v4.0 standalone adapter), 1.00x KV/GDN with phase-gated Hop-2 MoE cascade",
+ "recommended": false,
+ "order": 16,
+ "pitch": "Phase-gated HC-Cascade v4.0 standalone adapter (72.83 MB FP32) over unmodified Qwen4-35B-A3B (40 physical layers, strict 1.00x KV cache and 1.00x GDN state, 262K context, 25 KiB/tok KV) with 4-stream HC router refinement (L12..39), stateless two-hop MoE cascade into orthogonal HC lanes (2, 3) (L12..27), native causal DFlash2 block-8 speculation, native BF16 KV cache, and bundled 27-layer ViT.",
+ "architecture": "40 physical hybrid decoder layers (10 x [3 GDN + 1 QSA]) on 4-stream Hyper-Connections with strict 1.00x QSA KV cache and 1.00x GDN recurrent state; 18.20M unquantized FP32 adapter weights (200 tensors, 72.83 MB from 0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B) attached on top of unmodified RadixArk/Qwen4-35B-A3B-NVFP4 base weights, adding FourStreamHCRouterRefine on L12..39 and StatelessTwoHopMoECascade (routed-only second top-8 pass injecting into orthogonal HC lanes 2 and 3) on L12..27; dual-plan phase-gated execution dispatches prefill, non-thinking, and answer rows to the zero-overhead stock plan while applying per-row cascade during thinking; paired with RadixArk/Qwen4-35B-A3B-Dflash2 (5 causal sliding-window layers, block_size 8, window 2,048, rank-256 top-16 candidate selector), native BF16 KV cache, and bundled 27-layer FP32 ViT.",
+ "license": "Apache-2.0 (see 0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B, RadixArk/Qwen4-35B-A3B-NVFP4, and Qwen/Qwen4-35B-A3B on Hugging Face; TandemEngine is AGPL-3.0 or commercial).",
+ "icon": null,
+ "links": [
+  {
+   "label": "HC-Cascade v4.0 adapter",
+   "url": "https://huggingface.co/0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B"
+  },
+  {
+   "label": "HC-Cascade v4.0 collection",
+   "url": "https://huggingface.co/collections/0xBakeer/hc-cascade-v40-qwen4-35b-a3b-6b1a5a62d44daa5ce96f9770"
+  },
+  {
+   "label": "ModelOpt NVFP4 base",
+   "url": "https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4"
+  },
+  {
+   "label": "Base model card",
+   "url": "https://huggingface.co/Qwen/Qwen4-35B-A3B"
+  },
+  {
+   "label": "Causal DFlash2 drafter",
+   "url": "https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2"
+  }
+ ],
+ "devices": [
+  {
+   "id": "dgx-spark",
+   "label": "NVIDIA DGX Spark (128 GB unified memory)",
+   "total_gib": 121.63,
+   "reserved_gib": 10.0,
+   "note": "The GPU and CPU share unified memory. MemTotal reads 121.6 GiB of 128 GB."
+  }
+ ],
+ "assets": [
+  {
+   "id": "hc-cascade-v40-qwen4-35b-a3b",
+   "label": "HC-Cascade v4.0 Qwen4-35B-A3B FP32 adapter",
+   "path": "${HOME}/models/hc-cascade-v40-qwen4-35b-a3b/hc_cascade_v40_qwen4_35b_fp32.safetensors",
+   "also": [
+    "${HOME}/models/hc-cascade-v40-qwen4-35b-a3b/config.json"
+   ],
+   "fetchable": true,
+   "protected": false,
+   "hf_repo": "0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B",
+   "fetch": [
+    {
+     "repo": "0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B",
+     "revision": "445767e42f985083fe0c93cc6f18ea0165af96de",
+     "files": [
+      "config.json",
+      "hc_cascade_v40_qwen4_35b_fp32.safetensors",
+      "hc_cascade_v40_qwen4_35b_fp32.json"
+     ],
+     "to": "${HOME}/models/hc-cascade-v40-qwen4-35b-a3b",
+     "gb": 0.07
+    }
+   ],
+   "source": "Public on Hugging Face (no token needed); standalone unquantized FP32 HC-Cascade v4.0 adapter (200 tensors, 72.83 MB, sha256 b2db284e...4d17) stored separately from the shared Qwen4-35B-A3B-NVFP4 base weights."
+  },
+  {
+   "id": "qwen4-35b-a3b-dflash2",
+   "label": "Qwen4-35B-A3B causal DFlash2 drafter",
+   "path": "${HOME}/models/qwen4-35b-a3b-dflash2/model.safetensors",
+   "also": [
+    "${HOME}/models/qwen4-35b-a3b-dflash2/config.json"
+   ],
+   "fetchable": true,
+   "protected": false,
+   "hf_repo": "RadixArk/Qwen4-35B-A3B-Dflash2",
+   "fetch": [
+    {
+     "repo": "RadixArk/Qwen4-35B-A3B-Dflash2",
+     "files": [
+      "config.json",
+      "model.safetensors"
+     ],
+     "to": "${HOME}/models/qwen4-35b-a3b-dflash2",
+     "gb": 0.79
+    }
+   ],
+   "source": "Public on Hugging Face (no token needed); 5-layer causal sliding-window DFlash2 drafter (block size 8, window 2,048, rank-256 top-16 candidate selector), fetched with the HC-Cascade v4.0 profile."
+  },
+  {
+   "id": "qwen3.5-2b",
+   "label": "Qwen3.5-2B (the narrator, and Wren)",
+   "path": "${HOME}/.qwen38-spark-engine/models/qwen3.5-2b/config.json",
+   "also": [],
+   "fetchable": true,
+   "protected": false,
+   "hf_repo": "Qwen/Qwen3.5-2B",
+   "fetch": [
+    {
+     "repo": "Qwen/Qwen3.5-2B",
+     "files": [
+      "*.json",
+      "*.safetensors",
+      "*.jinja",
+      "merges.txt",
+      "LICENSE"
+     ],
+     "to": "${HOME}/.qwen38-spark-engine/models/qwen3.5-2b",
+     "gb": 4.57
+    }
+   ],
+   "source": "Public on Hugging Face; downloaded for Wren when the narrator is on."
+  },
+  {
+   "id": "laya",
+   "label": "Laya decision models",
+   "path": "${HOME}/.qwen38-spark-engine/deciders/laya/model.safetensors",
+   "also": [],
+   "fetchable": true,
+   "protected": false,
+   "hf_repo": "convaiinnovations/laya",
+   "fetch": [
+    {
+     "repo": "convaiinnovations/laya",
+     "files": [
+      "config.json",
+      "rl_agent_config.json",
+      "model.safetensors",
+      "encoder/*",
+      "tokenizer/*",
+      "multilingual/*",
+      "typed-decisions/*"
+     ],
+     "to": "${HOME}/.qwen38-spark-engine/deciders/laya",
+     "gb": 2.35
+    }
+   ],
+   "source": "Public on Hugging Face; downloads the three classifiers when Laya is on."
+  }
+ ],
+ "profiles": [
+  {
+   "id": "hc-cascade-v40-qwen4-35b-a3b-nvfp4",
+   "label": "NVFP4 + HC-Cascade v4.0 (DFlash2, Phase-Gated)",
+   "format": "nvfp4",
+   "bpw": 4.5,
+   "disk_gb": 46.92,
+   "weights_gib": 42.88,
+   "drafters_gib": 1.57,
+   "hf_repo": "RadixArk/Qwen4-35B-A3B-NVFP4",
+   "hf_revision": "7d83fac3c8f038eebf69d6373e332853fb5001a7",
+   "hf_private": false,
+   "made_by": {
+    "kind": "ours",
+    "name": "0xBakeer",
+    "github": "0xBakeer",
+    "repo": "0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B"
+   },
+   "recommended": true,
+   "badges": [
+    "recommended"
+   ],
+   "quality": {
+    "kl_vs_bf16": null,
+    "top1_pct": null,
+    "ppl": null,
+    "date": "2026-12-08",
+    "source": "Standalone 72.83 MB FP32 HC-Cascade v4.0 adapter (0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B, 200 tensors, 18.20M params) over unmodified RadixArk/Qwen4-35B-A3B-NVFP4 base weights. Bit-exact self_check across rows 1..32 (35/35 cases, first_diff None) and bitwise Stock parity on prefill, non-thinking, and post-</think> answer/tool tokens (phase_mask == 0). Budget-capped 4k-6k BF16 reasoning: +3.34 pp macro (AIME 24/25 +5.00 pp, LiveCodeBench v6 +1.67 pp, BFCL 100%). Uncapped 32k xhigh DGX Spark NVFP4 (C=4): AIME 24/25 56/60 (tied with Stock), LiveCodeBench v6 43/60 (-5.00 pp vs Stock 46/60), tool-eval-bench 91/100 (69 scenarios, 126/138)."
+   },
+   "assets_required": [
+    "hc-cascade-v40-qwen4-35b-a3b",
+    "qwen4-35b-a3b-dflash2"
+   ],
+   "note": "Shares unmodified RadixArk/Qwen4-35B-A3B-NVFP4 base weights (46.92 GB, no duplicate download if qwen4-35b-a3b-nvfp4 is installed) and fetches only the 72.83 MB FP32 adapter plus causal DFlash2 (0.79 GB). Live DGX Spark GB10 (8 lanes, 262,144 window, vision on, kv_pool on, 53.86 GiB allocated / 54.12 GiB reserved, 27.93 s cold load, 35/35 bit-exact self_check, 456 stress requests with 0 errors): cold HTTP prefill 5,440 (2k), 5,282 (16k), 5,189 (64k), 4,983 (128k), 4,673 tok/s (221k, 5/5 needle recall; 4,369 tok/s at 230k); non-thinking fast-path 63.8 prose / 91.4 code tok/s; xhigh thinking + DFlash2 81.5-97.1 tok/s (126.4 post-</think>), scaling C=1 (89.3-108.1) -> C=4 (135.5) -> C=8 (205.2 tok/s); 91/100 on full 69-scenario tool-eval-bench (0 <arg> leaks). Standard parallel_card.py card-v1 table pending. See models/hc-cascade-qwen4-35b-a3b/measurements/.",
+   "max_window": 262144,
+   "tool_eval": {
+    "score": 91,
+    "points": 126,
+    "max_points": 138,
+    "scenarios": 69,
+    "effort": "xhigh",
+    "date": "2026-12-08",
+    "build": "0.20.0",
+    "row": "raw-xhigh-69",
+    "raw": "models/hc-cascade-qwen4-35b-a3b/measurements/2026-12-08-tool-eval-bench.json"
+   }
+  }
+ ],
+ "measurements": {
+  "build": "0.20.0",
+  "date": "2026-12-08",
+  "method": "Live DGX Spark GB10 verification (8 lanes, 262k window, vision on, kv_pool on, DFlash2 + calibrated StairCut, 456 served requests with 0 errors) and full 69-scenario tool-eval-bench 2.8.0 recorded under models/hc-cascade-qwen4-35b-a3b/measurements/. Standard tools/parallel_card.py card-v1 3-run table is pending.",
+  "source": "models/hc-cascade-qwen4-35b-a3b/measurements/2026-12-08-spark-verification.json",
+  "rows": []
+ },
+ "memory": {
+  "parts": [
+   {
+    "id": "drafters",
+    "label": "Causal DFlash2 drafter + KV slab",
+    "gib": 1.57,
+    "kind": "fixed",
+    "source": "Shared RadixArk/Qwen4-35B-A3B-Dflash2 weights + KV slab (1.57 GiB)."
+   },
+   {
+    "id": "engine",
+    "label": "Engine state, dual-plan CUDA graphs, and DFlash2 ring TapSink (slot 0)",
+    "gib": 4.3,
+    "kind": "fixed",
+    "source": "Measured on DGX Spark GB10 live 8-lane 262K server (2026-12-08, acc5df06): 53.86 GiB allocated / 54.12 GiB reserved at idle across 8 lanes with 26 slot-0 dual-plan CUDA graphs, leaving 58.29 GiB MemAvailable (42.81 GiB NVFP4 base + 0.07 GiB FP32 HC-Cascade adapter, strict 1.00x KV/GDN)."
+   },
+   {
+    "id": "allocator",
+    "label": "Allocator reserve",
+    "gib": 1.25,
+    "kind": "reserve",
+    "source": "Allocator reserve headroom on DGX Spark with expandable_segments:True (0.25 GiB idle / up to 1.25 GiB under active load)."
+   }
+  ],
+  "sources": [
+   "Measured on DGX Spark GB10 at --max-len 262144 with kv_pool=on and --vision on (2026-12-08, models/hc-cascade-qwen4-35b-a3b/measurements/2026-12-08-spark-verification.json)."
+  ],
+  "per_window_parts": [
+   {
+    "id": "prefill_workspace",
+    "label": "Prefill workspace (chunk activations, GDN WY scratch, and tiled QSA scoring)",
+    "bytes_per_token": 28672,
+    "max_gib": 4.0,
+    "kind": "reserve",
+    "source": "Phase-gated prefill executes the stock chunk plan with identical workspace geometry."
+   }
+  ]
+ },
+ "components": [
+  {
+   "id": "conductor",
+   "label": "Chat (beta)",
+   "group": "features",
+   "what": "On: Chat tab with chatd and conductor session handling. Off (default): engine API and dashboard alone.",
+   "default": false,
+   "required": false,
+   "memory_gib": 0.0,
+   "memory_max_gib": null,
+   "elastic": false,
+   "disk_gb": 0.1,
+   "depends_on": [],
+   "conflicts": [],
+   "knobs": {
+    "CONDUCTOR": {
+     "on": "on",
+     "off": "raw"
+    },
+    "QSE_CONDUCTOR_CONFIG": {
+     "on": "${HOME}/.qwen38-spark-engine/conductor",
+     "off": "off"
+    },
+    "QSE_MODE": {
+     "on": "chat",
+     "off": "engine"
+    }
+   },
+   "assets": [],
+   "docs": "docs/server.md",
+   "note": "Off by default."
+  },
+  {
+   "id": "narrator",
+   "label": "Narrator",
+   "group": "roles",
+   "what": "Small model that summarizes model thinking status in chat mode.",
+   "default": false,
+   "required": false,
+   "memory_gib": 3.6,
+   "memory_max_gib": null,
+   "elastic": true,
+   "disk_gb": 4.3,
+   "depends_on": [
+    "conductor"
+   ],
+   "conflicts": [],
+   "knobs": {
+    "QWEN38_NARRATOR_MODEL": {
+     "on": "qwen3.5-2b",
+     "off": ""
+    },
+    "QWEN38_NARRATOR_DIR": {
+     "on": "${HOME}/.qwen38-spark-engine/models/qwen3.5-2b",
+     "off": ""
+    }
+   },
+   "assets": [
+    "qwen3.5-2b"
+   ],
+   "docs": "docs/server.md",
+   "note": "Qwen3.5-2B, 3.60 GiB in live memory split."
+  },
+  {
+   "id": "laya",
+   "label": "Laya decision models",
+   "group": "roles",
+   "what": "Three tiny classifiers answering conductor routing questions.",
+   "default": false,
+   "with_parent": true,
+   "required": false,
+   "memory_gib": 1.6,
+   "memory_max_gib": null,
+   "elastic": false,
+   "disk_gb": 2.3,
+   "depends_on": [
+    "conductor"
+   ],
+   "conflicts": [],
+   "knobs": {
+    "QWEN38_DECIDER_MODELS": {
+     "on": "laya-english,laya-multilingual,laya-typed-decisions",
+     "off": ""
+    }
+   },
+   "assets": [
+    "laya"
+   ],
+   "docs": "docs/server.md",
+   "note": "Falls back to profile default effort when off."
+  },
+  {
+   "id": "vision",
+   "label": "Vision",
+   "group": "features",
+   "what": "Lets the model read images sent in messages.",
+   "default": true,
+   "required": false,
+   "memory_gib": 4.78,
+   "memory_max_gib": 5.28,
+   "elastic": false,
+   "disk_gb": 0.0,
+   "depends_on": [],
+   "conflicts": [],
+   "knobs": {
+    "VISION": {
+     "on": "on",
+     "off": "off"
+    }
+   },
+   "assets": [],
+   "docs": "docs/server.md",
+   "note": "Bundled 27-layer ViT run in FP32 with TF32 off (4.78 GiB on GPU) + encoded image cache (--image-cache-mb 512)."
+  },
+  {
+   "id": "prompt_cache",
+   "label": "Conversation cache",
+   "group": "caches",
+   "what": "Keeps conversation state prefixes so multi-turn chats resume without re-prefilling.",
+   "default": true,
+   "required": false,
+   "memory_gib": 0.0,
+   "memory_max_gib": 2.5,
+   "elastic": true,
+   "disk_gb": 0.0,
+   "depends_on": [],
+   "conflicts": [],
+   "knobs": {
+    "RESIDENT_GB": {
+     "on": "2.5",
+     "off": "0"
+    }
+   },
+   "assets": [],
+   "docs": "docs/caches.md",
+   "note": "Resident prefix anchors."
+  },
+  {
+   "id": "state_store",
+   "label": "State store",
+   "group": "caches",
+   "what": "Saves model states after short chats for instant reuse.",
+   "default": true,
+   "required": false,
+   "memory_gib": 0.0,
+   "memory_max_gib": 2.0,
+   "elastic": true,
+   "disk_gb": 0.0,
+   "depends_on": [],
+   "conflicts": [],
+   "knobs": {
+    "CACHE_GB": {
+     "on": "2",
+     "off": "0"
+    }
+   },
+   "assets": [],
+   "docs": "docs/caches.md",
+   "note": null
+  },
+  {
+   "id": "response_cache",
+   "label": "Response cache",
+   "group": "caches",
+   "what": "Answers identical greedy requests directly from memory.",
+   "default": false,
+   "required": false,
+   "memory_gib": 0.25,
+   "memory_max_gib": null,
+   "elastic": false,
+   "disk_gb": 0.0,
+   "depends_on": [],
+   "conflicts": [],
+   "knobs": {
+    "RESPONSE_CACHE": {
+     "on": "on",
+     "off": "off"
+    }
+   },
+   "assets": [],
+   "docs": "docs/caches.md",
+   "note": "Off on reference serving profiles."
+  },
+  {
+   "id": "disk_tier",
+   "label": "Disk cache",
+   "group": "disk",
+   "what": "Keeps prompt starts on NVMe SSD so returning sessions resume quickly.",
+   "default": true,
+   "required": false,
+   "memory_gib": 0.0,
+   "memory_max_gib": null,
+   "elastic": false,
+   "disk_gb": 16.0,
+   "depends_on": [],
+   "conflicts": [],
+   "knobs": {
+    "QSE_DISK_CACHE": {
+     "on": null,
+     "off": "off"
+    }
+   },
+   "assets": [],
+   "docs": "docs/caches.md",
+   "note": "Scoped per profile; stale fingerprints are swept automatically."
+  },
+  {
+   "id": "nvme_spill",
+   "label": "Session spill",
+   "group": "disk",
+   "what": "Spills paused conversations to SSD instead of dropping them.",
+   "default": true,
+   "required": false,
+   "memory_gib": 0.0,
+   "memory_max_gib": null,
+   "elastic": false,
+   "disk_gb": 64.0,
+   "depends_on": [
+    "disk_tier"
+   ],
+   "conflicts": [],
+   "knobs": {
+    "SESSION_SPILL": {
+     "on": "on",
+     "off": "off"
+    }
+   },
+   "assets": [],
+   "docs": "docs/caches.md",
+   "note": "Compressed up to SESSION_SPILL_GB inside disk cache folder."
+  }
+ ],
+ "parallelism": {
+  "slots": {
+   "min": 1,
+   "max": 8,
+   "default": 8,
+   "engine_max": 64,
+   "engine_max_reason": null
+  },
+  "window": {
+   "min": 8192,
+   "max": 262144,
+   "default": 262144,
+   "step": 4096
+  },
+  "kv_pool": {
+   "default": true
+  },
+  "floor_gb": {
+   "min": 10,
+   "max": 40,
+   "default": 15
+  },
+  "kv_hard_floor_gb": 10,
+  "kv_bytes_per_token": 25600,
+  "typical_fill_tokens": 32768,
+  "side_slot_const_gib": 0.87,
+  "knobs": {
+   "slots": "QSE_PARALLEL",
+   "window": "MAX_LEN",
+   "side_window": "QSE_SIDE_MAX_LEN",
+   "kv_pool": "QSE_KV_POOL",
+   "floor_gb": "QSE_PARALLEL_FLOOR_GB"
+  },
+  "fixed": {}
+ },
+ "methods": [
+  {
+   "id": "reasoning_effort",
+   "label": "Thinking effort",
+   "what": "Controls default reasoning effort level when the client omits one.",
+   "type": "enum",
+   "options": [
+    {
+     "value": "low",
+     "label": "low (short reasoning budget)"
+    },
+    {
+     "value": "medium",
+     "label": "medium (normal reasoning budget)"
+    },
+    {
+     "value": "high",
+     "label": "high (deep reasoning budget)"
+    },
+    {
+     "value": "xhigh",
+     "label": "xhigh (unbounded reasoning)"
+    },
+    {
+     "value": "off",
+     "label": "off"
+    }
+   ],
+   "default": "medium",
+   "recommended": "medium",
+   "knob": "REASONING_EFFORT",
+   "docs": "docs/server.md"
+  },
+  {
+   "id": "default_max_tokens",
+   "label": "Default answer length",
+   "what": "Default max_tokens when a client does not specify one.",
+   "type": "int",
+   "min": 1024,
+   "max": 262144,
+   "default": 32768,
+   "recommended": 32768,
+   "knob": "DEFAULT_MAX_TOKENS",
+   "docs": "docs/server.md"
+  },
+  {
+   "id": "request_timeout",
+   "label": "Request time limit",
+   "what": "Maximum seconds per request.",
+   "type": "int",
+   "min": 60,
+   "max": 14400,
+   "default": 3600,
+   "recommended": 3600,
+   "knob": "REQUEST_TIMEOUT",
+   "docs": "docs/server.md"
+  },
+  {
+   "id": "max_queue",
+   "label": "Queue length",
+   "what": "Maximum queued requests waiting for a free slot.",
+   "type": "int",
+   "min": 1,
+   "max": 64,
+   "default": 8,
+   "recommended": 8,
+   "knob": "MAX_QUEUE",
+   "docs": "docs/server.md"
+  },
+  {
+   "id": "queue_timeout",
+   "label": "Queue wait",
+   "what": "Maximum seconds a request waits in the queue.",
+   "type": "int",
+   "min": 10,
+   "max": 3600,
+   "default": 240,
+   "recommended": 240,
+   "knob": "QUEUE_TIMEOUT",
+   "docs": "docs/server.md"
+  }
+ ],
+ "advanced": [
+  {
+   "id": "port",
+   "label": "Port",
+   "what": "The port the API and dashboard listen on.",
+   "type": "int",
+   "min": 1024,
+   "max": 65535,
+   "default": 8000,
+   "recommended": 8000,
+   "knob": "PORT",
+   "docs": "docs/operations.md"
+  },
+  {
+   "id": "host",
+   "label": "Listen on",
+   "what": "Bind to all interfaces or loopback only.",
+   "type": "enum",
+   "options": [
+    {
+     "value": "0.0.0.0",
+     "label": "the whole network"
+    },
+    {
+     "value": "127.0.0.1",
+     "label": "this machine only"
+    }
+   ],
+   "default": "0.0.0.0",
+   "recommended": "0.0.0.0",
+   "knob": "HOST",
+   "docs": "docs/operations.md"
+  },
+  {
+   "id": "served_model",
+   "label": "Raw engine name",
+   "what": "Model name advertised by the raw engine endpoint.",
+   "type": "string",
+   "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+   "default": "qwen38-spark-engine",
+   "recommended": "qwen38-spark-engine",
+   "knob": "SERVED_MODEL",
+   "docs": "docs/server.md"
+  },
+  {
+   "id": "dashboard_login",
+   "label": "Dashboard login",
+   "what": "Require admin password for the dashboard when set.",
+   "type": "enum",
+   "options": [
+    {
+     "value": "off",
+     "label": "off"
+    },
+    {
+     "value": "on",
+     "label": "on"
+    }
+   ],
+   "default": "off",
+   "recommended": "off",
+   "knob": "QSE_DASHBOARD_LOGIN",
+   "docs": "docs/server.md"
+  },
+  {
+   "id": "admin_password",
+   "label": "Admin password",
+   "what": "Keep or generate an admin password in secrets.env.",
+   "type": "enum",
+   "options": [
+    {
+     "value": "keep",
+     "label": "keep as it is"
+    },
+    {
+     "value": "generate",
+     "label": "generate one"
+    }
+   ],
+   "default": "keep",
+   "recommended": "keep",
+   "knob": null,
+   "docs": "docs/operations.md"
+  }
+ ],
+ "contract_version": "1.0",
+ "wizard_fields": [
+  {
+   "index": 0,
+   "id": "models",
+   "label": "Models",
+   "fields": []
+  },
+  {
+   "index": 1,
+   "id": "overview",
+   "label": "Model",
+   "fields": []
+  },
+  {
+   "index": 2,
+   "id": "weights",
+   "label": "Weights",
+   "fields": [
+    {
+     "field": "profile",
+     "label": "Weight profile",
+     "type": "enum",
+     "options": [
+      "hc-cascade-v40-qwen4-35b-a3b-nvfp4"
+     ]
+    }
+   ]
+  },
+  {
+   "index": 3,
+   "id": "components",
+   "label": "Tools",
+   "fields": [
+    {
+     "field": "conductor",
+     "label": "Chat (beta)",
+     "type": "bool"
+    },
+    {
+     "field": "narrator",
+     "label": "Narrator",
+     "type": "bool"
+    },
+    {
+     "field": "laya",
+     "label": "Laya decision models",
+     "type": "bool"
+    },
+    {
+     "field": "vision",
+     "label": "Vision",
+     "type": "bool"
+    },
+    {
+     "field": "prompt_cache",
+     "label": "Conversation cache",
+     "type": "bool"
+    },
+    {
+     "field": "state_store",
+     "label": "State store",
+     "type": "bool"
+    },
+    {
+     "field": "response_cache",
+     "label": "Response cache",
+     "type": "bool"
+    },
+    {
+     "field": "disk_tier",
+     "label": "Disk cache",
+     "type": "bool"
+    },
+    {
+     "field": "nvme_spill",
+     "label": "Session spill",
+     "type": "bool"
+    }
+   ]
+  },
+  {
+   "index": 4,
+   "id": "parallelism",
+   "label": "Parallelism and memory",
+   "fields": [
+    {
+     "field": "slots",
+     "label": "Parallel lanes",
+     "type": "int",
+     "min": 1,
+     "max": 64
+    },
+    {
+     "field": "window",
+     "label": "Context window, every lane",
+     "type": "int",
+     "min": 8192,
+     "max": 262144
+    },
+    {
+     "field": "kv_pool",
+     "label": "Shared KV pool",
+     "type": "bool"
+    },
+    {
+     "field": "floor_gb",
+     "label": "Memory kept free (GiB)",
+     "type": "number",
+     "min": 10,
+     "max": 40
+    }
+   ]
+  },
+  {
+   "index": 5,
+   "id": "methods",
+   "label": "Methods and advanced",
+   "fields": [
+    {
+     "field": "reasoning_effort",
+     "label": "Thinking effort",
+     "type": "enum",
+     "options": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "off"
+     ]
+    },
+    {
+     "field": "default_max_tokens",
+     "label": "Default answer length",
+     "type": "int",
+     "min": 1024,
+     "max": 262144
+    },
+    {
+     "field": "request_timeout",
+     "label": "Request time limit",
+     "type": "int",
+     "min": 60,
+     "max": 14400
+    },
+    {
+     "field": "max_queue",
+     "label": "Queue length",
+     "type": "int",
+     "min": 1,
+     "max": 64
+    },
+    {
+     "field": "queue_timeout",
+     "label": "Queue wait",
+     "type": "int",
+     "min": 10,
+     "max": 3600
+    },
+    {
+     "field": "port",
+     "label": "Port",
+     "type": "int",
+     "min": 1024,
+     "max": 65535
+    },
+    {
+     "field": "host",
+     "label": "Listen on",
+     "type": "enum",
+     "options": [
+      "0.0.0.0",
+      "127.0.0.1"
+     ]
+    },
+    {
+     "field": "served_model",
+     "label": "Raw engine name",
+     "type": "string",
+     "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    {
+     "field": "dashboard_login",
+     "label": "Dashboard login",
+     "type": "enum",
+     "options": [
+      "off",
+      "on"
+     ]
+    },
+    {
+     "field": "admin_password",
+     "label": "Admin password",
+     "type": "enum",
+     "options": [
+      "keep",
+      "generate"
+     ]
+    }
+   ]
+  },
+  {
+   "index": 6,
+   "id": "review",
+   "label": "Review",
+   "fields": []
+  },
+  {
+   "index": 7,
+   "id": "install",
+   "label": "Install",
+   "fields": []
+  }
+ ]
+}

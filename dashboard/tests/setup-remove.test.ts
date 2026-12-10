@@ -1,7 +1,8 @@
 // VIS-215: the weights on this box and the Remove question (src/setup/installed.ts).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SetupInstalledWeights } from '../src/api/types';
-import { removeQuestion, rows } from '../src/setup/installed';
+import { setupApi } from '../src/setup/api';
+import { QseInstalledWeights, removeQuestion, removeTargets, rows } from '../src/setup/installed';
 import { finishedLines } from '../src/setup/job-view';
 
 const W: SetupInstalledWeights = {
@@ -31,5 +32,54 @@ describe('VIS-215: remove a model in the Setup Guide', () => {
   it('the finished screen says the old weights went', () => {
     const job = { id: 'a', kind: 'apply', state: 'done', created_at: 0, ended_at: null, profile: 'exl3-4.5', steps: [], message: null, changes: [], rolled_back: false, failed_step: null, url: '', removed: { removed: [{ profile: 'exl3-6.0', dir: '/h', gb: 23.3 }], freed_gb: 23.3 } } as const;
     expect(finishedLines(job as never, String).lines).toContain('The old weights were removed: 23.3 GB freed');
+  });
+  it('removing a shared-folder row sends the profile and every shared_with profile to setupApi.remove', async () => {
+    const sharedRow = {
+      model: 'qwen4-35b-a3b',
+      model_name: 'Qwen4-35B-A3B',
+      profile: 'qwen4-35b-a3b-nvfp4',
+      label: 'NVFP4 (DFlash2)',
+      dir: '/h/models/qwen4-35b-a3b-nvfp4',
+      removes: '/h/models/qwen4-35b-a3b-nvfp4',
+      gb: 46.9,
+      active: false,
+      removable: true,
+      shared_with: ['hc-cascade-v40-qwen4-35b-a3b-nvfp4'],
+    };
+    expect(removeTargets(W.weights[0])).toEqual(['exl3-4.5']);
+    expect(removeTargets(sharedRow)).toEqual(['qwen4-35b-a3b-nvfp4', 'hc-cascade-v40-qwen4-35b-a3b-nvfp4']);
+    expect(removeTargets({ ...sharedRow, shared_with: ['qwen4-35b-a3b-nvfp4', 'hc-cascade-v40-qwen4-35b-a3b-nvfp4'] })).toEqual([
+      'qwen4-35b-a3b-nvfp4',
+      'hc-cascade-v40-qwen4-35b-a3b-nvfp4',
+    ]);
+
+    const spy = vi.spyOn(setupApi, 'remove').mockResolvedValue({
+      removed: [{ profile: 'qwen4-35b-a3b-nvfp4', dir: sharedRow.dir, gb: 46.9 }],
+      freed_gb: 46.9,
+      log: 'run/weights-removed.txt',
+    });
+    try {
+      const dispatched: string[] = [];
+      const host = {
+        busy: false,
+        done: null as string | null,
+        asking: sharedRow.profile as string | null,
+        error: null as string | null,
+        dispatchEvent: (ev: Event) => {
+          dispatched.push(ev.type);
+          return true;
+        },
+        load: vi.fn().mockResolvedValue(undefined),
+      };
+      await (QseInstalledWeights.prototype as unknown as { removeRow(r: typeof sharedRow): Promise<void> }).removeRow.call(host, sharedRow);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy).toHaveBeenCalledWith(['qwen4-35b-a3b-nvfp4', 'hc-cascade-v40-qwen4-35b-a3b-nvfp4']);
+      expect(host.asking).toBeNull();
+      expect(host.busy).toBe(false);
+      expect(dispatched).toEqual(['weights-removed']);
+      expect(host.load).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
