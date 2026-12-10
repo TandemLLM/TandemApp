@@ -50,12 +50,12 @@ OpenAI-compatible server, over HTTP. The engine API it expects is
 
 From a release: the archive carries the built page, so the host needs Python alone.
 
-    curl -fsSLO https://github.com/TandemLLM/TandemApp/releases/download/v0.16.5/tandemapp-0.16.5.tar.gz
-    tar -xzf tandemapp-0.16.5.tar.gz && bash tandemapp-0.16.5/packaging/install.sh
+    curl -fsSLO https://github.com/TandemLLM/TandemApp/releases/download/v0.16.6/tandemapp-0.16.6.tar.gz
+    tar -xzf tandemapp-0.16.6.tar.gz && bash tandemapp-0.16.6/packaging/install.sh
 
 A release also has the wheel the engine loads as its extension for the chat mode
-(`tandemapp-0.16.5-py3-none-any.whl`, for the engine's `install.sh --with-chat --app-wheel FILE`), the
-page alone (`tandemapp-dashboard-0.16.5.tar.gz`) and the Helm chart (`tandemapp-0.16.5.tgz`).
+(`tandemapp-0.16.6-py3-none-any.whl`, for the engine's `install.sh --with-chat --app-wheel FILE`), the
+page alone (`tandemapp-dashboard-0.16.6.tar.gz`) and the Helm chart (`tandemapp-0.16.6.tgz`).
 
 From a checkout:
 

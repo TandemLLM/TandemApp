@@ -2,6 +2,13 @@
 
 Releases of TandemApp: the dashboard, the controller (`tandem-app`), Chat (chatd), the conductor and TandemNode. Up to TandemLLM 0.15.4 TandemApp shipped inside the engine's releases; 0.16.0 is its first release of its own, and its first section below is TandemApp's part of the engine's Unreleased section, taken over when the docs were split (ENG-413). Older releases are in the engine's [CHANGELOG.md](https://github.com/TandemLLM/TandemEngine/blob/main/CHANGELOG.md).
 
+## 0.16.6, 2026-12-10
+
+### Setup Guide: HC-Cascade v4.0 card and shared-folder uninstall fix
+
+- HC-Cascade v4.0 Qwen4-35B-A3B Setup Guide model card (`dashboard/mock/setup/hc-cascade-qwen4-35b-a3b.json`, `dashboard/mock/setup.ts`, `dashboard/mock/deploy.ts`, `dashboard/tests/setup-integration.test.ts`, `dashboard/tests/setup-community.test.ts`): registers the HC-Cascade v4.0 tile paired with TandemEngine 0.21.0 (`hc-cascade-v40-qwen4-35b-a3b-nvfp4` profile reusing shared `RadixArk/Qwen4-35B-A3B-NVFP4` base weights plus the pinned `0.07 GB` `0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B` FP32 adapter and `RadixArk/Qwen4-35B-A3B-Dflash2` drafter, 8-lane 262,144-token memory estimate at 25,600 bytes per token, verified 69-scenario `tool_eval` score `91/100`, and 35B placement planner entry).
+- Shared-folder uninstall fix (`dashboard/src/setup/installed.ts`, `dashboard/tests/setup-remove.test.ts`): removing a collapsed installed-weights row that is shared across profiles (such as `qwen4-35b-a3b-nvfp4` and `hc-cascade-v40-qwen4-35b-a3b-nvfp4`) now sends `[r.profile, ...r.shared_with]` to `POST /v1/setup/remove` so the engine removes the folder cleanly instead of returning HTTP 409 `shared`.
+
 ## 0.16.5, 2026-12-04
 
 ### Setup Guide: Qwen4-35B-A3B, MiniCPM5-15B updates, and `tool_eval`
