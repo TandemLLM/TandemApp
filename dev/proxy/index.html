@@ -2557,6 +2557,8 @@ location = /v1/models           { include snippets/tandemapp-data-plane.conf; }
 location ^~ /v1/models/         { include snippets/tandemapp-data-plane.conf; }
 location = /v1/messages         { include snippets/tandemapp-data-plane.conf; }
 location ^~ /v1/messages/       { include snippets/tandemapp-data-plane.conf; }
+location = /v1/ocr              { include snippets/tandemapp-data-plane.conf; }
+location ^~ /v1/ocr/            { include snippets/tandemapp-data-plane.conf; }
 </code></pre></div>
 <p>with <code>snippets/tandemapp-data-plane.conf</code> (<code>&lt;controller&gt;</code> is the Spark's address):</p>
 <div class="highlight"><pre><span></span><code>proxy_pass http://&lt;controller&gt;:8091;

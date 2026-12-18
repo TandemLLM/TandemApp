@@ -1626,6 +1626,12 @@ controller takes it from loopback only, and a proxy there connects from loopback
 <td>the data plane in the Messages API: a message, count_tokens; an engine answers 404</td>
 </tr>
 <tr>
+<td><code>/v1/ocr</code> and below</td>
+<td>TandemApp</td>
+<td>always</td>
+<td>TandemApp serves OCR metrics. It sends documents, jobs and worker requests to the OCR gateway.</td>
+</tr>
+<tr>
 <td><code>/v1/models</code> and below</td>
 <td>both</td>
 <td>always</td>
@@ -1714,6 +1720,12 @@ controller takes it from loopback only, and a proxy there connects from loopback
 <td>an engine</td>
 <td>never</td>
 <td>the model's own memory under a session's address</td>
+</tr>
+<tr>
+<td><code>/v1/capabilities</code></td>
+<td>an engine</td>
+<td>never</td>
+<td>the current model's features, limits and free capacity</td>
 </tr>
 <tr>
 <td><code>/v1/tokenize</code></td>
