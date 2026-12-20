@@ -839,6 +839,8 @@ def test_astra_signoff_negations_revisions_and_cold_restart_revision():
     # 1. Negations, hold-offs, and plan refinements must NOT be treated as execution
     for non_exec in (
         "Do not implement the plan yet",
+        "Don\u2019t implement the plan yet",
+        "Do not continue implementing",
         "Don't build it yet, let's think more.",
         "Continue refining the plan",
         "Continue planning step 3",
@@ -848,7 +850,11 @@ def test_astra_signoff_negations_revisions_and_cold_restart_revision():
         "Wait, also add audio to the plan before building.",
     ):
         assert signals.is_plan_execution(non_exec) is False, non_exec
-        assert signals.is_plan_revision(non_exec) is True, non_exec
+        assert signals.is_plan_revision(non_exec) or signals.is_plan_hold(non_exec), non_exec
+
+    # Standalone planning request ending in "before coding" is a hold, NOT a revision of an
+    # earlier unrelated task.
+    assert signals.is_plan_revision("Plan a Python FastAPI project with pytest before coding.") is False
 
     # Still positive for genuine execution / approval phrases
     for exec_msg in (
@@ -856,6 +862,7 @@ def test_astra_signoff_negations_revisions_and_cold_restart_revision():
         "implement the plan",
         "go ahead, build it",
         "looks good, let's start",
+        "looks good, let\u2019s start",
         "continue",
         "continue implementing",
         "continue building step 2",
@@ -865,7 +872,12 @@ def test_astra_signoff_negations_revisions_and_cold_restart_revision():
 
     # Verify negated/refining turns keep `plan` in classifier options
     cond_neg, log_neg = _conductor(class_conf=0.65)
-    for idx, msg in enumerate(("Do not implement the plan yet", "Continue refining the plan")):
+    for idx, msg in enumerate((
+        "Do not implement the plan yet",
+        "Don\u2019t implement the plan yet",
+        "Do not continue implementing",
+        "Continue refining the plan",
+    )):
         sid = f"chat-neg-{idx}"
         sess = cond_neg.router.session("c:" + sid)
         sess.cls, sess.conf, sess.source = "plan", 0.90, "qwen"
@@ -879,7 +891,8 @@ def test_astra_signoff_negations_revisions_and_cold_restart_revision():
         cls_entries = [e for e in log_neg if "three_d" in e["options"]]
         assert "plan" in cls_entries[-1]["options"], (msg, cls_entries[-1])
 
-    # 2. Non-chatd `plan -> revise -> implement` preserves original task + isolates cache
+    # 2. Non-chatd `plan -> revise -> implement` preserves original task + isolates cache, AND
+    # a new planning task ("before coding") after an unrelated earlier task must NOT inherit it.
     cond_rev, _ = _conductor(class_conf=0.65)
     for sid, first_task, expected_cls in (
         ("chat-rev-3d", "Please plan a 3D WebGL voxel island before coding.", "three_d"),
@@ -909,8 +922,29 @@ def test_astra_signoff_negations_revisions_and_cold_restart_revision():
         assert p_impl.task_text.index(first_task) < p_impl.task_text.index("Revise the plan")
         assert not p_impl.row["stages"][0].get("cached", False), (sid, p_impl.row["stages"])
 
-    # 3. Cold restart on a tool turn during a plan revision (after historical PLAN_MODE_RULE)
-    # must NOT exclude `plan` from classifier options and must stay `plan`.
+    # Earlier unrelated WebGL task followed by new FastAPI plan ("before coding") -> revise ->
+    # implement must route to `code_edit` and MUST NOT inherit the earlier WebGL task.
+    cond_sep, _ = _conductor(class_conf=0.65)
+    sess_sep = cond_sep.router.session("c:chat-sep-plan")
+    sess_sep.cls, sess_sep.conf, sess_sep.source = "plan", 0.90, "qwen"
+    m_sep = [
+        {"role": "user", "content": "Build a 3D WebGL voxel island."},
+        {"role": "assistant", "content": "Done."},
+        {"role": "user", "content": "Plan a Python FastAPI project with pytest before coding."},
+        {"role": "assistant", "content": "1. Investigate.\n2. Implement."},
+        {"role": "user", "content": "Revise the plan to include automated tests."},
+        {"role": "assistant", "content": "Updated plan."},
+        {"role": "user", "content": "implement the plan"},
+    ]
+    p_sep = cond_sep.plan({"model": "TandemLLM", "messages": m_sep, "tools": TOOLS},
+                          {"x-session-id": "chat-sep-plan"}, client_kind="chat-app", chat=True,
+                          request_id="sep-impl")
+    assert p_sep.row["class_id"] == "code_edit", p_sep.row
+    assert "webgl" not in p_sep.task_text.lower(), p_sep.task_text
+    assert "fastapi" in p_sep.task_text.lower(), p_sep.task_text
+
+    # 3. Cold restart on a tool turn during a plan revision OR after a historical approval that
+    # was later superseded by a hold/plan question must keep `plan` selectable.
     cold_rev, log_cold = _conductor(class_conf=0.65)
     m_cold_rev_tool = [
         {"role": "user",
@@ -929,3 +963,27 @@ def test_astra_signoff_negations_revisions_and_cold_restart_revision():
     cls_entries_cold = [e for e in log_cold if "three_d" in e["options"]]
     assert "plan" in cls_entries_cold[-1]["options"], cls_entries_cold[-1]
     assert "wait, also add audio to the plan" in cls_entries_cold[-1]["text"].lower()
+
+    # Historical approval superseded by "Do not implement the plan yet." -> "What risks should we
+    # plan for?" + cold tool turn must keep `plan` selectable!
+    cold_held, log_held = _conductor(class_conf=0.65)
+    m_cold_held = [
+        {"role": "user",
+         "content": f"Build a 3D WebGL2 voxel archipelago.\n\n{signals.PLAN_MODE_RULE}"},
+        {"role": "assistant", "content": "1. Setup WebGL2\n2. Voxels"},
+        {"role": "user", "content": signals.PLAN_APPROVED},
+        {"role": "assistant", "content": "Starting implementation."},
+        {"role": "user", "content": "Do not implement the plan yet."},
+        {"role": "assistant", "content": "Paused."},
+        {"role": "user", "content": "What risks should we plan for?"},
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "c2", "type": "function",
+             "function": {"name": "read_file", "arguments": '{"path":"README.md"}'}}]},
+        {"role": "tool", "tool_call_id": "c2", "content": "docs"},
+    ]
+    p_cold_held = cold_held.plan({"model": "TandemLLM", "messages": m_cold_held, "tools": TOOLS},
+                                 {"x-session-id": "chat-cold-held-tool"},
+                                 client_kind="chat-app", chat=True, request_id="cht1")
+    assert p_cold_held.row["class_id"] == "plan", p_cold_held.row
+    cls_entries_held = [e for e in log_held if "three_d" in e["options"]]
+    assert "plan" in cls_entries_held[-1]["options"], cls_entries_held[-1]

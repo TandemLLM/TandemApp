@@ -543,13 +543,21 @@ def shape(body: dict, skill_names: tuple = (), client_kind: str | None = None) -
 
 
 _TODO_HEAD = "\n\nYour todo list (keep it current with todo_write):\n"
+_QUOTE_TRANSLATE = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
+
+
+def _norm_plan_text(text: str) -> str:
+    """Normalize typographic quotes/apostrophes before plan-transition regex matching."""
+    return (text or "").translate(_QUOTE_TRANSLATE)
+
+
 _PLAN_CANCEL = re.compile(
     r"(?i)\b(?:forget|ignore|discard|cancel|scratch|drop|skip|never\s*mind)\s+"
     r"(?:(?:the|this|that|your|my|our)\s+)?plan\b"
 )
 _PLAN_HOLD = re.compile(
     r"(?i)\b(?:"
-    r"(?:do\s+not|don'?t|never|stop)\s+(?:implement|build|execute|carry\s+out|start|begin|code|write|run|proceed|ship)\b"
+    r"(?:do\s+not|don'?t|never|stop)\s+(?:implement|build|execute|carry\s+out|start|begin|code|write|run|proceed|ship|continue)\b"
     r"|not\s+yet\b|not\s+ready(?:\s+to\s+(?:implement|build|code|start|execute))?\b"
     r"|hold\s+off\b|hold\s+on\b"
     r"|before\s+(?:building|coding|implementing|starting|writing|executing)\b"
@@ -566,6 +574,9 @@ _PLAN_REVISE = re.compile(
     r"|(?:keep|continue|still)\s+(?:planning|refining|revising|reviewing|discussing|working\s+on\s+(?:(?:the|this|that|our)\s+)?plan)\b"
     r"|plan\s+(?:needs|should|is\s+missing)\b"
     r")"
+)
+_PLAN_ASK = re.compile(
+    r"(?i)\b(?:plan\s+(?:for|out|how|what|whether|before|the|a|an|our|this|next)|planning\s+(?:for|out|how|the|a))\b"
 )
 _PLAN_EXEC = re.compile(
     r"(?i)\b(?:"
@@ -618,16 +629,28 @@ def strip_plan_rule(text: str) -> str:
 
 
 def is_plan_revision(text: str) -> bool:
-    """Whether `text` revises, refines, or explicitly holds off on executing the prior plan."""
+    """Whether `text` revises or refines an existing prior plan (rather than stating a standalone
+    new task or a mere execution hold-off)."""
     s = (text or "").strip()
     if not s:
         return False
-    user_part = s.split(_TODO_HEAD, 1)[0].strip()
+    user_part = _norm_plan_text(s.split(_TODO_HEAD, 1)[0].strip())
     if user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED):
         return False
     if _PLAN_CANCEL.search(user_part):
         return False
-    return bool(_PLAN_REVISE.search(user_part) or _PLAN_HOLD.search(user_part))
+    return bool(_PLAN_REVISE.search(user_part))
+
+
+def is_plan_hold(text: str) -> bool:
+    """Whether `text` explicitly holds off on executing/implementing a plan."""
+    s = (text or "").strip()
+    if not s:
+        return False
+    user_part = _norm_plan_text(s.split(_TODO_HEAD, 1)[0].strip())
+    if user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED):
+        return False
+    return bool(_PLAN_HOLD.search(user_part))
 
 
 def is_plan_execution(text: str) -> bool:
@@ -637,7 +660,7 @@ def is_plan_execution(text: str) -> bool:
     s = (text or "").strip()
     if not s:
         return False
-    user_part = s.split(_TODO_HEAD, 1)[0].strip()
+    user_part = _norm_plan_text(s.split(_TODO_HEAD, 1)[0].strip())
     if user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED):
         return True
     if _PLAN_CANCEL.search(user_part) or _PLAN_HOLD.search(user_part) or _PLAN_REVISE.search(user_part):
@@ -648,10 +671,12 @@ def is_plan_execution(text: str) -> bool:
 
 
 def has_plan_execution_since_plan_mode(body: dict, sh: Shape) -> bool:
-    """Whether the conversation contains affirmative plan-execution evidence after the most
-    recent chatd `PLAN_MODE_RULE` turn, and the current user turn is not revising/holding the
-    plan. Used to guard cold tool-turn phase exclusion on server restarts."""
-    if is_plan_revision(sh.user_text):
+    """Whether the conversation is currently in an active post-plan execution state after the
+    most recent chatd `PLAN_MODE_RULE` turn. A subsequent hold-off, revision, cancellation, or
+    new planning question clears any earlier approval so cold restarts never exclude `plan`."""
+    cur_norm = _norm_plan_text((sh.user_text or "").split(_TODO_HEAD, 1)[0].strip())
+    if (is_plan_revision(sh.user_text) or is_plan_hold(sh.user_text)
+            or _PLAN_CANCEL.search(cur_norm) or _PLAN_ASK.search(cur_norm)):
         return False
     if is_plan_execution(sh.user_text):
         return True
@@ -664,15 +689,20 @@ def has_plan_execution_since_plan_mode(body: dict, sh: Shape) -> bool:
             last_plan_idx = i
     if last_plan_idx < 0:
         return False
+    active = False
     for i in range(last_plan_idx + 1, sh.user_index + 1):
         if msgs[i].get("role") != "user":
             continue
         raw = _text(msgs[i].get("content"))
         if _is_tool_response(raw) or is_tool_media(msgs, i):
             continue
+        norm = _norm_plan_text(raw.split(_TODO_HEAD, 1)[0].strip())
         if is_plan_execution(raw):
-            return True
-    return False
+            active = True
+        elif (is_plan_revision(raw) or is_plan_hold(raw)
+              or _PLAN_CANCEL.search(norm) or _PLAN_ASK.search(norm)):
+            active = False
+    return active
 
 
 def is_plan_followup(text: str) -> bool:
@@ -681,7 +711,7 @@ def is_plan_followup(text: str) -> bool:
     s = (text or "").strip()
     if not s:
         return False
-    user_part = s.split(_TODO_HEAD, 1)[0].strip()
+    user_part = _norm_plan_text(s.split(_TODO_HEAD, 1)[0].strip())
     if user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED):
         return True
     if _PLAN_CANCEL.search(user_part) or _PLAN_HOLD.search(user_part) or _PLAN_REVISE.search(user_part):
@@ -694,16 +724,17 @@ def is_plan_followup(text: str) -> bool:
 def _strip_plan_approval(text: str) -> str:
     """Strip bare plan-approval / execution boilerplate (and chatd's todo-list block) so the
     classifier sees the underlying task rather than leading `"plan"` trigger words."""
-    user_part = (text or "").split(_TODO_HEAD, 1)[0].strip()
-    if not user_part:
+    raw_part = (text or "").split(_TODO_HEAD, 1)[0].strip()
+    if not raw_part:
         return ""
-    if user_part == PLAN_APPROVED:
+    if raw_part == PLAN_APPROVED:
         return ""
-    if user_part.startswith(PLAN_APPROVED):
-        return user_part[len(PLAN_APPROVED):].lstrip(" \t\r\n,.;:!-")
-    if _BARE_ACK.match(user_part) or _PURE_PLAN_EXEC.match(user_part):
+    if raw_part.startswith(PLAN_APPROVED):
+        return raw_part[len(PLAN_APPROVED):].lstrip(" \t\r\n,.;:!-")
+    norm_part = _norm_plan_text(raw_part)
+    if _BARE_ACK.match(norm_part) or _PURE_PLAN_EXEC.match(norm_part):
         return ""
-    return user_part
+    return raw_part
 
 
 def plan_context(body: dict, sh: Shape, max_chars: int = 2000) -> str:
