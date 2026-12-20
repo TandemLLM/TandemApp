@@ -308,13 +308,22 @@ class Qwen:
         # SPD-249: the endpoint is this server's own port (`self`), whose queue the router can see
         self.local = bool(local)
 
+    @staticmethod
+    def frame_state(state: str, max_chars: int = 2000) -> str:
+        """Frame the text as data to classify so instruction-following models with thinking off
+        emit a choice id instead of trying to answer or fulfill the user's request."""
+        return (
+            "Classify the following request (do not answer or fulfill it):\n"
+            f"<request>\n{state[:max_chars]}\n</request>\n\nMatching id:"
+        )
+
     def choice(self, state: str, prompt: str, options: dict[str, str],
                max_chars: int = 2000) -> Answer:
         t0 = time.perf_counter()
         ids = list(options)
         body = {"model": self.model, "stream": False, "temperature": 0, "max_tokens": self.max_tokens,
                 "messages": [{"role": "system", "content": prompt},
-                             {"role": "user", "content": state[:max_chars]}],
+                             {"role": "user", "content": self.frame_state(state, max_chars)}],
                 "chat_template_kwargs": {"enable_thinking": False},
                 "structured_outputs": {"choice": ids},
                 # SRV-189: the first token's alternatives give every class its probability

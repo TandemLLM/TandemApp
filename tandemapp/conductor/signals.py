@@ -547,6 +547,27 @@ _PLAN_CANCEL = re.compile(
     r"(?i)\b(?:forget|ignore|discard|cancel|scratch|drop|skip|never\s*mind)\s+"
     r"(?:(?:the|this|that|your|my|our)\s+)?plan\b"
 )
+_PLAN_REVISE = re.compile(
+    r"(?i)\b(?:"
+    r"before\s+(?:building|coding|implementing|starting|writing)\b"
+    r"|(?:revise|update|change|edit|adjust|modify|rethink|expand|refine|add\b.{0,40}\bto)\s+"
+    r"(?:(?:the|this|that|your|my|our)\s+)?plan\b"
+    r"|wait\b.{0,30}\bplan\b"
+    r"|hold\s+on\b.{0,30}\bplan\b"
+    r")"
+)
+_PLAN_EXEC = re.compile(
+    r"(?i)\b(?:"
+    r"(?:implement|build|execute|carry\s+out|follow|start|begin|run|do|make|ship|code)\s+"
+    r"(?:(?:the|this|that|your|my|our|approved|above)\s+plan"
+    r"|it|this|that|everything|all\s+of\s+it|the\s+above|step\s*\d+|phase\s*\d+)\b"
+    r"|go\s+ahead\b|proceed\b|looks?\s+good\b|sounds?\s+good\b|lgtm\b|approved?\b"
+    r"|let'?s\s+(?:go|do\s+it|build(?:\s+it)?|start|begin|implement|proceed)\b"
+    r"|continue(?:\s+(?:with|from|implementing|building|the))?\b"
+    r"|start\s+(?:with\s+)?(?:step|phase)\s*\d+\b"
+    r"|implement\s+step\s*\d+\b"
+    r")"
+)
 _PLAN_REF = re.compile(
     r"(?i)\b(?:"
     r"(?:the|this|that|your|my|our|approved|above)\s+plan\b"
@@ -565,6 +586,19 @@ _BARE_ACK = re.compile(
     r"do\s+it|build\s+it|implement(?:\s+it)?|start(?:\s+now)?|begin|continue|proceed|go|"
     r"ship\s+it|make\s+it|code\s+it|run\s+it)[!.,\s]*$"
 )
+_PURE_PLAN_EXEC = re.compile(
+    r"(?i)^\s*(?:"
+    r"(?:yes|yep|yeah|ok(?:ay)?|sure|great|perfect|awesome|nice|cool|fine|agreed|"
+    r"looks?\s+good|sounds?\s+good|lgtm|approved?)[,!.\s]*"
+    r")*(?:"
+    r"(?:please\s+)?"
+    r"(?:go\s+ahead(?:\s+and)?|let'?s(?:\s+go(?:\s+and)?)?|now|please)?[\s,]*"
+    r"(?:implement|build|execute|carry\s+out|follow|start(?:\s+(?:with|implementing|building))?|"
+    r"begin|run|do|make|ship|code|proceed(?:\s+with)?|continue(?:\s+(?:with|implementing|building))?)"
+    r"(?:\s+(?:(?:the|this|that|your|my|our|approved|above)\s+plan|it|this|that|everything|all\s+of\s+it|the\s+above|now))?"
+    r"|go\s+ahead|proceed|yes|yep|yeah|ok(?:ay)?|sure|lgtm|approved?"
+    r")[\s!.,:;-]*$"
+)
 
 
 def strip_plan_rule(text: str) -> str:
@@ -572,27 +606,60 @@ def strip_plan_rule(text: str) -> str:
     return (text or "").replace(PLAN_MODE_RULE, "").strip()
 
 
-def is_plan_followup(text: str) -> bool:
-    """Whether `text` is a plan approval, continuation, or explicit reference to the prior plan
-    rather than a self-contained new user request."""
+def is_plan_execution(text: str) -> bool:
+    """Whether `text` is an unambiguous approval or instruction to execute/implement a plan
+    (not a cancellation, not a plan revision, and not a self-contained new request)."""
     s = (text or "").strip()
     if not s:
         return False
     user_part = s.split(_TODO_HEAD, 1)[0].strip()
     if user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED):
         return True
-    if _PLAN_CANCEL.search(user_part):
+    if _PLAN_CANCEL.search(user_part) or _PLAN_REVISE.search(user_part):
+        return False
+    if _BARE_ACK.match(user_part):
+        return True
+    return len(user_part) <= 400 and bool(_PLAN_EXEC.search(user_part))
+
+
+def is_plan_followup(text: str) -> bool:
+    """Whether `text` is a plan approval, continuation, or explicit reference to the prior plan
+    rather than a self-contained new user request or plan revision."""
+    s = (text or "").strip()
+    if not s:
+        return False
+    user_part = s.split(_TODO_HEAD, 1)[0].strip()
+    if user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED):
+        return True
+    if _PLAN_CANCEL.search(user_part) or _PLAN_REVISE.search(user_part):
         return False
     if _BARE_ACK.match(user_part):
         return True
     return len(user_part) <= 400 and bool(_PLAN_REF.search(user_part))
 
 
+def _strip_plan_approval(text: str) -> str:
+    """Strip bare plan-approval / execution boilerplate (and chatd's todo-list block) so the
+    classifier sees the underlying task rather than leading `"plan"` trigger words."""
+    user_part = (text or "").split(_TODO_HEAD, 1)[0].strip()
+    if not user_part:
+        return ""
+    if user_part == PLAN_APPROVED:
+        return ""
+    if user_part.startswith(PLAN_APPROVED):
+        return user_part[len(PLAN_APPROVED):].lstrip(" \t\r\n,.;:!-")
+    if _BARE_ACK.match(user_part) or _PURE_PLAN_EXEC.match(user_part):
+        return ""
+    return user_part
+
+
 def plan_context(body: dict, sh: Shape, max_chars: int = 2000) -> str:
-    """Build classifier/package text when leaving a planning phase: combine a plan approval or
-    short follow-up (e.g. "implement the plan" or "Carry out the approved plan.") with the prior
-    substantive task context (stripped of PLAN_MODE_RULE so it no longer biases back to `plan`).
-    Returns the current user message unchanged when it is a self-contained new request."""
+    """Build classifier/package text when leaving a planning phase: recover the prior
+    substantive task context (stripped of PLAN_MODE_RULE and without prepending bare plan
+    approval text like "Carry out the approved plan." or "implement the plan" that biases
+    classifiers back toward `plan`). Any extra substantive follow-up detail is appended after
+    the recovered task. Returns the current user message unchanged when it is a self-contained
+    new request or plan revision."""
     cur = (sh.user_text or "").strip()
     if not cur or sh.user_index is None or not is_plan_followup(cur):
         return cur
@@ -642,14 +709,17 @@ def plan_context(body: dict, sh: Shape, max_chars: int = 2000) -> str:
             prior = f"{prior}\n\n{asst}".strip() if prior else asst
     if not prior:
         return cur
-    header = "\n\nPrior request:\n"
-    if len(cur) + len(header) + len(prior) <= max_chars:
-        return cur + header + prior
-    cur_cap = min(len(cur), max(200, max_chars // 3))
-    cur_part = cur if len(cur) <= cur_cap else digest(cur, cur_cap)
-    rem = max(200, max_chars - len(cur_part) - len(header))
+    extra = _strip_plan_approval(cur)
+    if not extra:
+        return digest(prior, max_chars) if len(prior) > max_chars else prior
+    header = "\n\nAdditional instruction:\n"
+    if len(prior) + len(header) + len(extra) <= max_chars:
+        return prior + header + extra
+    extra_cap = min(len(extra), max(200, max_chars // 3))
+    extra_part = extra if len(extra) <= extra_cap else digest(extra, extra_cap)
+    rem = max(200, max_chars - len(extra_part) - len(header))
     prior_part = digest(prior, rem)
-    return cur_part + header + prior_part
+    return prior_part + header + extra_part
 
 
 def skills_named(system_text: str, skill_names) -> list[str]:

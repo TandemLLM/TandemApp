@@ -989,7 +989,8 @@ class Router:
                 listing = "\n".join(f"- {k}: {v}" for k, v in options.items())
                 state = signals.digest(text, chars, line)
                 prompt = _qwen_prompt(router, question, qid, about, listing)
-                eta = self._stage_eta(a, prompt, state[:chars])
+                state_in = a.frame_state(state, chars) if hasattr(a, "frame_state") else state[:chars]
+                eta = self._stage_eta(a, prompt, state_in)
                 busy = self._stage_busy(a, st, eta)
                 if busy is not None:
                     stages.append(busy)
@@ -1380,7 +1381,18 @@ class Router:
             cls, source, kept = (sess.cls if sess.cls in classes and not leaving_plan
                                  else default), "fallback", "no_text"
         else:
-            options = {c: classes[c]["description"] for c in classes}
+            # When unambiguously executing/leaving a prior plan (approval button, short execution
+            # follow-up, or cold tool turn after plan mode), exclude PHASE_CLASSES (`plan`) from
+            # the classifier options so the model picks the actual implementation domain.
+            exclude_phase = bool(
+                recover_plan and (
+                    signals.is_plan_execution(sh.user_text)
+                    or (cold_tool_turn and sh.has_prior_plan_mode)
+                )
+            )
+            options = {c: classes[c]["description"] for c in classes
+                       if not (exclude_phase and c in schema.PHASE_CLASSES)} or {
+                           c: classes[c]["description"] for c in classes}
             with sess.lock:
                 sess.compacted = False             # the line said so once
             due = None if dry else self._context_due(router, body, sh, count_tokens)
@@ -1396,9 +1408,10 @@ class Router:
                                          default, dec, dry)}
                 return plan
             # the deciders document says which model answers; a change there re-asks, and so
-            # does another context line
+            # does another context line (or phase-class exclusion on plan-to-implement turns)
             ck = (router_v, self.store.peek("deciders")[0],
-                  hashlib.sha256(classify_text.encode()).hexdigest(), line, self.cache_scope())
+                  hashlib.sha256(classify_text.encode()).hexdigest(), line, self.cache_scope(),
+                  exclude_phase)
             if self.providers is not None:
                 # SRV-851: a provider's answers (and each A/B arm's) are kept apart from the
                 # built-in's; without a provider for the question the key is as before
@@ -1534,7 +1547,7 @@ class Router:
                                leaving_plan=leaving_plan)
                 raise exc
             stages.append(pd)
-            if pd["error"] is None and not pd.get("below") and pd["label"] in classes:
+            if pd["error"] is None and not pd.get("below") and pd["label"] in ctx["options"]:
                 ans = Answer("probe", pd["label"], pd["confidence"], pd["probs"])
                 cls, conf, source, kept = self._pick(ans, stages, router, sess, classes, default,
                                                      leaving_plan=leaving_plan)

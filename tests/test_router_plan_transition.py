@@ -161,10 +161,13 @@ def test_plan_mode_to_manual_implement_switches_to_three_d_and_keeps_domain():
     assert p2.row["class_id"] == "three_d", p2.row
     assert p2.row["kept"] is None, p2.row
     assert p2.row["extra"].get("plan_transition") == {"from": "plan", "prior_plan_mode": True}
-    # Classifier must have seen the prior 3D task WITHOUT PLAN_MODE_RULE
-    cls_digests = [e["text"] for e in log if "three_d" in e["options"]]
-    assert "webgl2 voxel" in cls_digests[-1].lower()
-    assert signals.PLAN_MODE_RULE not in cls_digests[-1]
+    # Classifier must have seen the prior 3D task WITHOUT PLAN_MODE_RULE and WITHOUT leading
+    # "implement the plan" bait, and `plan` must be excluded from classifier options.
+    cls_entries = [e for e in log if "three_d" in e["options"]]
+    assert "webgl2 voxel" in cls_entries[-1]["text"].lower()
+    assert signals.PLAN_MODE_RULE not in cls_entries[-1]["text"]
+    assert "implement the plan" not in cls_entries[-1]["text"].lower()
+    assert "plan" not in cls_entries[-1]["options"]
     # Domain packages must load (3D core + coding + files-care + chosen voxel-worlds)
     pkgs = _plan_packages(p2)
     assert "threejs-scene" in pkgs, pkgs
@@ -341,9 +344,22 @@ def test_plan_context_packing_and_restart_recovery():
     assert sh.prior_plan_mode is True
     packed = signals.plan_context(body, sh, max_chars=2000)
     assert len(packed) <= 2050
-    assert signals.PLAN_APPROVED in packed
-    assert "Build Skyward Marches, a 3D WebGL2 voxel archipelago" in packed
+    assert signals.PLAN_APPROVED not in packed
+    assert "Your todo list" not in packed
+    assert packed.startswith("Build Skyward Marches, a 3D WebGL2 voxel archipelago")
     assert signals.PLAN_MODE_RULE not in packed
+
+    # When approval carries extra substantive instructions, prior task stays first and the extra
+    # instruction is preserved after it.
+    body_extra = copy.deepcopy(body)
+    body_extra["messages"][-1]["content"] = (
+        f"{signals.PLAN_APPROVED} Also add spatial WebAudio sound effects."
+    )
+    sh_extra = signals.shape(body_extra)
+    packed_extra = signals.plan_context(body_extra, sh_extra, max_chars=2000)
+    assert packed_extra.startswith("Build Skyward Marches, a 3D WebGL2 voxel archipelago")
+    assert "spatial WebAudio sound effects" in packed_extra
+    assert signals.PLAN_APPROVED not in packed_extra
 
     # Fresh Conductor (simulating server restart between planning and implementation):
     # sess.cls is None, but sh.prior_plan_mode recovers the prior task for "implement the plan".
@@ -721,3 +737,94 @@ def test_unrelated_new_request_after_plan_is_not_contaminated_by_plan_context():
     assert p2c.row["class_id"] == "code_edit", p2c.row
     cls_digests2 = [e["text"] for e in log2 if "three_d" in e["options"]]
     assert "voxel" not in cls_digests2[-1].lower()
+
+
+def test_qwen_choice_frames_request_as_classification_data(monkeypatch):
+    """Live Cascade-3 regression: Qwen.choice() must frame the user text inside `<request>...</request>`
+    with explicit classify-only wording so instruction-following models with thinking off emit a
+    choice id instead of fulfilling the prompt."""
+    from tandemapp.conductor import classify
+
+    seen: list[dict] = []
+
+    def fake_post(url: str, body: dict, timeout: float, headers: dict | None = None) -> dict:
+        seen.append({"url": url, "body": body, "headers": headers})
+        return {
+            "model": body["model"],
+            "choices": [{
+                "message": {"content": "three_d"},
+                "logprobs": {"content": [{
+                    "token": "three_d",
+                    "logprob": -0.01,
+                    "top_logprobs": [
+                        {"token": "three_d", "logprob": -0.01},
+                        {"token": "code_edit", "logprob": -5.0},
+                    ],
+                }]},
+            }],
+        }
+
+    monkeypatch.setattr(classify, "_post", fake_post)
+    q = classify.Qwen("http://127.0.0.1:8000", "TandemLLM")
+    prompt = "Pick one id."
+    req = "Build Skyward Marches, an interactive 3D Three.js voxel strategy game."
+    ans = q.choice(req, prompt, {"three_d": "3D scenes", "code_edit": "code"})
+    assert ans.error is None
+    assert ans.label == "three_d"
+    assert ans.confidence > 0.98
+    assert len(seen) == 1
+    body = seen[0]["body"]
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
+    assert body["structured_outputs"] == {"choice": ["three_d", "code_edit"]}
+    user_msg = body["messages"][1]["content"]
+    assert "Classify the following request (do not answer or fulfill it):" in user_msg
+    assert f"<request>\n{req}\n</request>" in user_msg
+    assert user_msg.endswith("\n\nMatching id:")
+
+
+def test_plan_phase_exclusion_and_revision_distinction():
+    """Executing a plan excludes `plan` from classifier options and isolates its cache key;
+    revising a plan keeps `plan` selectable."""
+    assert signals.is_plan_execution(signals.PLAN_APPROVED) is True
+    assert signals.is_plan_execution("implement the plan") is True
+    assert signals.is_plan_execution("go ahead, build it") is True
+    assert signals.is_plan_execution("looks good, let's start") is True
+    assert signals.is_plan_execution("Wait, also add audio to the plan before building.") is False
+    assert signals.is_plan_execution("Revise the plan to use Postgres instead.") is False
+    assert signals.is_plan_execution("Forget the plan, fix app.py instead.") is False
+
+    # Verify cache isolation: Turn 1 (without PLAN_MODE_RULE) could be cached with `plan` in
+    # options; Turn 2 approval on the same prompt text must re-query with `plan` excluded.
+    cond, log = _conductor(class_conf=0.65)
+    hdrs = {"x-session-id": "chat-phase-cache"}
+    task = "Build a 3D WebGL2 voxel archipelago."
+    # Force Turn 1 into `plan` via non-chatd session state and seed a stale `plan` cache entry
+    # by classifying `task` with `exclude_phase=False` first via another session.
+    sess = cond.router.session("c:chat-phase-cache")
+    sess.cls, sess.conf, sess.source = "plan", 0.90, "qwen"
+    m_exec = [
+        {"role": "user", "content": task},
+        {"role": "assistant", "content": "1. Setup WebGL2\n2. Voxels"},
+        {"role": "user", "content": "go ahead, build it"},
+    ]
+    p_exec = cond.plan({"model": "TandemLLM", "messages": m_exec, "tools": TOOLS},
+                       hdrs, client_kind="chat-app", chat=True, request_id="pe1")
+    assert p_exec.row["class_id"] == "three_d", p_exec.row
+    cls_entries = [e for e in log if "three_d" in e["options"]]
+    assert "plan" not in cls_entries[-1]["options"]
+    assert cls_entries[-1]["text"].strip().startswith(task)
+
+    # Plan revision keeps `plan` in options
+    hdrs_rev = {"x-session-id": "chat-phase-rev"}
+    sess_rev = cond.router.session("c:chat-phase-rev")
+    sess_rev.cls, sess_rev.conf, sess_rev.source = "plan", 0.90, "qwen"
+    m_rev = [
+        {"role": "user", "content": task},
+        {"role": "assistant", "content": "1. Setup WebGL2\n2. Voxels"},
+        {"role": "user", "content": "Wait, also add audio to the plan before building."},
+    ]
+    p_rev = cond.plan({"model": "TandemLLM", "messages": m_rev, "tools": TOOLS},
+                      hdrs_rev, client_kind="chat-app", chat=True, request_id="pr1")
+    assert p_rev.row["class_id"] == "plan", p_rev.row
+    cls_entries_rev = [e for e in log if "three_d" in e["options"]]
+    assert "plan" in cls_entries_rev[-1]["options"]
