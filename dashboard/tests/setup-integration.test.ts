@@ -323,38 +323,38 @@ describe('Nemotron-Labs-Cascade-3-30B-A3B tile', () => {
     expect(p.hf_repo).toBe('0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0');
     expect(p.assets_required).toEqual([]);
     expect(p.max_window).toBe(1_048_576);
-    expect(m.parallelism.window.default).toBe(262_144);
+    expect(m.parallelism.window.default).toBe(1_048_576);
     expect(m.parallelism.window.max).toBe(1_048_576);
     expect(m.parallelism.floor_gb.default).toBe(10);
     expect(p.quality).toMatchObject({ ppl: 7.1921, kl_vs_bf16: 0.057, top1_pct: 93.08 });
     const def = defaults(m);
     expect(def.slots).toBe(8);
-    expect(def.window).toBe(262_144);
+    expect(def.window).toBe(1_048_576);
     expect(def.floor_gb).toBe(10);
-    // Default 8 x 262k (12 GiB worst-case KV across 8 lanes)
+    // Default 8 x 1M (48 GiB worst-case KV across 8 lanes)
     const est = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...def, model: m.id } })).body;
     expect(est).toMatchObject({
       fits: true,
       fits_worst: true,
       lanes_full: 8,
       kv_bytes_per_token: 6_144,
-      kv_worst_gb: 12,
-      lane_full_gb: 1.5,
-      room_gb: 78.31,
-      total_gb: 33.69,
-      budget_gb: 111.63,
-      context_tokens_fit: 8 * 1_048_576,
-    });
-    // 8 x 1M (48 GiB worst-case KV across 8 lanes)
-    const est8x1m = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...def, model: m.id, slots: 8, window: 1_048_576, floor_gb: 10 } })).body;
-    expect(est8x1m).toMatchObject({
-      fits: true,
-      fits_worst: true,
-      lanes_full: 8,
       kv_worst_gb: 48,
       lane_full_gb: 6,
       room_gb: 77.31,
       total_gb: 34.69,
+      budget_gb: 111.63,
+      context_tokens_fit: 8 * 1_048_576,
+    });
+    // 8 x 262k (12 GiB worst-case KV across 8 lanes)
+    const est8x262k = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...def, model: m.id, slots: 8, window: 262_144, floor_gb: 10 } })).body;
+    expect(est8x262k).toMatchObject({
+      fits: true,
+      fits_worst: true,
+      lanes_full: 8,
+      kv_worst_gb: 12,
+      lane_full_gb: 1.5,
+      room_gb: 78.31,
+      total_gb: 33.69,
       context_tokens_fit: 8 * 1_048_576,
     });
     // 13 x 1M (78 GiB worst-case KV > 76.56 GiB room -> 12 full lanes fit)
