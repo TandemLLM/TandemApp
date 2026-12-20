@@ -547,13 +547,24 @@ _PLAN_CANCEL = re.compile(
     r"(?i)\b(?:forget|ignore|discard|cancel|scratch|drop|skip|never\s*mind)\s+"
     r"(?:(?:the|this|that|your|my|our)\s+)?plan\b"
 )
+_PLAN_HOLD = re.compile(
+    r"(?i)\b(?:"
+    r"(?:do\s+not|don'?t|never|stop)\s+(?:implement|build|execute|carry\s+out|start|begin|code|write|run|proceed|ship)\b"
+    r"|not\s+yet\b|not\s+ready(?:\s+to\s+(?:implement|build|code|start|execute))?\b"
+    r"|hold\s+off\b|hold\s+on\b"
+    r"|before\s+(?:building|coding|implementing|starting|writing|executing)\b"
+    r"|wait\b.{0,30}\bplan\b"
+    r")"
+)
 _PLAN_REVISE = re.compile(
     r"(?i)\b(?:"
-    r"before\s+(?:building|coding|implementing|starting|writing)\b"
-    r"|(?:revise|update|change|edit|adjust|modify|rethink|expand|refine|add\b.{0,40}\bto)\s+"
+    r"(?:revise|revising|update|updating|change|changing|edit|editing|adjust|adjusting|"
+    r"modify|modifying|rethink|rethinking|expand|expanding|refine|refining|review|reviewing|"
+    r"rework|reworking|improve|improving|flesh\s+out|fleshing\s+out|add\b.{0,40}\bto|"
+    r"remove\b.{0,40}\bfrom)\s+"
     r"(?:(?:the|this|that|your|my|our)\s+)?plan\b"
-    r"|wait\b.{0,30}\bplan\b"
-    r"|hold\s+on\b.{0,30}\bplan\b"
+    r"|(?:keep|continue|still)\s+(?:planning|refining|revising|reviewing|discussing|working\s+on\s+(?:(?:the|this|that|our)\s+)?plan)\b"
+    r"|plan\s+(?:needs|should|is\s+missing)\b"
     r")"
 )
 _PLAN_EXEC = re.compile(
@@ -563,7 +574,7 @@ _PLAN_EXEC = re.compile(
     r"|it|this|that|everything|all\s+of\s+it|the\s+above|step\s*\d+|phase\s*\d+)\b"
     r"|go\s+ahead\b|proceed\b|looks?\s+good\b|sounds?\s+good\b|lgtm\b|approved?\b"
     r"|let'?s\s+(?:go|do\s+it|build(?:\s+it)?|start|begin|implement|proceed)\b"
-    r"|continue(?:\s+(?:with|from|implementing|building|the))?\b"
+    r"|continue\s+(?:implementing|building|coding|executing|with\s+(?:the\s+)?(?:implementation|build|coding|step|phase)|from\s+(?:step|phase))\b"
     r"|start\s+(?:with\s+)?(?:step|phase)\s*\d+\b"
     r"|implement\s+step\s*\d+\b"
     r")"
@@ -577,7 +588,7 @@ _PLAN_REF = re.compile(
     r"(?:it|this|that|everything|all\s+of\s+it|the\s+above|step\s*\d+|phase\s*\d+)\b"
     r"|go\s+ahead\b|proceed\b|looks?\s+good\b|sounds?\s+good\b|lgtm\b|approved?\b"
     r"|let'?s\s+(?:go|do\s+it|build(?:\s+it)?|start|begin|implement|proceed)\b"
-    r"|continue(?:\s+(?:with|from|implementing|building|the))?\b"
+    r"|continue\s+(?:implementing|building|coding|executing|with\s+(?:the\s+)?(?:implementation|build|coding|step|phase)|from\s+(?:step|phase))\b"
     r"|start\s+(?:with\s+)?(?:step|phase)\s*\d+\b"
     r")"
 )
@@ -606,32 +617,74 @@ def strip_plan_rule(text: str) -> str:
     return (text or "").replace(PLAN_MODE_RULE, "").strip()
 
 
+def is_plan_revision(text: str) -> bool:
+    """Whether `text` revises, refines, or explicitly holds off on executing the prior plan."""
+    s = (text or "").strip()
+    if not s:
+        return False
+    user_part = s.split(_TODO_HEAD, 1)[0].strip()
+    if user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED):
+        return False
+    if _PLAN_CANCEL.search(user_part):
+        return False
+    return bool(_PLAN_REVISE.search(user_part) or _PLAN_HOLD.search(user_part))
+
+
 def is_plan_execution(text: str) -> bool:
     """Whether `text` is an unambiguous approval or instruction to execute/implement a plan
-    (not a cancellation, not a plan revision, and not a self-contained new request)."""
+    (not a cancellation, not a negation/hold-off, not a plan revision, and not a self-contained
+    new request)."""
     s = (text or "").strip()
     if not s:
         return False
     user_part = s.split(_TODO_HEAD, 1)[0].strip()
     if user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED):
         return True
-    if _PLAN_CANCEL.search(user_part) or _PLAN_REVISE.search(user_part):
+    if _PLAN_CANCEL.search(user_part) or _PLAN_HOLD.search(user_part) or _PLAN_REVISE.search(user_part):
         return False
     if _BARE_ACK.match(user_part):
         return True
     return len(user_part) <= 400 and bool(_PLAN_EXEC.search(user_part))
 
 
+def has_plan_execution_since_plan_mode(body: dict, sh: Shape) -> bool:
+    """Whether the conversation contains affirmative plan-execution evidence after the most
+    recent chatd `PLAN_MODE_RULE` turn, and the current user turn is not revising/holding the
+    plan. Used to guard cold tool-turn phase exclusion on server restarts."""
+    if is_plan_revision(sh.user_text):
+        return False
+    if is_plan_execution(sh.user_text):
+        return True
+    if sh.user_index is None:
+        return False
+    msgs = [m for m in (body.get("messages") or []) if isinstance(m, dict)]
+    last_plan_idx = -1
+    for i in range(sh.user_index):
+        if msgs[i].get("role") == "user" and PLAN_MODE_RULE in _text(msgs[i].get("content")):
+            last_plan_idx = i
+    if last_plan_idx < 0:
+        return False
+    for i in range(last_plan_idx + 1, sh.user_index + 1):
+        if msgs[i].get("role") != "user":
+            continue
+        raw = _text(msgs[i].get("content"))
+        if _is_tool_response(raw) or is_tool_media(msgs, i):
+            continue
+        if is_plan_execution(raw):
+            return True
+    return False
+
+
 def is_plan_followup(text: str) -> bool:
     """Whether `text` is a plan approval, continuation, or explicit reference to the prior plan
-    rather than a self-contained new user request or plan revision."""
+    rather than a self-contained new user request or plan revision/hold-off."""
     s = (text or "").strip()
     if not s:
         return False
     user_part = s.split(_TODO_HEAD, 1)[0].strip()
     if user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED):
         return True
-    if _PLAN_CANCEL.search(user_part) or _PLAN_REVISE.search(user_part):
+    if _PLAN_CANCEL.search(user_part) or _PLAN_HOLD.search(user_part) or _PLAN_REVISE.search(user_part):
         return False
     if _BARE_ACK.match(user_part):
         return True
@@ -657,9 +710,10 @@ def plan_context(body: dict, sh: Shape, max_chars: int = 2000) -> str:
     """Build classifier/package text when leaving a planning phase: recover the prior
     substantive task context (stripped of PLAN_MODE_RULE and without prepending bare plan
     approval text like "Carry out the approved plan." or "implement the plan" that biases
-    classifiers back toward `plan`). Any extra substantive follow-up detail is appended after
-    the recovered task. Returns the current user message unchanged when it is a self-contained
-    new request or plan revision."""
+    classifiers back toward `plan`). Preserves the original task ahead of any intermediate
+    plan-revision turns. Any extra substantive follow-up detail is appended after the recovered
+    task. Returns the current user message unchanged when it is a self-contained new request or
+    plan revision."""
     cur = (sh.user_text or "").strip()
     if not cur or sh.user_index is None or not is_plan_followup(cur):
         return cur
@@ -670,15 +724,20 @@ def plan_context(body: dict, sh: Shape, max_chars: int = 2000) -> str:
                    and not is_tool_media(msgs, i)]
     prior_parts: list[str] = []
     if prior_users:
-        # Walk backwards past any intermediate approval/continuation turns to locate the prior
-        # contiguous block of chatd plan-mode user turns (if present).
+        # Walk backwards past any intermediate approval/continuation or plan-revision turns to
+        # locate the prior contiguous block of chatd plan-mode user turns (if present).
         anchor = None
+        trailing_revs: list[str] = []
         for pos in range(len(prior_users) - 1, -1, -1):
             raw = _text(msgs[prior_users[pos]].get("content"))
             if PLAN_MODE_RULE in raw:
                 anchor = pos
                 break
-            if not is_plan_followup(strip_plan_rule(raw)):
+            cleaned = strip_plan_rule(raw)
+            if is_plan_revision(cleaned):
+                trailing_revs.append(cleaned)
+                continue
+            if not is_plan_followup(cleaned):
                 break
         if anchor is not None:
             block = []
@@ -689,13 +748,19 @@ def plan_context(body: dict, sh: Shape, max_chars: int = 2000) -> str:
                 cleaned = strip_plan_rule(raw)
                 if cleaned:
                     block.append(cleaned)
-            prior_parts = list(reversed(block))
+            prior_parts = list(reversed(block)) + list(reversed(trailing_revs))
         if not prior_parts:
+            # Non-chatd plan -> revise* -> implement: walk past revision turns so the original
+            # task prompt stays first and revisions follow in chronological order.
+            collected: list[str] = []
             for idx in reversed(prior_users):
                 cleaned = strip_plan_rule(_text(msgs[idx].get("content")))
-                if cleaned and not is_plan_followup(cleaned):
-                    prior_parts = [cleaned]
+                if not cleaned or is_plan_followup(cleaned):
+                    continue
+                collected.append(cleaned)
+                if not is_plan_revision(cleaned):
                     break
+            prior_parts = list(reversed(collected))
     prior = "\n\n".join(prior_parts).strip()
     if len(prior) < 120:
         asst = ""

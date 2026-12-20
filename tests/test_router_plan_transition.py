@@ -828,3 +828,104 @@ def test_plan_phase_exclusion_and_revision_distinction():
     assert p_rev.row["class_id"] == "plan", p_rev.row
     cls_entries_rev = [e for e in log if "three_d" in e["options"]]
     assert "plan" in cls_entries_rev[-1]["options"]
+
+
+def test_astra_signoff_negations_revisions_and_cold_restart_revision():
+    """Regressions for all three Astra 6.3 sign-off blockers:
+    1. Negated/hold-off and plan-refining messages never trigger `is_plan_execution`.
+    2. Non-chatd `plan -> revise -> implement` preserves the original task ahead of revisions and
+       isolates distinct tasks in the classifier cache.
+    3. Cold restart on a tool turn during a plan revision keeps `plan` selectable."""
+    # 1. Negations, hold-offs, and plan refinements must NOT be treated as execution
+    for non_exec in (
+        "Do not implement the plan yet",
+        "Don't build it yet, let's think more.",
+        "Continue refining the plan",
+        "Continue planning step 3",
+        "Not ready to implement, let's review the architecture.",
+        "Hold off on coding until we verify step 2.",
+        "Revise the plan to include automated tests.",
+        "Wait, also add audio to the plan before building.",
+    ):
+        assert signals.is_plan_execution(non_exec) is False, non_exec
+        assert signals.is_plan_revision(non_exec) is True, non_exec
+
+    # Still positive for genuine execution / approval phrases
+    for exec_msg in (
+        signals.PLAN_APPROVED,
+        "implement the plan",
+        "go ahead, build it",
+        "looks good, let's start",
+        "continue",
+        "continue implementing",
+        "continue building step 2",
+        "proceed",
+    ):
+        assert signals.is_plan_execution(exec_msg) is True, exec_msg
+
+    # Verify negated/refining turns keep `plan` in classifier options
+    cond_neg, log_neg = _conductor(class_conf=0.65)
+    for idx, msg in enumerate(("Do not implement the plan yet", "Continue refining the plan")):
+        sid = f"chat-neg-{idx}"
+        sess = cond_neg.router.session("c:" + sid)
+        sess.cls, sess.conf, sess.source = "plan", 0.90, "qwen"
+        msgs = [
+            {"role": "user", "content": "Please plan a 3D WebGL voxel island before coding."},
+            {"role": "assistant", "content": "1. Setup WebGL2\n2. Voxels"},
+            {"role": "user", "content": msg},
+        ]
+        cond_neg.plan({"model": "TandemLLM", "messages": msgs, "tools": TOOLS},
+                      {"x-session-id": sid}, client_kind="chat-app", chat=True, request_id=f"neg-{idx}")
+        cls_entries = [e for e in log_neg if "three_d" in e["options"]]
+        assert "plan" in cls_entries[-1]["options"], (msg, cls_entries[-1])
+
+    # 2. Non-chatd `plan -> revise -> implement` preserves original task + isolates cache
+    cond_rev, _ = _conductor(class_conf=0.65)
+    for sid, first_task, expected_cls in (
+        ("chat-rev-3d", "Please plan a 3D WebGL voxel island before coding.", "three_d"),
+        ("chat-rev-api", "Plan a Python FastAPI project with pytest before coding.", "code_edit"),
+    ):
+        sess = cond_rev.router.session("c:" + sid)
+        sess.cls, sess.conf, sess.source = "plan", 0.90, "qwen"
+        m_rev = [
+            {"role": "user", "content": first_task},
+            {"role": "assistant", "content": "1. Investigate.\n2. Implement."},
+            {"role": "user", "content": "Revise the plan to include automated tests."},
+        ]
+        p_rev = cond_rev.plan({"model": "TandemLLM", "messages": m_rev, "tools": TOOLS},
+                              {"x-session-id": sid}, client_kind="chat-app", chat=True,
+                              request_id=f"{sid}-rev")
+        assert p_rev.row["class_id"] == "plan", (sid, p_rev.row)
+        m_impl = m_rev + [
+            {"role": "assistant", "content": "Updated plan with automated tests."},
+            {"role": "user", "content": "implement the plan"},
+        ]
+        p_impl = cond_rev.plan({"model": "TandemLLM", "messages": m_impl, "tools": TOOLS},
+                               {"x-session-id": sid}, client_kind="chat-app", chat=True,
+                               request_id=f"{sid}-impl")
+        assert p_impl.row["class_id"] == expected_cls, (sid, p_impl.row)
+        assert first_task in p_impl.task_text, (sid, p_impl.task_text)
+        assert "Revise the plan to include automated tests." in p_impl.task_text
+        assert p_impl.task_text.index(first_task) < p_impl.task_text.index("Revise the plan")
+        assert not p_impl.row["stages"][0].get("cached", False), (sid, p_impl.row["stages"])
+
+    # 3. Cold restart on a tool turn during a plan revision (after historical PLAN_MODE_RULE)
+    # must NOT exclude `plan` from classifier options and must stay `plan`.
+    cold_rev, log_cold = _conductor(class_conf=0.65)
+    m_cold_rev_tool = [
+        {"role": "user",
+         "content": f"Build a 3D WebGL2 voxel archipelago.\n\n{signals.PLAN_MODE_RULE}"},
+        {"role": "assistant", "content": "1. Setup WebGL2\n2. Voxels"},
+        {"role": "user", "content": "Wait, also add audio to the plan before building."},
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "c1", "type": "function",
+             "function": {"name": "read_file", "arguments": '{"path":"README.md"}'}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "audio assets list"},
+    ]
+    p_cold_rev = cold_rev.plan({"model": "TandemLLM", "messages": m_cold_rev_tool, "tools": TOOLS},
+                               {"x-session-id": "chat-cold-rev-tool"},
+                               client_kind="chat-app", chat=True, request_id="crt1")
+    assert p_cold_rev.row["class_id"] == "plan", p_cold_rev.row
+    cls_entries_cold = [e for e in log_cold if "three_d" in e["options"]]
+    assert "plan" in cls_entries_cold[-1]["options"], cls_entries_cold[-1]
+    assert "wait, also add audio to the plan" in cls_entries_cold[-1]["text"].lower()

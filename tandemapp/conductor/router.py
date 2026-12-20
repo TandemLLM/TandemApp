@@ -1382,12 +1382,13 @@ class Router:
                                  else default), "fallback", "no_text"
         else:
             # When unambiguously executing/leaving a prior plan (approval button, short execution
-            # follow-up, or cold tool turn after plan mode), exclude PHASE_CLASSES (`plan`) from
-            # the classifier options so the model picks the actual implementation domain.
+            # follow-up, or cold tool turn with affirmative post-plan execution evidence), exclude
+            # PHASE_CLASSES (`plan`) from classifier options so the model picks the actual domain.
             exclude_phase = bool(
                 recover_plan and (
                     signals.is_plan_execution(sh.user_text)
-                    or (cold_tool_turn and sh.has_prior_plan_mode)
+                    or (cold_tool_turn and sh.has_prior_plan_mode
+                        and signals.has_plan_execution_since_plan_mode(body, sh))
                 )
             )
             options = {c: classes[c]["description"] for c in classes
