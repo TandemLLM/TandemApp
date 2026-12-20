@@ -59,6 +59,11 @@ COMPACTION_SHAPES = (
 # is the client's protocol, not a word that decides a class; the message's position (after a tool
 # result) and its parts (media, no text of its own) decide.
 TOOL_MEDIA_CAPTION = "Attached media from tool result:"
+# chatd's plan-mode turn marker and approval message (chatd/plans.py `PLAN_RULE`, `APPROVED`):
+# structural client protocol, like TOOL_MEDIA_CAPTION and COMPACTION_SHAPES above.
+PLAN_MODE_RULE = ("Plan mode is on: investigate with the read tools, change nothing, and answer with a "
+                  "numbered plan of concrete steps the user can approve. Do not carry it out yet.")
+PLAN_APPROVED = "Carry out the approved plan."
 _MEDIA_PARTS = ("image_url", "image", "file", "input_file", "input_image")
 # S1 (2026-10-02): a client's side request -- the title or summary call it sends to its small model,
 # beside the session's turns -- has no tools and opens its system message with the client's own
@@ -368,7 +373,8 @@ class Shape:
     __slots__ = ("tools", "n_messages", "has_system", "last_role", "tool_turn", "user_text",
                  "user_index", "user_hash", "images", "compaction", "results", "loaded_skills",
                  "system_text", "tool_names_called", "first_hash", "files", "call_files",
-                 "last_checker", "max_checks", "tool_media", "n_user", "fresh", "turn1_hash")
+                 "last_checker", "max_checks", "tool_media", "n_user", "fresh", "turn1_hash",
+                 "plan_mode", "prior_plan_mode", "has_prior_plan_mode")
 
     def __repr__(self):
         return (f"Shape(tools={self.tools}, last={self.last_role}, tool_turn={self.tool_turn}, "
@@ -526,7 +532,124 @@ def shape(body: dict, skill_names: tuple = (), client_kind: str | None = None) -
                           [(str(f.get("name")), str(f.get("arguments"))[:512]) for f in calls]))
         s.turn1_hash = hashlib.sha256(json.dumps(turn1, ensure_ascii=False, default=str)
                                       .encode()).hexdigest()[:16]
+    tandem = body.get("tandem")
+    t_plan = tandem.get("plan_mode") if isinstance(tandem, dict) else None
+    s.plan_mode = (t_plan is True) or (PLAN_MODE_RULE in s.user_text)
+    s.prior_plan_mode = (len(people) >= 2
+                         and PLAN_MODE_RULE in _text(msgs[people[-2]].get("content")))
+    s.has_prior_plan_mode = (len(people) >= 2 and any(
+        PLAN_MODE_RULE in _text(msgs[i].get("content")) for i in people[:-1]))
     return s
+
+
+_TODO_HEAD = "\n\nYour todo list (keep it current with todo_write):\n"
+_PLAN_CANCEL = re.compile(
+    r"(?i)\b(?:forget|ignore|discard|cancel|scratch|drop|skip|never\s*mind)\s+"
+    r"(?:(?:the|this|that|your|my|our)\s+)?plan\b"
+)
+_PLAN_REF = re.compile(
+    r"(?i)\b(?:"
+    r"(?:the|this|that|your|my|our|approved|above)\s+plan\b"
+    r"|plan\s+above\b"
+    r"|from\s+above\b|as\s+(?:planned|described|outlined|above)\b"
+    r"|(?:implement|build|execute|carry\s+out|follow|start|begin|run|do|make|ship|code)\s+"
+    r"(?:it|this|that|everything|all\s+of\s+it|the\s+above|step\s*\d+|phase\s*\d+)\b"
+    r"|go\s+ahead\b|proceed\b|looks?\s+good\b|sounds?\s+good\b|lgtm\b|approved?\b"
+    r"|let'?s\s+(?:go|do\s+it|build(?:\s+it)?|start|begin|implement|proceed)\b"
+    r"|continue(?:\s+(?:with|from|implementing|building|the))?\b"
+    r"|start\s+(?:with\s+)?(?:step|phase)\s*\d+\b"
+    r")"
+)
+_BARE_ACK = re.compile(
+    r"(?i)^\s*(?:yes|yep|yeah|ok(?:ay)?|sure|great|perfect|awesome|nice|cool|fine|agreed|"
+    r"do\s+it|build\s+it|implement(?:\s+it)?|start(?:\s+now)?|begin|continue|proceed|go|"
+    r"ship\s+it|make\s+it|code\s+it|run\s+it)[!.,\s]*$"
+)
+
+
+def strip_plan_rule(text: str) -> str:
+    """Remove chatd's injected plan-mode rule from a user message's text."""
+    return (text or "").replace(PLAN_MODE_RULE, "").strip()
+
+
+def is_plan_followup(text: str) -> bool:
+    """Whether `text` is a plan approval, continuation, or explicit reference to the prior plan
+    rather than a self-contained new user request."""
+    s = (text or "").strip()
+    if not s:
+        return False
+    user_part = s.split(_TODO_HEAD, 1)[0].strip()
+    if user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED):
+        return True
+    if _PLAN_CANCEL.search(user_part):
+        return False
+    if _BARE_ACK.match(user_part):
+        return True
+    return len(user_part) <= 400 and bool(_PLAN_REF.search(user_part))
+
+
+def plan_context(body: dict, sh: Shape, max_chars: int = 2000) -> str:
+    """Build classifier/package text when leaving a planning phase: combine a plan approval or
+    short follow-up (e.g. "implement the plan" or "Carry out the approved plan.") with the prior
+    substantive task context (stripped of PLAN_MODE_RULE so it no longer biases back to `plan`).
+    Returns the current user message unchanged when it is a self-contained new request."""
+    cur = (sh.user_text or "").strip()
+    if not cur or sh.user_index is None or not is_plan_followup(cur):
+        return cur
+    msgs = [m for m in (body.get("messages") or []) if isinstance(m, dict)]
+    prior_users = [i for i in range(sh.user_index)
+                   if msgs[i].get("role") == "user"
+                   and not _is_tool_response(_text(msgs[i].get("content")))
+                   and not is_tool_media(msgs, i)]
+    prior_parts: list[str] = []
+    if prior_users:
+        # Walk backwards past any intermediate approval/continuation turns to locate the prior
+        # contiguous block of chatd plan-mode user turns (if present).
+        anchor = None
+        for pos in range(len(prior_users) - 1, -1, -1):
+            raw = _text(msgs[prior_users[pos]].get("content"))
+            if PLAN_MODE_RULE in raw:
+                anchor = pos
+                break
+            if not is_plan_followup(strip_plan_rule(raw)):
+                break
+        if anchor is not None:
+            block = []
+            for pos in range(anchor, -1, -1):
+                raw = _text(msgs[prior_users[pos]].get("content"))
+                if PLAN_MODE_RULE not in raw:
+                    break
+                cleaned = strip_plan_rule(raw)
+                if cleaned:
+                    block.append(cleaned)
+            prior_parts = list(reversed(block))
+        if not prior_parts:
+            for idx in reversed(prior_users):
+                cleaned = strip_plan_rule(_text(msgs[idx].get("content")))
+                if cleaned and not is_plan_followup(cleaned):
+                    prior_parts = [cleaned]
+                    break
+    prior = "\n\n".join(prior_parts).strip()
+    if len(prior) < 120:
+        asst = ""
+        for idx in range(sh.user_index - 1, -1, -1):
+            if msgs[idx].get("role") == "assistant":
+                t = _text(msgs[idx].get("content")).strip()
+                if t:
+                    asst = t
+                    break
+        if asst:
+            prior = f"{prior}\n\n{asst}".strip() if prior else asst
+    if not prior:
+        return cur
+    header = "\n\nPrior request:\n"
+    if len(cur) + len(header) + len(prior) <= max_chars:
+        return cur + header + prior
+    cur_cap = min(len(cur), max(200, max_chars // 3))
+    cur_part = cur if len(cur) <= cur_cap else digest(cur, cur_cap)
+    rem = max(200, max_chars - len(cur_part) - len(header))
+    prior_part = digest(prior, rem)
+    return cur_part + header + prior_part
 
 
 def skills_named(system_text: str, skill_names) -> list[str]:

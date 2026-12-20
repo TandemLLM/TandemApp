@@ -505,10 +505,12 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
 
     def _messages(self, cid: str) -> dict[str, dict]:
         out = {}
-        for r in self.store.all("SELECT m.*, r.permission_mode FROM messages m LEFT JOIN runs r "
+        for r in self.store.all("SELECT m.*, r.permission_mode, r.ended AS run_ended "
+                                "FROM messages m LEFT JOIN runs r "
                                 "ON r.id = m.run_id WHERE m.conversation_id = ? ORDER BY m.id",
                                 (cid,)):
             out[r["id"]] = {"id": r["id"], "role": r["role"], "created": r["created"],
+                            "ended": r["run_ended"],
                             "parent_id": r["parent_id"], "run_id": r["run_id"],
                             "permission_mode": r["permission_mode"],
                             "status": r["status"], "parts": json.loads(r["parts"]),
@@ -1085,6 +1087,7 @@ class Service(AgentMixin, PanesMixin, PreviewMixin, TerminalsMixin, SkillsMixin,
                 return
             part = conv.live["parts"][run.open_index]
             part["done"] = True
+            part["ended_at"] = iso(now_ms())
             if tokens is not None:
                 part["tokens"] = tokens
             tok = part.get("tokens")

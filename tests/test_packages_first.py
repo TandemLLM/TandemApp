@@ -37,7 +37,7 @@ KNOWN_CHECKS = {
     "fps_baseline_held", "seed_stable", "todo_file",
     "file_exists", "length_range", "loudness_range", "true_peak", "no_black_second", "sources_named",
     "schematic_labelled", "narration_present", "no_number_scenes",
-    "tool_args_typed", "no_think_tags", "one_answer", "file_lines_max_200", "plain_final_answer",
+    "tool_args_typed", "no_think_tags", "one_answer", "complete_file_writes", "plain_final_answer",
     "render_called", "renders_max_3", "audio_probe_called", "fix_after_error", "allowlist_only",
     "json_only", "all_items_scored", "scores_in_range", "stable_twice", "expected_band"}
 

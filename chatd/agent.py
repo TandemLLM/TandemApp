@@ -641,6 +641,11 @@ class AgentMixin:
                 self._finish_call(run, part, Result("Stopped: the same call three times in a row.",
                                                     is_error=True))
                 continue
+            try:
+                tools_mod.validate_args(tool, args)
+            except ToolError as exc:
+                self._finish_call(run, part, Result(str(exc), is_error=True))
+                continue
             jobs.append((part, tool, args))
         run.result_cap = self._result_cap(run, info, len(jobs))
         i = 0
@@ -912,7 +917,7 @@ class AgentMixin:
             live = conv.live
             if live is not None and live["parts"]:
                 # with its id: a compaction inside the run names its steps by it
-                path.append({"id": run.message_id, "role": "assistant",
+                path.append({"id": run.message_id, "role": "assistant", "status": "streaming",
                              "parts": [dict(p) for p in live["parts"]
                                                              if p.get("step", 1) < run.step or
                                                              run.continue_final]})

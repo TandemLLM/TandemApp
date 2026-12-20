@@ -383,13 +383,15 @@ def attach(router, plan, body, router_doc, prof, packages, roles, sh, sess, cls,
         exts = ",".join(dict.fromkeys(e for e in (signals.ext_of(f) for f in sh.files[-8:]) if e))
         line = "; ".join(o["why"][:3]) + (f" files={exts}" if exts else "")
     elif not sh.tool_turn and sh.user_text.strip():
-        trigger, key, line = "message", ("library", "message", cls, sh.user_hash), None
+        task_hash = getattr(plan, "task_hash", None) or sh.user_hash
+        trigger, key, line = "message", ("library", "message", cls, task_hash), None
     else:
         return
     v, _ = router.store.peek("packages")
     t0 = time.perf_counter()
     router.index.ensure(v, packages, cfg)
-    query = signals.digest(sh.user_text or "", int(cfg["digest_chars"]), line)
+    task_text = getattr(plan, "task_text", None) or sh.user_text or ""
+    query = signals.digest(task_text, int(cfg["digest_chars"]), line)
     # FX6: a package this turn's note already carries (a class's core skill) is not picked again
     live = _live_names(sess) | set(sh.loaded_skills) | {
         p["name"] for p in ((plan.block or {}).get("parts") or ()) if p.get("kind") == "package"}
@@ -429,13 +431,13 @@ def attach(router, plan, body, router_doc, prof, packages, roles, sh, sess, cls,
         if want == "idle":
             from tandemapp.conductor.router import _about
             plan.deferred.append(_deferred_job(
-                router, hits, sh.user_text or "", line, cfg, router_doc, roles,
+                router, hits, task_text, line, cfg, router_doc, roles,
                 _about(cls, {c["id"]: c for c in router_doc["classes"]}), sess, key, row, info,
                 trigger))
         return
     else:
         from tandemapp.conductor.router import _about
-        picks, how, asked = _ask(router, plan, hits, sh.user_text or "", line, cfg, router_doc,
+        picks, how, asked = _ask(router, plan, hits, task_text, line, cfg, router_doc,
                                  roles, _about(cls, {c["id"]: c for c in router_doc["classes"]}))
         info["stages"] = asked
         if how not in ("no_answer", "locked", "fail_open") and not dry:

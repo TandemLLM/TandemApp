@@ -72,6 +72,10 @@ CLIENT_WORDS = ("ceiling", "ignore", "wins")
 # 4-gram is ordinary code: indentation, `", "`, a sprite's pixel row), the server's own default
 # stays (server/app.py)
 CODE_CLASSES = ("code_edit", "debug", "design_ui", "drawing", "three_d")
+# Planning is an execution phase rather than a sticky task domain: once a session exits plan mode
+# (e.g. the user approves or says "implement the plan"), `plan` must not block switching into the
+# actual work domain (`three_d`, `code_edit`, `design_ui`, etc.) via `stickiness.switch`.
+PHASE_CLASSES = ("plan",)
 # SRV-189 (the UT2 self-test, 2026-10-06): "Write a detailed 700-word essay about the history of
 # tides" went to code_edit at 0.5708 (chat 0.29, writing 0.10 behind it) in an Open WebUI agent
 # chat: the coding package, xhigh, 8.3 s of prefill. A code class below `accept` for a request that

@@ -260,13 +260,15 @@ class Injection:
 
 
 class Session:
-    __slots__ = ("key", "cls", "conf", "source", "since", "turns", "user_hash", "last_row",
-                 "notes", "history", "package_pick", "lock", "compacted", "size_tier",
-                 "prompt_first", "prompt_last", "evidence", "acts", "cwd", "guess")
+    __slots__ = ("key", "cls", "conf", "source", "since", "turns", "user_hash", "raw_user_hash",
+                 "task_text", "first_hash", "last_row", "notes", "history", "package_pick",
+                 "lock", "compacted", "size_tier", "prompt_first", "prompt_last", "evidence",
+                 "acts", "cwd", "guess")
 
     def __init__(self, key):
         self.key = key
         self.cls = self.conf = self.source = self.user_hash = self.last_row = None
+        self.raw_user_hash = self.task_text = self.first_hash = None
         # SRV-763: why the session's class is a guess (`FAIL_OPEN`): `busy`, the server could not
         # answer in time; `below`, the profile's undecided class for answers below the bar; None
         # once an answer or a rule decided it
@@ -283,6 +285,16 @@ class Session:
         self.evidence: outcomes.Evidence | None = None   # J1: the snapshots' state
         self.acts: collections.deque = collections.deque(maxlen=64)  # J1: the notes' times
         self.cwd: tuple | None = None      # FX5: (path, note key) of the last working-directory note
+
+
+def _task_hash(sh: signals.Shape, text: str) -> str | None:
+    """Hash of the resolved task text at `sh.user_index`: equals `sh.user_hash` when unmodified,
+    and varies when a recovered prior task (e.g. an edited/branched plan prompt) changes."""
+    if sh.user_index is None:
+        return None
+    if text == sh.user_text:
+        return sh.user_hash
+    return hashlib.sha256(f"{sh.user_index}\x00{text}".encode()).hexdigest()[:24]
 
 
 def _class_holds(held, cands) -> bool:
@@ -449,6 +461,11 @@ class Plan:
         # shadow questions asked after the turn (app/tandemapp/conductor/deferred.py), each a job
         self.sticky = "message"
         self.deferred: list[dict] = []
+        # Resolved task text/hash for class/package/library routing (differs from sh.user_text
+        # when leaving a planning phase and recovering the prior task context).
+        self.task_text: str | None = None
+        self.task_hash: str | None = None
+        self.branched = False
         self.t0 = time.perf_counter()
 
     # ---------------------------------------------------------------- what app.py calls
@@ -1242,21 +1259,82 @@ class Router:
                                                  sh.compaction)
         digest_scope = settings["journal"]["digest"]
         keep_text = digest_scope == "all" or (digest_scope == "tools" and sh.tools)
+        with sess.lock:
+            prev_cls = sess.cls
+            prev_conf = sess.conf
+            prev_compacted = sess.compacted
+            prev_user_hash = sess.user_hash
+            prev_raw_user_hash = sess.raw_user_hash
+            prev_task_text = sess.task_text
+            prev_first_hash = sess.first_hash
+        # Planning is a phase rather than a sticky task domain: once a non-plan-mode user turn
+        # follows a `plan` session (or a chatd plan-mode turn), recover the prior task context
+        # (with PLAN_MODE_RULE stripped) and do not let `plan` block switching via stickiness.
+        # On a cold/restarted session mid-implementation (`sh.tool_turn` with no `prev_cls`),
+        # also recover prior plan context so a restart does not drop back to `plan`.
+        cold_tool_turn = sh.tool_turn and prev_cls not in classes
+        same_raw_recovered = (
+            not sh.tool_turn and sh.user_hash is not None
+            and sh.user_hash == prev_raw_user_hash
+            and prev_user_hash is not None and prev_user_hash != prev_raw_user_hash
+        )
+        leaving_plan = prev_cls in schema.PHASE_CLASSES and not sh.plan_mode
+        recover_plan = (
+            (leaving_plan or sh.prior_plan_mode
+             or (cold_tool_turn and sh.has_prior_plan_mode)
+             or same_raw_recovered)
+            and not sh.plan_mode
+            and not sh.compaction
+        )
+        digest_chars = int(router["classifier"].get("digest_chars", 2000))
+        if recover_plan and sh.user_text.strip():
+            classify_text = signals.plan_context(body, sh, digest_chars)
+        elif (sh.tool_turn and prev_cls in classes
+              and sh.user_hash is not None and sh.user_hash == prev_raw_user_hash
+              and prev_task_text is not None):
+            # Warm tool turn of a recovered plan-transition user turn: keep the step-1 resolved
+            # task text/hash so package_pick and libsearch keys stay aligned across tool rounds.
+            classify_text = prev_task_text
+        else:
+            classify_text = sh.user_text
+        task_hash = _task_hash(sh, classify_text)
+        # Detect a branched/edited prior task prompt reusing the same approval turn (either at
+        # the same `user_index` or with a changed opening head not caused by compaction).
+        root_branched = (
+            prev_first_hash is not None and sh.first_hash is not None
+            and sh.first_hash != prev_first_hash and not prev_compacted
+            and "Summary of the earlier part" not in sh.system_text
+        )
+        branched_plan = (
+            recover_plan and not sh.tool_turn
+            and prev_user_hash is not None and task_hash is not None
+            and task_hash != prev_user_hash
+            and (sh.user_hash == prev_raw_user_hash or root_branched)
+        )
+        if branched_plan:
+            leaving_plan = True
+        plan.task_text = classify_text
+        plan.task_hash = task_hash
+        plan.branched = branched_plan
         # SRV-153: the context line, from the session as it stood before this turn
         line = None
         if router["classifier"].get("context_line") and sh.user_text.strip() and \
                 not sh.compaction:
             facts = signals.line_facts(sh)
-            with sess.lock:
-                line = signals.context_line(sess.cls, sess.conf, facts["tools"], facts["exts"],
-                                            facts["checker"], sess.compacted)
+            line = signals.context_line(None if leaving_plan else prev_cls,
+                                        None if leaving_plan else prev_conf,
+                                        facts["tools"], facts["exts"],
+                                        facts["checker"], prev_compacted)
         row = {"request_id": request_id, "session_key": sess.key, "client_kind": client_kind,
                "model": body.get("model"), "profile": res.profile,
                "profile_version": res.version, "router_version": router_v, "mode": res.mode,
                "decisions": dict(dec), "stages": [], "shadow": None, "injected": [],
                "replayed": None, "acted": 0, "changed": 0, "extra": {},
-               "digest": signals.digest(sh.user_text, int(router["classifier"]["digest_chars"]),
-                                        line) if keep_text and sh.user_text else None}
+               "digest": signals.digest(classify_text, digest_chars,
+                                        line) if keep_text and classify_text else None}
+        if recover_plan and (not sh.tool_turn or cold_tool_turn) and classify_text != sh.user_text:
+            row["extra"]["plan_transition"] = {"from": prev_cls,
+                                               "prior_plan_mode": bool(sh.prior_plan_mode)}
         if line:
             row["extra"]["context_line"] = line
         if res.source == "tools":
@@ -1280,13 +1358,15 @@ class Router:
             cls, source = default, "profile"
         elif sh.compaction and structural["compaction"] in classes:
             cls, conf, source = structural["compaction"], 1.0, "structural"
-        elif sh.tool_turn and sess.cls in classes and structural["tool_turn"] == "keep":
+        elif sh.tool_turn and sess.cls in classes and structural["tool_turn"] == "keep" \
+                and not leaving_plan:
             # SRV-161: a tool's media in a user message is a tool turn too, journaled as such
             cls, conf, source = sess.cls, sess.conf, "sticky"
             kept = "tool_media" if sh.tool_media else None
-        elif sh.user_hash is not None and sh.user_hash == sess.user_hash and sess.cls in classes:
+        elif task_hash is not None and task_hash == sess.user_hash and sess.cls in classes \
+                and not leaving_plan:
             cls, conf, source = sess.cls, sess.conf, "sticky"
-        elif sess.compacted and sess.cls in classes:
+        elif sess.compacted and sess.cls in classes and not leaving_plan:
             # The first user message after a compaction ("continue", opencode's own
             # "Continue if you have next steps ...") goes on with the work the compaction carried
             # over: the session's class, not a new one read from those few words (2026-10-03, ~/rrr6:
@@ -1297,8 +1377,8 @@ class Router:
             with sess.lock:
                 sess.compacted = False
         elif not sh.user_text.strip():
-            cls, source, kept = (sess.cls if sess.cls in classes else default), "fallback", \
-                "no_text"
+            cls, source, kept = (sess.cls if sess.cls in classes and not leaving_plan
+                                 else default), "fallback", "no_text"
         else:
             options = {c: classes[c]["description"] for c in classes}
             with sess.lock:
@@ -1311,13 +1391,14 @@ class Router:
                 # turn's own prefill (`decide_in_context`); the rest of the plan waits for it
                 row["extra"]["context_stage"] = due
                 plan.context = {"t0": t0, "options": options, "due": due,
+                                "leaving_plan": leaving_plan,
                                 "args": (body, router, prof, packages, roles, sh, sess, classes,
                                          default, dec, dry)}
                 return plan
             # the deciders document says which model answers; a change there re-asks, and so
             # does another context line
             ck = (router_v, self.store.peek("deciders")[0],
-                  hashlib.sha256(sh.user_text.encode()).hexdigest(), line, self.cache_scope())
+                  hashlib.sha256(classify_text.encode()).hexdigest(), line, self.cache_scope())
             if self.providers is not None:
                 # SRV-851: a provider's answers (and each A/B arm's) are kept apart from the
                 # built-in's; without a provider for the question the key is as before
@@ -1329,12 +1410,14 @@ class Router:
                 ans, stages = hit
                 stages = [dict(s, cached=True) for s in stages]
             else:
-                ans, stages = self.cascade(sh.user_text, options, router, roles, line=line)
+                ans, stages = self.cascade(classify_text, options, router, roles, line=line)
                 if ans is not None or all(s.get("error") is None for s in stages):
                     self._remember(ck, (ans, stages))
-            cls, conf, source, kept = self._pick(ans, stages, router, sess, classes, default)
+            cls, conf, source, kept = self._pick(ans, stages, router, sess, classes, default,
+                                                 leaving_plan=leaving_plan)
         return self._conclude(plan, t0, cls, conf, source, kept, stages, body, router, prof,
-                              packages, roles, sh, sess, classes, default, dec, dry)
+                              packages, roles, sh, sess, classes, default, dec, dry,
+                              leaving_plan=leaving_plan)
 
     def _side(self, plan, body, headers, sh, shape, router_v, client_kind, request_id,
               dry, cap: str | None = None) -> Plan:
@@ -1434,6 +1517,7 @@ class Router:
             return
         plan.locked = True
         body, router, prof, packages, roles, sh, sess, classes, default, dec, dry = ctx["args"]
+        leaving_plan = bool(ctx.get("leaving_plan"))
         cs = schema.context_stage(router)
         t0 = time.perf_counter()
         stages = []
@@ -1443,16 +1527,20 @@ class Router:
             except ConnectionError as exc:
                 pd = {"stage": "probe", "label": None, "confidence": 0.0, "probs": {}, "ms": 0.0,
                       "error": "probe_client_gone", "model": None, "reason": ctx["due"]["due"]}
-                cls, conf, source, kept = self._pick(None, [pd], router, sess, classes, default)
+                cls, conf, source, kept = self._pick(None, [pd], router, sess, classes, default,
+                                                     leaving_plan=leaving_plan)
                 self._conclude(plan, t0, cls, conf, source, kept, [pd], body, router, prof,
-                               packages, roles, sh, sess, classes, default, dec, dry)
+                               packages, roles, sh, sess, classes, default, dec, dry,
+                               leaving_plan=leaving_plan)
                 raise exc
             stages.append(pd)
             if pd["error"] is None and not pd.get("below") and pd["label"] in classes:
                 ans = Answer("probe", pd["label"], pd["confidence"], pd["probs"])
-                cls, conf, source, kept = self._pick(ans, stages, router, sess, classes, default)
+                cls, conf, source, kept = self._pick(ans, stages, router, sess, classes, default,
+                                                     leaving_plan=leaving_plan)
                 self._conclude(plan, t0, cls, conf, source, kept, stages, body, router, prof,
-                               packages, roles, sh, sess, classes, default, dec, dry)
+                               packages, roles, sh, sess, classes, default, dec, dry,
+                               leaving_plan=leaving_plan)
                 return
         tq = time.perf_counter()
         stage = {"stage": "qwen_context", "label": None, "confidence": 0.0, "probs": {},
@@ -1485,9 +1573,10 @@ class Router:
                       flush=True)
         stage["ms"] = round((time.perf_counter() - tq) * 1e3, 2)
         stages.append(stage)
-        cls, conf, source, kept = self._pick(ans, stages, router, sess, classes, default)
+        cls, conf, source, kept = self._pick(ans, stages, router, sess, classes, default,
+                                             leaving_plan=leaving_plan)
         self._conclude(plan, t0, cls, conf, source, kept, stages, body, router, prof, packages,
-                       roles, sh, sess, classes, default, dec, dry)
+                       roles, sh, sess, classes, default, dec, dry, leaving_plan=leaving_plan)
         if gone is not None:
             raise gone
 
@@ -1498,29 +1587,38 @@ class Router:
         if ctx is None:
             return
         body, router, prof, packages, roles, sh, sess, classes, default, dec, dry = ctx["args"]
+        leaving_plan = bool(ctx.get("leaving_plan"))
         stages = [{"stage": "qwen_context", "label": None, "confidence": 0.0, "probs": {},
                    "ms": 0.0, "error": f"qwen_context_{why}", "model": None,
                    "reason": ctx["due"]["due"]}]
-        cls, conf, source, kept = self._pick(None, stages, router, sess, classes, default)
+        cls, conf, source, kept = self._pick(None, stages, router, sess, classes, default,
+                                             leaving_plan=leaving_plan)
         self._conclude(plan, time.perf_counter(), cls, conf, source, kept, stages, body, router,
-                       prof, packages, roles, sh, sess, classes, default, dec, dry)
+                       prof, packages, roles, sh, sess, classes, default, dec, dry,
+                       leaving_plan=leaving_plan)
 
-    def _pick(self, ans, stages, router, sess, classes, default) -> tuple:
+    def _pick(self, ans, stages, router, sess, classes, default, *,
+              leaving_plan: bool = False) -> tuple:
         """The class from the accepted answer (or none): the session's when nobody was sure or
-        the answer is below the switch, else the answer's."""
+        the answer is below the switch, else the answer's. When `leaving_plan` is True (the
+        session was in a planning phase and this turn is not in plan mode), the previous `plan`
+        class never blocks switching into the task's actual domain."""
         if ans is None:
-            below = self._below_build(stages, router, sess, classes)
+            below = self._below_build(stages, router, sess, classes, leaving_plan=leaving_plan)
             if below is not None:
                 return below
             failed = bool(stages) and all(s.get("error") for s in stages)
             # SRV-763: to answers below the bar a session whose class is a guess is new: the
-            # default class here, then `_conclude`'s undecided class unless the top class builds
-            keep = sess.cls in classes and (failed or not self._guessed(sess))
+            # default class here, then `_conclude`'s undecided class unless the top class builds.
+            # When leaving a planning phase (`leaving_plan`), never retain a PHASE_CLASSES session
+            # on fallback/fail_open — fall back to `default` (e.g. `code_edit`) instead.
+            keep = (sess.cls in classes and not leaving_plan
+                    and (failed or not self._guessed(sess)))
             return (sess.cls if keep else default), None, "fallback", (
                 "fail_open" if failed else "no_answer")
         if sess.cls in classes and sess.cls != ans.label and \
                 ans.confidence < float(router["stickiness"]["switch"]) and \
-                not self._guessed(sess):
+                not self._guessed(sess) and not leaving_plan:
             # SRV-763: the undecided class was no answer; the first one replaces it
             return sess.cls, sess.conf, "sticky", "below_switch"
         return ans.label, ans.confidence, ans.stage, None
@@ -1552,7 +1650,7 @@ class Router:
         return top
 
     @staticmethod
-    def _below_build(stages, router, sess, classes):
+    def _below_build(stages, router, sess, classes, *, leaving_plan: bool = False):
         """A session's first classified message whose answer stayed under the accept bar
         (`classifier.below_accept`, mode `build`): the top class when it builds something (its
         policy names `files-care`: code, a page, a scene, a drawing) and leads the second by at
@@ -1564,7 +1662,7 @@ class Router:
         rule = (router["classifier"].get("below_accept") or {})
         # SRV-763: a session whose class is the undecided class's guess has no classified message
         if rule.get("mode", "default") != "build" or \
-                (sess.cls in classes and not Router._guessed(sess)):
+                (sess.cls in classes and not Router._guessed(sess) and not leaving_plan):
             return None
         st = next((s for s in reversed(stages) if s.get("probs") and not s.get("error")), None)
         if st is None:
@@ -1584,7 +1682,8 @@ class Router:
         return cls, p, st.get("stage") or "qwen", "below_build"
 
     def _conclude(self, plan, t0, cls, conf, source, kept, stages, body, router, prof, packages,
-                  roles, sh, sess, classes, default, dec, dry) -> Plan:
+                  roles, sh, sess, classes, default, dec, dry, *,
+                  leaving_plan: bool = False) -> Plan:
         """The class is known: the session follows it, and the policy, the effort, the note and
         the journal row come from it."""
         row = plan.row
@@ -1601,7 +1700,7 @@ class Router:
             # default class's whole policy and stickiness (opencode, hermes, overnight)
             plan.fail_open = load
             with sess.lock:
-                new = sess.cls not in classes or self._guessed(sess)
+                new = sess.cls not in classes or self._guessed(sess) or leaving_plan
             und = prof.get("undecided_class")
             if new and und in classes:
                 renew = True
@@ -1610,6 +1709,11 @@ class Router:
                     # below the bar and its top class builds (a second build class close behind,
                     # `_below_build`'s margin): the default class and its files-care, as before
                     row["extra"]["undecided_builds"] = {"top": top, "kept": cls}
+                elif load and leaving_plan:
+                    # Exiting a planning phase while the classifier is busy/timed out: keep
+                    # `default` (e.g. `code_edit`) rather than downgrading to `undecided_class`
+                    # (`chat`) or staying trapped in `plan`, while marking `sess.guess = "busy"`.
+                    took = "busy"
                 else:
                     took = "busy" if load else "below"
                     if und != cls:
@@ -1631,7 +1735,7 @@ class Router:
                 sess.compacted = True
             follow = dec["classify"] != "off" and model_source != "structural"
             # FX6: the reading line goes in on the turn a class starts, not on every later one
-            plan.class_new = model_cls != sess.cls
+            plan.class_new = model_cls != sess.cls or bool(getattr(plan, "branched", False))
             old_cls, was_guess = sess.cls, sess.guess
             if follow and model_cls != sess.cls:
                 sess.history.append({"at": time.time(), "from": sess.cls, "to": model_cls,
@@ -1648,8 +1752,13 @@ class Router:
                         sess.guess = "below"
                 elif model_source != "sticky":
                     sess.guess = None
-            if sh.user_hash is not None:
-                sess.user_hash = sh.user_hash
+            task_hash = plan.task_hash if plan.task_hash is not None else sh.user_hash
+            if task_hash is not None:
+                sess.user_hash = task_hash
+                sess.raw_user_hash = sh.user_hash
+                sess.task_text = plan.task_text
+            if sh.first_hash is not None and not sh.compaction:
+                sess.first_hash = sh.first_hash
             plan.lean = (FAIL_OPEN == "general" and conf is None and sess.guess == "busy"
                          and source in ("fallback", "sticky"))
             now_guess = sess.guess
@@ -2005,7 +2114,8 @@ class Router:
             elif len(cands) == 1:
                 chosen, how = cands[0], "only_candidate"
             else:
-                pk = (cls, sh.user_hash)
+                task_hash = plan.task_hash if plan.task_hash is not None else sh.user_hash
+                pk = (cls, task_hash)
                 hit = sess.package_pick.get(pk)
                 # FX15: a follow-up in the class the session stays in keeps the package the
                 # question picked for that class; the class question decides a new kind of
@@ -2028,8 +2138,10 @@ class Router:
                     opts = {p: packages["packages"][p]["description"] for p in cands
                             if p in packages["packages"]}
                     opts[NONE_OPTION] = "None of these fits the request."
+                    pkg_text = (plan.task_text if getattr(plan, "task_text", None) is not None
+                                else (sh.user_text or ""))
                     ans, st = self.cascade(
-                        sh.user_text or "", opts, router, roles,
+                        pkg_text, opts, router, roles,
                         question=router["classifier"]["package_question"],
                         accept=float(router["classifier"]["package_accept"]), qid="packages",
                         about=_about(cls, classes))
@@ -2137,7 +2249,8 @@ class Router:
         if got is None:
             return False
         want, tools = got
-        key = ("kept", cls, sh.user_hash, name)
+        task_hash = plan.task_hash if plan.task_hash is not None else sh.user_hash
+        key = ("kept", cls, task_hash, name)
         rec = sess.package_pick.get(key)
         if rec is None:
             rec = self._keep_out_question(body, router, roles, sh, want, tools, row)

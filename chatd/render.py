@@ -12,7 +12,10 @@ same bytes across calls and across a restart (a fresh store read).
                     it, one line with its workspace path for one over the budget, chatd/attach.py,
                     one line saying why for one not saved under uploads/;
                     images as `image_url` parts when the model reads images), assistant text with
-                    its reasoning as `reasoning_content` (the engine's template decides what to keep);
+                    its reasoning as `reasoning_content` (append-only between compactions so the
+                    resident prefix cache stays intact; mid-run per-step stripping would bust the
+                    cache on every step, so earlier reasoning leaves only at a compaction boundary
+                    `fold_before` or when `keep_reasoning_from` drops it on window overflow);
                     notices (role `system` in the tree) are the UI's and are left out
     tool images     in the tool message that returned them, append-only between fold points:
                     all while they fit the image cap; the one that would pass it turns the kept
@@ -40,6 +43,7 @@ import json
 import re
 
 from chatd import attach
+from chatd.ids import iso
 
 SESSION_PREFIX = "chat-"
 
@@ -413,8 +417,19 @@ def _assistant(m: dict, vision: bool, blob=None, keep_reasoning: bool = True,
     out: list[dict] = []
     for group in steps([p for p in m.get("parts") or [] if int(p.get("step") or 1) >= from_step]):
         text = text_of(group)
-        thinking = text_of(group, "thinking") if keep_reasoning else ""
         calls = [p for p in group if p.get("type") == "tool_call"]
+        thinks = [p for p in group if p.get("type") == "thinking"]
+        # At a compaction boundary (`fold_before`), drop reasoning from steps that already
+        # finished at or before the compaction alongside stubbed reads / folded file arguments.
+        # Steps after `fold_before` stay append-only so the resident prefix cache holds.
+        call_ends = [_iso_of(c.get("ended_at")) for c in calls]
+        think_ends = [_iso_of(t.get("ended_at")) for t in thinks]
+        step_pre_compact = fold_before is not None and (
+            (bool(calls) and all(ts is not None and ts <= fold_before for ts in call_ends))
+            or (not calls and bool(thinks)
+                and all(ts is not None and ts <= fold_before for ts in think_ends))
+        )
+        thinking = text_of(group, "thinking") if (keep_reasoning and not step_pre_compact) else ""
         if not text and not thinking and not calls:
             continue
         msg: dict = {"role": "assistant", "content": text}
@@ -480,6 +495,56 @@ def message(m: dict, vision: bool, blob=None, keep_reasoning: bool = True, keep:
     return []
 
 
+def _iso_of(val) -> str | None:
+    """A timestamp (`created`, `ended`, `ended_at`) as ISO 8601 UTC, or None."""
+    if isinstance(val, str) and val:
+        return val
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return iso(int(val))
+    return None
+
+
+def _msg_iso(m: dict) -> str | None:
+    """A message's `created` timestamp as an ISO 8601 UTC string (same format as `fold_before`)."""
+    return _iso_of(m.get("created"))
+
+
+def _msg_pre_compact(branch: list[dict], i: int, m: dict, fold_before: str | None,
+                     compacted_user: int, step_from: tuple[int, int] | None) -> bool:
+    """Whether an assistant message finished at or before `fold_before` and should omit its
+    reasoning after compaction (including completed pure-text responses with no tool calls).
+    Depends only on this message's own timestamps/status and the compaction boundary, never on
+    later turns, so post-compaction history stays strictly append-only for the prefix cache."""
+    if fold_before is None or m.get("role") != "assistant":
+        return False
+    if step_from is not None and i < step_from[0]:
+        return True
+    if compacted_user >= 0 and i < compacted_user:
+        return True
+    if m.get("status") == "streaming":
+        return False
+    done_ts = _iso_of(m.get("ended")) or _iso_of(m.get("ended_at"))
+    if done_ts is not None:
+        return done_ts <= fold_before
+    parts = m.get("parts") or []
+    if any(p.get("type") == "tool_call" for p in parts):
+        # Tool-bearing messages without a message-level completion time are decided per step in
+        # `_assistant()` so steps after `fold_before` remain append-only.
+        return False
+    thinks = [p for p in parts if p.get("type") == "thinking"]
+    if thinks:
+        think_ends = [_iso_of(t.get("ended_at")) for t in thinks]
+        if all(ts is not None for ts in think_ends):
+            return all(ts <= fold_before for ts in think_ends)
+    created_ts = _msg_iso(m)
+    if created_ts is not None:
+        return created_ts <= fold_before
+    if compacted_user >= 0 and i == compacted_user + 1 and \
+            m.get("status") in ("done", "stopped", "interrupted", "error"):
+        return True
+    return False
+
+
 def body(model: str, settings: dict, branch: list[dict], *, system: str | None = None,
          vision: bool = False, blob=None, continue_final: bool = False,
          max_tokens: int | None = None, tools: list[dict] | None = None,
@@ -494,16 +559,27 @@ def body(model: str, settings: dict, branch: list[dict], *, system: str | None =
     `inline_images`: tool images in the tool message (our engine) or in a user message after it;
     `step_from`: (a branch index, a step): that assistant message's steps before the step were
     compacted (a long run: the summary is in the system block); `fold_before`: the newest
-    compaction's time, the long results of calls that ended before it are stubs (`result_for`)
-    and a fold point of the write and edit texts (`folded_calls`, with the model's `window`);
-    `max_images`: the engine's image cap (`kept_tool_images`)."""
+    compaction's time, the long results of calls that ended before it are stubs (`result_for`),
+    the write and edit texts fold (`folded_calls`, with the model's `window`), and reasoning from
+    turns and tool steps finished before it is omitted (prefix-cache safe because compaction
+    already re-prefills with the updated summary); `max_images`: the engine's image cap
+    (`kept_tool_images`)."""
     msgs: list[dict] = []
     if system:
         msgs.append({"role": "system", "content": system})
     keep = kept_tool_images(branch, max_images, step_from)
     folded = folded_calls(branch, fold_before, step_from, window)
+    compacted_user = -1
+    if fold_before is not None:
+        for idx, m in enumerate(branch):
+            if m.get("role") == "user":
+                ts = _msg_iso(m)
+                if ts is not None and ts <= fold_before:
+                    compacted_user = idx
     for i, m in enumerate(branch):
-        msgs.extend(message(m, vision, blob, keep_reasoning=i >= keep_reasoning_from, keep=keep,
+        keep_r = i >= keep_reasoning_from and not _msg_pre_compact(
+            branch, i, m, fold_before, compacted_user, step_from)
+        msgs.extend(message(m, vision, blob, keep_reasoning=keep_r, keep=keep,
                             inline=inline_images,
                             from_step=step_from[1] if step_from and i == step_from[0] else 0,
                             fold_before=fold_before, folded=folded))

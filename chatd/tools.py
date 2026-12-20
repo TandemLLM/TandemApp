@@ -183,7 +183,9 @@ def _inspect_image(ctx, a):
 
 
 def _read(ctx, a):
-    path = str(a.get("path") or "")
+    path = a.get("path")
+    if not isinstance(path, str) or not path.strip():
+        raise ToolError("path is required")
     st = ctx.ws.stat(path)
     if stat.S_ISDIR(st.st_mode):
         raise ToolError(f"{path} is a directory; use glob to list it")
@@ -375,7 +377,9 @@ def _note_as_content(ctx, path: str, note: str) -> str:
 
 
 def _write(ctx, a):
-    path, content = str(a.get("path") or ""), a.get("content")
+    path, content = a.get("path"), a.get("content")
+    if not isinstance(path, str) or not path.strip():
+        raise ToolError("path is required")
     if not isinstance(content, str):
         raise ToolError("content must be a string")
     c = content.strip()
@@ -389,7 +393,9 @@ def _write(ctx, a):
 
 
 def _edit(ctx, a):
-    path, old, new = str(a.get("path") or ""), a.get("old"), a.get("new")
+    path, old, new = a.get("path"), a.get("old"), a.get("new")
+    if not isinstance(path, str) or not path.strip():
+        raise ToolError("path is required")
     if not isinstance(old, str) or not isinstance(new, str) or not old:
         raise ToolError("old and new must be strings, old not empty")
     text = ctx.ws.read(path).decode("utf-8")
@@ -663,6 +669,7 @@ PANE_KINDS = ("preview", "files", "diff", "markdown", "image", "terminal", "edit
               "audio", "pdf")
 # a file's own kind wins over these: a video presented as a preview plays in the player (VIS-159)
 _BY_FILE = ("preview", "markdown", "image", "video", "audio", "pdf")
+_PRESENT_FILE_KINDS = frozenset({"editor", "markdown", "image", "video", "audio", "pdf"})
 
 
 def _present(ctx, a):
@@ -670,9 +677,11 @@ def _present(ctx, a):
     kind = str(a.get("kind") or "preview")
     if kind not in PANE_KINDS:
         raise ToolError(f"kind must be one of {', '.join(PANE_KINDS)}")
+    if kind != "preview" and a.get("port") is not None:
+        raise ToolError(f"port is only valid for present(kind='preview'), not kind={kind!r}")
     if kind in _BY_FILE and not a.get("port") and a.get("path"):
         kind = media_kind(mime_of(str(a["path"]))) or kind
-    if a.get("port"):
+    if kind == "preview" and a.get("port"):
         ref = f"port:{int(a['port'])}"
     elif kind == "diff":
         ref = f"diff:{ctx.run_id}"
@@ -681,7 +690,12 @@ def _present(ctx, a):
     elif kind == "files":
         ref = ctx.ws.show(ctx.ws.resolve(str(a.get("path") or "/workspace")))
     else:
-        full = ctx.ws.resolve(str(a.get("path") or ""), must_exist=True)
+        path = str(a.get("path") or "").strip()
+        if not path:
+            if kind == "preview":
+                raise ToolError("path or port is required for present(kind='preview')")
+            raise ToolError(f"path is required for present(kind={kind!r})")
+        full = ctx.ws.resolve(path, must_exist=True)
         ref = "file:" + ctx.ws.show(full) if kind != "editor" else ctx.ws.show(full)
     pane = {"kind": kind, "ref": ref, "title": str(a.get("title") or "")[:80] or None}
     if kind == "preview":
@@ -777,7 +791,8 @@ TASK_DESCRIPTION = (
     "task at a time. Never write code or file contents yourself, not in a brief and not in your "
     "thinking: describe what the result must do, and let the worker design and write it. Decide "
     "the look and behaviour in words (colours, layout, features), not in code.")
-TASK_SCHEMA = {"type": "object", "required": ["title", "brief", "expect"], "properties": {
+TASK_SCHEMA = {"type": "object", "required": ["title", "brief", "expect"],
+               "additionalProperties": False, "properties": {
     "title": {"type": "string", "description": "A short name for the card the user sees, at most "
                                                "80 characters."},
     "brief": {"type": "string", "description": "Four lines, each with its label. Goal: what must "
@@ -1125,6 +1140,165 @@ def parse_args(raw: str) -> dict:
     return v
 
 
+_ALLOW_EMPTY_REQUIRED = frozenset({
+    ("write_file", "content"),
+    ("edit_file", "new"),
+    ("task", "title"),
+    ("task", "brief"),
+    ("task", "expect"),
+})
+_ALLOW_WHITESPACE_REQUIRED = frozenset({
+    ("edit_file", "old"),
+    ("grep", "pattern"),
+})
+
+
+def _type_ok(value, expected: str) -> bool:
+    if expected == "null":
+        return value is None
+    if expected == "string":
+        return isinstance(value, str)
+    if expected == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if expected == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if expected == "boolean":
+        return isinstance(value, bool)
+    if expected == "array":
+        return isinstance(value, list)
+    if expected == "object":
+        return isinstance(value, dict)
+    return True
+
+
+def _type_label(expected: str) -> str:
+    return {"null": "null", "string": "a string", "integer": "an integer", "number": "a number",
+            "boolean": "a boolean", "array": "an array", "object": "an object"}.get(
+                expected, expected)
+
+
+def _got_label(value) -> str:
+    return "null" if value is None else type(value).__name__
+
+
+def _validate_object(tool_name: str, obj: dict, schema: dict, *, prefix: str = "",
+                     check_empty: bool = False) -> list[str]:
+    props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+    required = list(schema.get("required") or [])
+    req_set = set(required)
+    problems: list[str] = []
+
+    missing = [k for k in required if k not in obj or obj[k] is None]
+    if missing:
+        label = ", ".join(f"{prefix}{k}" for k in missing)
+        problems.append(f"missing required parameter(s): {label}")
+
+    if schema.get("additionalProperties") is False:
+        unexpected = [k for k in obj if k not in props]
+        if unexpected:
+            label = ", ".join(f"{prefix}{k}" for k in unexpected)
+            problems.append(f"unexpected parameter(s): {label}")
+
+    for k, v in obj.items():
+        if k not in props:
+            continue
+        spec = props[k]
+        if not isinstance(spec, dict):
+            continue
+        t = spec.get("type")
+        if v is None:
+            if k in req_set:
+                continue  # already reported in missing required parameter(s)
+            if isinstance(t, str) and t != "null":
+                problems.append(f"parameter '{prefix}{k}' must be {_type_label(t)}, got null")
+            elif isinstance(t, list) and "null" not in t:
+                want = " or ".join(_type_label(x) for x in t)
+                problems.append(f"parameter '{prefix}{k}' must be {want}, got null")
+            continue
+        if isinstance(t, str) and not _type_ok(v, t):
+            problems.append(
+                f"parameter '{prefix}{k}' must be {_type_label(t)}, got {_got_label(v)}")
+            continue
+        if isinstance(t, list) and not any(_type_ok(v, x) for x in t):
+            want = " or ".join(_type_label(x) for x in t)
+            problems.append(f"parameter '{prefix}{k}' must be {want}, got {_got_label(v)}")
+            continue
+        if "enum" in spec and v not in spec["enum"]:
+            choices = ", ".join(str(x) for x in spec["enum"])
+            problems.append(f"parameter '{prefix}{k}' must be one of {choices}")
+            continue
+        if check_empty and k in req_set and t == "string" and isinstance(v, str):
+            pair = (tool_name, k)
+            if pair in _ALLOW_EMPTY_REQUIRED:
+                pass
+            elif pair in _ALLOW_WHITESPACE_REQUIRED:
+                if v == "":
+                    problems.append(f"parameter '{prefix}{k}' must not be empty")
+            elif not v.strip():
+                problems.append(f"parameter '{prefix}{k}' must not be empty")
+        if t == "array" and isinstance(v, list) and isinstance(spec.get("items"), dict):
+            item_schema = spec["items"]
+            item_type = item_schema.get("type")
+            for idx, item in enumerate(v):
+                if isinstance(item_type, str) and not _type_ok(item, item_type):
+                    problems.append(
+                        f"parameter '{prefix}{k}[{idx}]' must be {_type_label(item_type)}, "
+                        f"got {_got_label(item)}")
+                elif item_type == "object" and isinstance(item, dict):
+                    problems.extend(_validate_object(
+                        tool_name, item, item_schema, prefix=f"{prefix}{k}[{idx}].",
+                        check_empty=False))
+    return problems
+
+
+def _validate_present(args: dict) -> list[str]:
+    problems: list[str] = []
+    kind = args.get("kind")
+    if not isinstance(kind, str) or kind not in PANE_KINDS:
+        return problems
+    has_path = isinstance(args.get("path"), str) and bool(args["path"].strip())
+    has_port = "port" in args and args["port"] is not None
+    if kind in _PRESENT_FILE_KINDS:
+        if not has_path:
+            problems.append(
+                f"parameter 'path' is required and must not be empty for kind='{kind}'")
+        if has_port:
+            problems.append(
+                f"parameter 'port' is only valid for kind='preview', not kind='{kind}'")
+    elif kind == "preview":
+        if not has_path and not has_port:
+            problems.append("present(kind='preview') requires either 'path' or 'port'")
+        elif has_port and isinstance(args["port"], int) and not isinstance(args["port"], bool) \
+                and args["port"] <= 0:
+            problems.append("parameter 'port' must be a positive integer")
+    elif kind in ("files", "diff", "terminal"):
+        if has_port:
+            problems.append(
+                f"parameter 'port' is only valid for kind='preview', not kind='{kind}'")
+    return problems
+
+
+def validate_args(tool: Tool, args: dict) -> None:
+    """Validate built-in tool arguments against the tool's JSON schema before execution.
+    Raises a targeted ToolError naming exact missing, unexpected, empty, or mistyped parameters."""
+    if not isinstance(args, dict):
+        raise ToolError("the arguments must be a JSON object")
+    if (tool.source or {}).get("kind") != "builtin":
+        return
+    schema = tool.schema if isinstance(tool.schema, dict) else None
+    if not schema or schema.get("type") != "object":
+        return
+    problems = _validate_object(tool.name, args, schema, check_empty=True)
+    if tool.name == "present" and not problems:
+        problems.extend(_validate_present(args))
+    if not problems:
+        return
+    props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+    hint = f" (expected: {', '.join(props)})" if props and any(
+        p.startswith(("missing required", "unexpected")) for p in problems) else ""
+    raise ToolError(f"invalid arguments for {tool.name}: {'; '.join(problems)}{hint}")
+
+
 class _Text(html.parser.HTMLParser):
     SKIP = {"script", "style", "noscript", "svg", "head"}
     BLOCK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section",
@@ -1175,5 +1349,5 @@ def html_to_text(doc: str) -> str:
 
 __all__ = ["Tool", "Result", "ToolError", "BUILTINS", "BY_NAME", "decide", "decide_mode", "MODES",
            "DEFAULT_MODE", "risky_rm", "leaves_sandbox", "rule_matches",
-           "suggested_rule", "summary", "bash_prefix", "bash_prefixes", "for_model", "for_ui", "parse_args",
-           "html_to_text", "PathError", "ChangedError"]
+           "suggested_rule", "summary", "bash_prefix", "bash_prefixes", "for_model", "for_ui",
+           "parse_args", "validate_args", "html_to_text", "PathError", "ChangedError"]

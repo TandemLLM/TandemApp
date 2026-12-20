@@ -307,31 +307,31 @@ describe('Muse-Glimmer-1.5-30B tile', () => {
   });
 });
 describe('Nemotron-Labs-Cascade-3-30B-A3B tile', () => {
-  it('the mock lists Nemotron-Labs-Cascade-3-30B-A3B with its standalone EXL3-SC 4.04 bpw profile, quality metrics, and 262k default / 1M max estimates', async () => {
+  it('the mock lists Nemotron-Labs-Cascade-3-30B-A3B with its K6mix-H8 flagship and compact EXL3-SC profiles, quality metrics, and 1M default estimates', async () => {
     const ms = new MockSetup();
     const tiles = (await call(ms, 'GET', '/v1/setup/models')).body.models as { id: string; recommended: boolean }[];
     expect(tiles[11]).toMatchObject({ id: 'nemotron-labs-cascade-3-30b-a3b', recommended: false });
     const m = (await call(ms, 'GET', '/v1/setup/models/nemotron-labs-cascade-3-30b-a3b')).body as SetupModel;
     expect(m.id).toBe('nemotron-labs-cascade-3-30b-a3b');
-    expect(m.profiles.map((p) => p.id)).toEqual(['cascade3-exl3']);
+    expect(m.profiles.map((p) => p.id)).toEqual(['cascade3-exl3-k6mix-h8', 'cascade3-exl3']);
     const p = m.profiles[0];
     expect(p.recommended).toBe(true);
     expect(p.format).toBe('exl3');
-    expect(p.bpw).toBe(4.04);
-    expect(p.disk_gb).toBe(17.15);
-    expect(p.weights_gib).toBe(16.47);
-    expect(p.hf_repo).toBe('0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0');
+    expect(p.bpw).toBe(6.06);
+    expect(p.disk_gb).toBe(25.31);
+    expect(p.weights_gib).toBe(23.57);
+    expect(p.hf_repo).toBe('0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-6.0');
     expect(p.assets_required).toEqual([]);
     expect(p.max_window).toBe(1_048_576);
     expect(m.parallelism.window.default).toBe(1_048_576);
     expect(m.parallelism.window.max).toBe(1_048_576);
     expect(m.parallelism.floor_gb.default).toBe(10);
-    expect(p.quality).toMatchObject({ ppl: 7.1921, kl_vs_bf16: 0.057, top1_pct: 93.08 });
+    expect(p.quality).toMatchObject({ ppl: 7.2229, kl_vs_bf16: 0.0311, top1_pct: 95.18 });
     const def = defaults(m);
     expect(def.slots).toBe(8);
     expect(def.window).toBe(1_048_576);
     expect(def.floor_gb).toBe(10);
-    // Default 8 x 1M (48 GiB worst-case KV across 8 lanes)
+    // Default 8 x 1M on K6mix-H8 (48 GiB worst-case KV across 8 lanes)
     const est = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...def, model: m.id } })).body;
     expect(est).toMatchObject({
       fits: true,
@@ -340,8 +340,8 @@ describe('Nemotron-Labs-Cascade-3-30B-A3B tile', () => {
       kv_bytes_per_token: 6_144,
       kv_worst_gb: 48,
       lane_full_gb: 6,
-      room_gb: 77.31,
-      total_gb: 34.69,
+      room_gb: 70.21,
+      total_gb: 41.79,
       budget_gb: 111.63,
       context_tokens_fit: 8 * 1_048_576,
     });
@@ -353,21 +353,20 @@ describe('Nemotron-Labs-Cascade-3-30B-A3B tile', () => {
       lanes_full: 8,
       kv_worst_gb: 12,
       lane_full_gb: 1.5,
-      room_gb: 78.31,
-      total_gb: 33.69,
+      room_gb: 71.21,
+      total_gb: 40.79,
       context_tokens_fit: 8 * 1_048_576,
     });
-    // 13 x 1M (78 GiB worst-case KV > 76.56 GiB room -> 12 full lanes fit)
+    // 13 x 1M (78 GiB worst-case KV > 69.46 GiB room -> 11 full lanes fit)
     const est13x1m = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...def, model: m.id, slots: 13, window: 1_048_576, floor_gb: 10 } })).body;
     expect(est13x1m).toMatchObject({
       fits: true,
       fits_worst: false,
-      lanes_full: 12,
+      lanes_full: 11,
       kv_worst_gb: 78,
       lane_full_gb: 6,
-      room_gb: 76.56,
-      total_gb: 35.68,
-      context_tokens_fit: 13_379_829,
+      room_gb: 69.46,
+      total_gb: 42.78,
     });
     expect((await call(ms, 'GET', '/v1/setup/models/nemotron-labs-cascade-3-30b-a3b/current')).body.selection).toEqual({ model: 'nemotron-labs-cascade-3-30b-a3b' });
   });

@@ -2,7 +2,7 @@
 
 Plan: 3 to 8 lines (files, order, the test for each step). Then start. Never re-plan. If the plan exists and you are still thinking, write the first file now.
 
-Build small: one file or one function per write, at most ~150 lines. Run after every step (open the page, run the test, run the command). Never write the whole program in one call.
+Build in vertical slices: write a complete, coherent module or feature, then run and verify it (open the page, run the test, run the command) before expanding to the next subsystem.
 
 Verify by using it the way the user will:
 - game or interactive app: play it. Send real key events, hold them through real frames, read the state after, walk the level from start to goal. Check landing, collisions, the camera, the HUD.
@@ -24,7 +24,7 @@ Your plan and every line you write between tool calls reach the user too: name a
 Write the plan as a list: files, order, the test for each step. 3 to 8 lines, one pass. The plan changes only when a run shows something new, never before the first run. Thinking in circles ("let me try a completely different approach") means: stop, write the first file.
 
 ## 2. Build in steps
-- One step = one file or one function, at most ~150 lines per write. Run it before the next step.
+- One step = one complete, coherent module or feature. Run and check it before the next step.
 - Order for an app: a skeleton that renders, then input, then the core rule (physics, data, state), then one real feature, then the rest.
 - A part that does not run yet gets a stub, not a guess.
 - Every step ends with one line: what was added, what was run, what was seen.

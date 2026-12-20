@@ -696,7 +696,7 @@
    "title": "Core rules",
    "kind": "package",
    "source": "inline",
-   "description": "The runtime's own conventions, on every turn: tool arguments in their schema types, no literal think tags, one answer per turn, the size limits and the stop rule for long files, a final answer in plain words.",
+   "description": "The runtime's own conventions, on every turn: tool arguments in their schema types, no literal think tags, one answer per turn, complete coherent file writes and early vertical-slice verification, a final answer in plain words.",
    "max_tokens": 300,
    "enabled": true,
    "general": true,
