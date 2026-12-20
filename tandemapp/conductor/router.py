@@ -1282,6 +1282,7 @@ class Router:
         leaving_plan = prev_cls in schema.PHASE_CLASSES and not sh.plan_mode
         recover_plan = (
             (leaving_plan or sh.prior_plan_mode
+             or (sh.has_prior_plan_mode and signals.is_plan_execution(sh.user_text))
              or (cold_tool_turn and sh.has_prior_plan_mode)
              or same_raw_recovered)
             and not sh.plan_mode

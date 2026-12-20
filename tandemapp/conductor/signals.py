@@ -555,14 +555,22 @@ _PLAN_CANCEL = re.compile(
     r"(?i)\b(?:forget|ignore|discard|cancel|scratch|drop|skip|never\s*mind)\s+"
     r"(?:(?:the|this|that|your|my|our)\s+)?plan\b"
 )
-_PLAN_HOLD = re.compile(
-    r"(?i)\b(?:"
+_PLAN_DIRECT_HOLD = re.compile(
+    r"\b(?:"
     r"(?:do\s+not|don'?t|never|stop)\s+(?:implement|build|execute|carry\s+out|start|begin|code|write|run|proceed|ship|continue)\b"
     r"|not\s+yet\b|not\s+ready(?:\s+to\s+(?:implement|build|code|start|execute))?\b"
     r"|hold\s+off\b|hold\s+on\b"
-    r"|before\s+(?:building|coding|implementing|starting|writing|executing)\b"
     r"|wait\b.{0,30}\bplan\b"
-    r")"
+    r")",
+    re.IGNORECASE,
+)
+_PLAN_BEFORE_CODING = re.compile(
+    r"\bbefore\s+(?:building|coding|implementing|starting|writing|executing)\b",
+    re.IGNORECASE,
+)
+_PLAN_HOLD = re.compile(
+    f"(?:{_PLAN_DIRECT_HOLD.pattern})|(?:{_PLAN_BEFORE_CODING.pattern})",
+    re.IGNORECASE,
 )
 _PLAN_REVISE = re.compile(
     r"(?i)\b(?:"
@@ -651,6 +659,21 @@ def is_plan_hold(text: str) -> bool:
     if user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED):
         return False
     return bool(_PLAN_HOLD.search(user_part))
+
+
+def is_pure_plan_hold(text: str) -> bool:
+    """Whether `text` is a short direct pause/hold on executing the prior plan (e.g.
+    'Do not implement the plan yet.'), rather than a standalone new task ending in
+    'before coding' or a plan revision carrying new requirements."""
+    s = (text or "").strip()
+    if not s:
+        return False
+    user_part = _norm_plan_text(s.split(_TODO_HEAD, 1)[0].strip())
+    if len(user_part) > 200 or user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED):
+        return False
+    if _PLAN_CANCEL.search(user_part) or _PLAN_REVISE.search(user_part) or _PLAN_ASK.search(user_part):
+        return False
+    return bool(_PLAN_DIRECT_HOLD.search(user_part))
 
 
 def is_plan_execution(text: str) -> bool:
@@ -768,6 +791,8 @@ def plan_context(body: dict, sh: Shape, max_chars: int = 2000) -> str:
             if is_plan_revision(cleaned):
                 trailing_revs.append(cleaned)
                 continue
+            if is_pure_plan_hold(cleaned):
+                continue
             if not is_plan_followup(cleaned):
                 break
         if anchor is not None:
@@ -781,12 +806,13 @@ def plan_context(body: dict, sh: Shape, max_chars: int = 2000) -> str:
                     block.append(cleaned)
             prior_parts = list(reversed(block)) + list(reversed(trailing_revs))
         if not prior_parts:
-            # Non-chatd plan -> revise* -> implement: walk past revision turns so the original
-            # task prompt stays first and revisions follow in chronological order.
+            # Non-chatd plan -> revise/hold* -> implement: walk past revision turns (keeping
+            # them after the root task) and skip pure execution holds so the original task
+            # prompt stays first while standalone new-task boundaries remain intact.
             collected: list[str] = []
             for idx in reversed(prior_users):
                 cleaned = strip_plan_rule(_text(msgs[idx].get("content")))
-                if not cleaned or is_plan_followup(cleaned):
+                if not cleaned or is_plan_followup(cleaned) or is_pure_plan_hold(cleaned):
                     continue
                 collected.append(cleaned)
                 if not is_plan_revision(cleaned):

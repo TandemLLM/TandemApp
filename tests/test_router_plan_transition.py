@@ -987,3 +987,53 @@ def test_astra_signoff_negations_revisions_and_cold_restart_revision():
     assert p_cold_held.row["class_id"] == "plan", p_cold_held.row
     cls_entries_held = [e for e in log_held if "three_d" in e["options"]]
     assert "plan" in cls_entries_held[-1]["options"], cls_entries_held[-1]
+
+    # 4. Standalone pure hold ("Do not implement the plan yet." / curly quote) followed by
+    # "implement the plan" must traverse the hold and recover the original WebGL task on BOTH
+    # warm sessions and cold restarts (both chatd and non-chatd).
+    for hold_msg in ("Do not implement the plan yet.", "Don\u2019t implement the plan yet"):
+        for use_plan_rule in (True, False):
+            # Warm session
+            cond_w, _ = _conductor(class_conf=0.65)
+            sid_w = f"chat-hold-warm-{use_plan_rule}-{len(hold_msg)}"
+            u1_text = "Build a 3D WebGL2 voxel archipelago."
+            if use_plan_rule:
+                u1_text = f"{u1_text}\n\n{signals.PLAN_MODE_RULE}"
+            else:
+                sess_w = cond_w.router.session("c:" + sid_w)
+                sess_w.cls, sess_w.conf, sess_w.source = "plan", 0.90, "qwen"
+            m_hold = [
+                {"role": "user", "content": u1_text},
+                {"role": "assistant", "content": "1. Setup WebGL2\n2. Voxels"},
+                {"role": "user", "content": hold_msg},
+            ]
+            if use_plan_rule:
+                assert cond_w.plan({"model": "TandemLLM", "messages": [m_hold[0]], "tools": TOOLS},
+                                   {"x-session-id": sid_w}, client_kind="chat-app", chat=True,
+                                   request_id="hw0").row["class_id"] == "plan"
+            p_h = cond_w.plan({"model": "TandemLLM", "messages": m_hold, "tools": TOOLS},
+                              {"x-session-id": sid_w}, client_kind="chat-app", chat=True,
+                              request_id="hw1")
+            assert p_h.row["class_id"] == "plan", (hold_msg, use_plan_rule, p_h.row)
+            m_resume = m_hold + [
+                {"role": "assistant", "content": "Paused."},
+                {"role": "user", "content": "implement the plan"},
+            ]
+            p_res = cond_w.plan({"model": "TandemLLM", "messages": m_resume, "tools": TOOLS},
+                                {"x-session-id": sid_w}, client_kind="chat-app", chat=True,
+                                request_id="hw2")
+            assert p_res.row["class_id"] == "three_d", (hold_msg, use_plan_rule, p_res.row)
+            assert "webgl2 voxel archipelago" in p_res.task_text.lower(), p_res.task_text
+            pkgs_res = _plan_packages(p_res)
+            assert "threejs-scene" in pkgs_res and "voxel-worlds" in pkgs_res, pkgs_res
+
+            # Cold restart (with PLAN_MODE_RULE history)
+            if use_plan_rule:
+                cond_c, _ = _conductor(class_conf=0.65)
+                p_cres = cond_c.plan({"model": "TandemLLM", "messages": m_resume, "tools": TOOLS},
+                                     {"x-session-id": sid_w + "-cold"},
+                                     client_kind="chat-app", chat=True, request_id="hc2")
+                assert p_cres.row["class_id"] == "three_d", (hold_msg, p_cres.row)
+                assert "webgl2 voxel archipelago" in p_cres.task_text.lower(), p_cres.task_text
+                pkgs_cres = _plan_packages(p_cres)
+                assert "threejs-scene" in pkgs_cres and "voxel-worlds" in pkgs_cres, pkgs_cres
