@@ -135,7 +135,7 @@ describe('the second model (OPS-97)', () => {
     const ms = new MockSetup();
     const tiles = (await call(ms, 'GET', '/v1/setup/models')).body.models as { id: string; recommended: boolean; best_speed: unknown }[];
     expect(tiles.map((t) => [t.id, t.recommended])).toEqual([['qwen3.8-27b', true], ['qwen3.8-flash-next', false], ['lfm2.5-24b-a2b', false],
-      ['nemotron-3.5-bolt-74b-a9b', true], ['nemotron-3.5-super-vl-120b-a12b', false], ['inkling-2-mini', false], ['minicpm5-15b-a2.5b', false], ['qwen4-35b-a3b', false], ['hc-cascade-qwen4-35b-a3b', false], ['nemochonk-nano-95b-a7b', false], ['muse-glimmer-1.5-30b', false]]);
+      ['nemotron-3.5-bolt-74b-a9b', true], ['nemotron-3.5-super-vl-120b-a12b', false], ['inkling-2-mini', false], ['minicpm5-15b-a2.5b', false], ['qwen4-35b-a3b', false], ['hc-cascade-qwen4-35b-a3b', false], ['nemochonk-nano-95b-a7b', false], ['muse-glimmer-1.5-30b', false], ['nemotron-labs-cascade-3-30b-a3b', false]]);
     // its measured row (3.05, the served speculation): the fastest greedy-512 cell, with its pack
     expect(tiles[1].best_speed).toEqual({ tok_s: 82.69, task: 'code', profile: 'flashnext-3.05' });
     const fn = (await call(ms, 'GET', '/v1/setup/models/qwen3.8-flash-next')).body as SetupModel;
@@ -304,6 +304,72 @@ describe('Muse-Glimmer-1.5-30B tile', () => {
     expect(est.fits).toBe(true);
     expect(est.kv_bytes_per_token).toBe(13_312);
     expect((await call(ms, 'GET', '/v1/setup/models/muse-glimmer-1.5-30b/current')).body.selection).toEqual({ model: 'muse-glimmer-1.5-30b' });
+  });
+});
+describe('Nemotron-Labs-Cascade-3-30B-A3B tile', () => {
+  it('the mock lists Nemotron-Labs-Cascade-3-30B-A3B with its standalone EXL3-SC 4.04 bpw profile, quality metrics, and 262k default / 1M max estimates', async () => {
+    const ms = new MockSetup();
+    const tiles = (await call(ms, 'GET', '/v1/setup/models')).body.models as { id: string; recommended: boolean }[];
+    expect(tiles[11]).toMatchObject({ id: 'nemotron-labs-cascade-3-30b-a3b', recommended: false });
+    const m = (await call(ms, 'GET', '/v1/setup/models/nemotron-labs-cascade-3-30b-a3b')).body as SetupModel;
+    expect(m.id).toBe('nemotron-labs-cascade-3-30b-a3b');
+    expect(m.profiles.map((p) => p.id)).toEqual(['cascade3-exl3']);
+    const p = m.profiles[0];
+    expect(p.recommended).toBe(true);
+    expect(p.format).toBe('exl3');
+    expect(p.bpw).toBe(4.04);
+    expect(p.disk_gb).toBe(17.15);
+    expect(p.weights_gib).toBe(16.47);
+    expect(p.hf_repo).toBe('0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0');
+    expect(p.assets_required).toEqual([]);
+    expect(p.max_window).toBe(1_048_576);
+    expect(m.parallelism.window.default).toBe(262_144);
+    expect(m.parallelism.window.max).toBe(1_048_576);
+    expect(m.parallelism.floor_gb.default).toBe(10);
+    expect(p.quality).toMatchObject({ ppl: 7.1921, kl_vs_bf16: 0.057, top1_pct: 93.08 });
+    const def = defaults(m);
+    expect(def.slots).toBe(8);
+    expect(def.window).toBe(262_144);
+    expect(def.floor_gb).toBe(10);
+    // Default 8 x 262k (12 GiB worst-case KV across 8 lanes)
+    const est = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...def, model: m.id } })).body;
+    expect(est).toMatchObject({
+      fits: true,
+      fits_worst: true,
+      lanes_full: 8,
+      kv_bytes_per_token: 6_144,
+      kv_worst_gb: 12,
+      lane_full_gb: 1.5,
+      room_gb: 78.31,
+      total_gb: 33.69,
+      budget_gb: 111.63,
+      context_tokens_fit: 8 * 1_048_576,
+    });
+    // 8 x 1M (48 GiB worst-case KV across 8 lanes)
+    const est8x1m = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...def, model: m.id, slots: 8, window: 1_048_576, floor_gb: 10 } })).body;
+    expect(est8x1m).toMatchObject({
+      fits: true,
+      fits_worst: true,
+      lanes_full: 8,
+      kv_worst_gb: 48,
+      lane_full_gb: 6,
+      room_gb: 77.31,
+      total_gb: 34.69,
+      context_tokens_fit: 8 * 1_048_576,
+    });
+    // 13 x 1M (78 GiB worst-case KV > 76.56 GiB room -> 12 full lanes fit)
+    const est13x1m = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...def, model: m.id, slots: 13, window: 1_048_576, floor_gb: 10 } })).body;
+    expect(est13x1m).toMatchObject({
+      fits: true,
+      fits_worst: false,
+      lanes_full: 12,
+      kv_worst_gb: 78,
+      lane_full_gb: 6,
+      room_gb: 76.56,
+      total_gb: 35.68,
+      context_tokens_fit: 13_379_829,
+    });
+    expect((await call(ms, 'GET', '/v1/setup/models/nemotron-labs-cascade-3-30b-a3b/current')).body.selection).toEqual({ model: 'nemotron-labs-cascade-3-30b-a3b' });
   });
 });
 describe('the mock answers as the server does', () => {

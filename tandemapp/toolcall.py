@@ -111,6 +111,9 @@ _PARAM_OPEN = re.compile(r'<parameter(?:\s*=\s*([^>\s]+)|\s+name\s*=\s*"([^"]*)"
 FUNC_CLOSE = "</function>"
 PARAM_CLOSE = "</parameter>"
 _TRIM = re.compile(r"\s*(.*?)\s*\Z", re.S)
+# Stray unclosed/orphan tool boundary tag at the tail of an XML parameter value:
+# treat as a truncated/corrupt call rather than executing a corrupted payload.
+_ORPHAN_ARG_TAIL = re.compile(r"<arg(?:_key|_value)?\s*>\s*\Z")
 # The keys a call object may carry, the whole-answer JSON gate's (tier 3) and its early exit.
 _CALL_KEYS = frozenset(("name", "arguments", "parameters", "type", "id", "function"))
 _FIRST_KEY = re.compile(r'[\[\s]*\{\s*"((?:[^"\\]|\\.)*)"')
@@ -152,7 +155,7 @@ def _functions(inner: str) -> list[tuple[str, dict]]:
         if m is None:
             return out
         name, params, p = _tag_name(m), {}, m.end()
-        closed = dangling = False
+        closed = dangling = corrupt = False
         while True:
             pm = _PARAM_OPEN.search(inner, p)
             fc = inner.find(FUNC_CLOSE, p)
@@ -166,11 +169,16 @@ def _functions(inner: str) -> list[tuple[str, dict]]:
             vc = inner.find(PARAM_CLOSE, pm.end())
             if vc < 0 or (fc >= 0 and vc > fc):
                 dangling = True
+                if _ORPHAN_ARG_TAIL.search(inner[pm.end():end]):
+                    corrupt = True
                 p = pm.start() + 1                 # not a parameter; look for the next opener
                 continue
-            params[_tag_name(pm)] = _TRIM.match(inner, pm.end(), vc).group(1)
+            val = _TRIM.match(inner, pm.end(), vc).group(1)
+            if _ORPHAN_ARG_TAIL.search(val):
+                corrupt = True
+            params[_tag_name(pm)] = val
             p = vc + len(PARAM_CLOSE)
-        if name and (closed or not dangling):
+        if name and not corrupt and (closed or not dangling):
             # Without its `</function>`, a function whose parameter never closed is a cut-off
             # write, not a call with one parameter fewer. A function with no parameters IS a
             # call: `get_time` takes none, and refusing it left the block in the content as raw
@@ -353,9 +361,11 @@ def _typed(name: str, params: dict, types: dict | None) -> dict:
     return params
 
 
-def _parse_one(inner: str, types: dict | None = None) -> list[dict] | None:
+def _parse_one(inner: str, types: dict | None = None, *, allow_xml: bool = True) -> list[dict] | None:
     if inner.lstrip()[:1] in ("{", "["):
         return _json_calls(inner, types=types)
+    if not allow_xml:
+        return None
     calls: list[dict] = []
     for name, params in _functions(inner):
         _add(calls, _call(name, _typed(name, params, types)))
@@ -363,12 +373,15 @@ def _parse_one(inner: str, types: dict | None = None) -> list[dict] | None:
 
 
 def answer_items(text: str, names=None, eos: bool = False,
-                 types: dict | None = None) -> list[dict]:
+                 types: dict | None = None, fmt=None) -> list[dict]:
     """Every tool-call block of an answer, in order, as a holding `ToolCallBuffer` keeps them:
     the calls a block parses into, `{"bad": inner, "closed": bool}` for a block that does not
     parse, and `{"cut": inner}` for a block left open without the end token (the token limit or a
     stop string cut it). With no block at all, the whole-answer JSON gate (tier 3) as
     `parse_tool_calls` has it."""
+    if fmt is not None:
+        text = rewrite_native(text, fmt, eos=eos)
+    allow_xml = not getattr(text, "_no_xml_fallback", False)
     out: list[dict] = []
     i = 0
 
@@ -379,7 +392,7 @@ def answer_items(text: str, names=None, eos: bool = False,
             out.append(dict(c, _block=inner) if _dangling(inner) else c)
 
     for m in _BLOCK.finditer(text):
-        parsed = _parse_one(m.group(1), types)
+        parsed = _parse_one(m.group(1), types, allow_xml=allow_xml)
         if parsed:
             add(parsed, m.group(1))
         else:
@@ -389,7 +402,7 @@ def answer_items(text: str, names=None, eos: bool = False,
     k = tail.find(OPEN)
     if k >= 0:
         inner = tail[k + len(OPEN):]
-        parsed = _parse_one(inner, types) if eos else None
+        parsed = _parse_one(inner, types, allow_xml=allow_xml) if eos else None
         if parsed:
             add(parsed, inner)
         else:
@@ -447,8 +460,11 @@ def diagnose(inner: str, fmt=None) -> str:
         return "the function opener has no tool name"
     rest = inner[m.end():]
     for pm in _PARAM_OPEN.finditer(rest):
-        if rest.find(PARAM_CLOSE, pm.end()) < 0:
+        vc = rest.find(PARAM_CLOSE, pm.end())
+        if vc < 0:
             return f"parameter '{_tag_name(pm)}' has no </parameter>"
+        if _ORPHAN_ARG_TAIL.search(rest[pm.end():vc]):
+            return f"parameter '{_tag_name(pm)}' ends with a stray boundary tag"
     return "the tool call does not parse"
 
 
@@ -519,18 +535,22 @@ def _same_args(streamed: str, parsed: str) -> bool:
 
 
 def parse_tool_calls(text: str, names=None, eos: bool = False,
-                     types: dict | None = None) -> tuple[str, list[dict]]:
+                     types: dict | None = None, fmt=None) -> tuple[str, list[dict]]:
     """Split every call out of an answer; returns (content, calls).
 
     `eos`: the generation ended on its end token, so a trailing block whose closer never came is a
     call if it parses (tier 2). `names`: the request's tool names, which turn on the whole-answer
     JSON gate (tier 3); None -- no tools, or `tool_choice: none` -- leaves it off. `types`: per
-    function, the parameters a tool_choice constraint wrote as JSON literals.
+    function, the parameters a tool_choice constraint wrote as JSON literals. `fmt`: optional
+    `ToolFormat` or format name; when given, native blocks are rewritten first (`rewrite_native`).
     """
+    if fmt is not None:
+        text = rewrite_native(text, fmt, eos=eos)
+    allow_xml = not getattr(text, "_no_xml_fallback", False)
     calls: list[dict] = []
     out, i = [], 0
     for m in _BLOCK.finditer(text):
-        parsed = _parse_one(m.group(1), types)
+        parsed = _parse_one(m.group(1), types, allow_xml=allow_xml)
         if parsed is None:
             continue                         # leave it in the content: honest fallback
         out.append(text[i:m.start()])
@@ -540,7 +560,7 @@ def parse_tool_calls(text: str, names=None, eos: bool = False,
     tail = text[i:]
     k = tail.rfind(OPEN)
     if eos and k >= 0 and CLOSE not in tail[k:]:
-        parsed = _parse_one(tail[k + len(OPEN):], types)
+        parsed = _parse_one(tail[k + len(OPEN):], types, allow_xml=allow_xml)
         if parsed is not None:
             out.append(tail[:k])
             tail = ""
@@ -689,11 +709,13 @@ class ToolCallBuffer:
         self._next_index = 0
         self._pos = 0              # how far into the open block the stream machine has read
         self._block_streamed = False
+        self._corrupt_live = False
         self._streamed: list[dict] = []   # {id, name, args} per function streamed in this block
         self._hold = False         # stop streaming this block; it goes out at closure instead
         self._stream_name: str | None = None
         self._stream_index: int | None = None
         self._in_param = False
+        self._param_start = 0
         self._value_started = False
         self._pending_ws = ""
         self._first_param = True
@@ -704,10 +726,18 @@ class ToolCallBuffer:
         # close -- once per call, never per piece -- for the live view; the newest 16 are kept
         self.events: list[tuple] = []
 
-    def _parse(self, inner: str) -> list[dict] | None:
+    def _parse(self, inner: str, *, eos: bool = False) -> list[dict] | None:
         """A closed block's calls: the format's own reading first (`fmt`), then `_parse_one` (a
-        JSON or XML block still parses as one)."""
-        got = self._reader.parse(inner, self.types) if self._reader is not None else None
+        JSON or XML block still parses as one unless the reader owns the block)."""
+        if self._reader is not None:
+            fn = getattr(self._reader, "parse_eos", None) if eos else None
+            got = fn(inner, self.types) if fn is not None else self._reader.parse(inner, self.types)
+            if got is None:
+                owns = getattr(self._reader, "owns_block", None)
+                if owns is not None and owns(inner):
+                    return None
+        else:
+            got = None
         if got is None:
             got = _parse_one(inner, self.types)
         if got and self.schemas:
@@ -823,10 +853,11 @@ class ToolCallBuffer:
                     "function": {"name": rec["name"], "arguments": rec["args"]}}
             self.calls.append(call)
             self.streamed_ids.add(rec["id"])
-        self.discarded += 1
+        if not self._corrupt_live:
+            self.discarded += 1
         self.cut_live = True
-        self._buf, self._open = "", False
-        self._close_scan = 0
+        self._corrupt_live = False
+        self._buf, self._open, self._close_scan = "", False, 0
         self._end_function()
         self._hold = False
 
@@ -852,9 +883,12 @@ class ToolCallBuffer:
         self._delta_args("}" if not self._first_param else "{}")
         self._end_function()
 
-    def _block_ends(self) -> None:
+    def _block_ends(self, *, eos: bool = False) -> None:
         """The block ends here (its closer, or EOS): a function still open without `</function>`
         ends with it (tier 2), so what went out is a complete argument object."""
+        self._block_eos = eos
+        if self._native and self._reader is not None and not self._hold:
+            self._reader.end_block(self)
         if (self._stream_name is not None and not self._in_param and not self._hold
                 and not self._done_params):
             self._close_function()
@@ -863,6 +897,7 @@ class ToolCallBuffer:
         """`</function>`: the next `<function=` in the same block starts a new call."""
         self._stream_name = None
         self._in_param = False
+        self._param_start = 0
         self._value_started = False
         self._pending_ws = ""
         self._first_param = True
@@ -983,6 +1018,7 @@ class ToolCallBuffer:
                 if tag is not None:
                     key, k = tag
                     self._pos += lead + k
+                    self._param_start = self._pos
                     self._open_param(key)
                     continue
                 if stripped.startswith("</function>"):
@@ -1021,6 +1057,15 @@ class ToolCallBuffer:
                 self._value(rest[:lt])
                 return
             if tail.startswith("</parameter>"):
+                if _ORPHAN_ARG_TAIL.search(self._buf[self._param_start:self._pos + lt]):
+                    # Corrupt/truncated parameter tail: never close the JSON string or object
+                    # on the live stream; let block closure reject the call consistently.
+                    self._hold = True
+                    if self._block_streamed and not self._corrupt_live:
+                        self._corrupt_live = True
+                        self.cut_live = True
+                        self.discarded += 1
+                    return
                 self._value(rest[:lt])
                 self._close_param()          # the collector's trim, then `_typed`'s conversion
                 self._pos += lt + len("</parameter>")
@@ -1149,11 +1194,13 @@ class ToolCallBuffer:
                 self._event("open", None)
                 self._pos = 0
                 self._block_streamed = False
+                self._corrupt_live = False
                 self._streamed = []
                 self._hold = False
                 self._stream_name = None
                 self._stream_index = None
                 self._in_param = False
+                self._param_start = 0
                 self._value_started = False
                 self._pending_ws = ""
                 self._first_param = True
@@ -1164,21 +1211,27 @@ class ToolCallBuffer:
                 self._kinds, self._tval = None, ""
                 if not self.live:
                     self._hold = True        # this block goes out at closure, whole, or as text
-            j = self._buf.find(CLOSE, self._close_scan)
+            finder = getattr(self._reader, "find_close", None)
+            j = finder(self) if finder is not None else self._buf.find(CLOSE, self._close_scan)
             if not self.hold:
                 self._stream_open(j if j >= 0 else len(self._buf))
             if j < 0:
-                self._close_scan = max(0, len(self._buf) - (len(CLOSE) - 1))
+                self._close_scan = max(0, len(self._buf) - len(CLOSE) + 1)
                 return out
             if not self.hold:
-                self._block_ends()
+                self._block_ends(eos=False)
             inner = self._buf[:j]
             self._buf = self._buf[j + len(CLOSE):]
             self._open = False
             self._close_scan = 0
-            parsed = self._parse(inner)
+            parsed = self._parse(inner, eos=False)
             self._event("close", [c["function"]["name"] for c in parsed] if parsed else None)
-            if parsed:
+            strict = bool(self._native and getattr(self._reader, "strict_stream", False))
+            if parsed and strict and self._block_streamed and not self._stream_matches(parsed):
+                if not self._corrupt_live:
+                    self.discarded += 1
+                    self.cut_live = True
+            elif parsed:
                 self._credit_streamed(parsed)
                 for call in parsed:
                     self._collect(call)
@@ -1186,6 +1239,19 @@ class ToolCallBuffer:
                 self.held.append({"bad": inner, "closed": True})   # the checks decide
             elif not self._block_streamed:
                 out.append(OPEN + inner + CLOSE)     # honest fallback
+            elif not self._corrupt_live:
+                self.discarded += 1
+                self.cut_live = True
+
+    def _stream_matches(self, parsed: list[dict]) -> bool:
+        """True when every live-streamed call in this block matches the final parsed call."""
+        if len(self._streamed) > len(parsed):
+            return False
+        for call, rec in zip(parsed, self._streamed):
+            fn = call["function"]
+            if rec["name"] != fn["name"] or not _same_args(rec["args"], fn["arguments"]):
+                return False
+        return True
 
     def _credit_streamed(self, parsed: list[dict]) -> None:
         """Give the calls that WERE streamed live their streamed id, so the end-of-stream sweep
@@ -1235,21 +1301,27 @@ class ToolCallBuffer:
         if eos and self._open:
             if not self.hold:
                 self._stream_open(len(self._buf))
-                self._block_ends()
-            parsed = self._parse(self._buf)
-            if parsed:
-                self._buf, self._open = "", False
+                self._block_ends(eos=True)
+            parsed = self._parse(self._buf, eos=True)
+            strict = bool(self._native and getattr(self._reader, "strict_stream", False))
+            if parsed and strict and self._block_streamed and not self._stream_matches(parsed):
+                self._buf, self._open, self._close_scan = "", False, 0
+                if not self._corrupt_live:
+                    self.discarded += 1
+                    self.cut_live = True
+            elif parsed:
+                self._buf, self._open, self._close_scan = "", False, 0
                 self._event("close", [c["function"]["name"] for c in parsed])
                 self._credit_streamed(parsed)
                 for call in parsed:
                     self._collect(call)
             elif self.hold:
                 self.held.append({"bad": self._buf, "closed": False})
-                self._buf, self._open = "", False
+                self._buf, self._open, self._close_scan = "", False, 0
         elif self.hold and self._open:
             # cut by the token limit or a stop string: never half a call, and never content
             # before the checks said so
-            self.cut_block, self._buf, self._open = self._buf, "", False
+            self.cut_block, self._buf, self._open, self._close_scan = self._buf, "", False, 0
         if self._open and self._block_streamed:
             self._cut_live()
         left += self.flush()
