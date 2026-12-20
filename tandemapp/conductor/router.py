@@ -1279,7 +1279,14 @@ class Router:
             and sh.user_hash == prev_raw_user_hash
             and prev_user_hash is not None and prev_user_hash != prev_raw_user_hash
         )
-        leaving_plan = prev_cls in schema.PHASE_CLASSES and not sh.plan_mode
+        holding_plan = (
+            prev_cls in schema.PHASE_CLASSES
+            and not sh.plan_mode
+            and not sh.compaction
+            and not sh.tool_turn
+            and signals.is_pure_plan_hold(sh.user_text)
+        )
+        leaving_plan = prev_cls in schema.PHASE_CLASSES and not sh.plan_mode and not holding_plan
         recover_plan = (
             (leaving_plan or sh.prior_plan_mode
              or (sh.has_prior_plan_mode and signals.is_plan_execution(sh.user_text))
@@ -1289,7 +1296,10 @@ class Router:
              or same_raw_recovered)
             and not sh.plan_mode
             and not sh.compaction
+            and not holding_plan
         )
+        if recover_plan and not sh.tool_turn and signals.is_plan_execution(sh.user_text):
+            leaving_plan = True
         digest_chars = int(router["classifier"].get("digest_chars", 2000))
         if recover_plan and sh.user_text.strip():
             classify_text = signals.plan_context(body, sh, digest_chars)
@@ -1362,6 +1372,10 @@ class Router:
             cls, source = default, "profile"
         elif sh.compaction and structural["compaction"] in classes:
             cls, conf, source = structural["compaction"], 1.0, "structural"
+        elif holding_plan:
+            # Pure execution hold ("Do not implement it yet.", "Not yet.") while in `plan` stays
+            # in `plan` instead of drifting to `chat` and getting stuck via stickiness later.
+            cls, conf, source, kept = sess.cls, sess.conf, "sticky", "plan_hold"
         elif sh.tool_turn and sess.cls in classes and structural["tool_turn"] == "keep" \
                 and not leaving_plan:
             # SRV-161: a tool's media in a user message is a tool turn too, journaled as such

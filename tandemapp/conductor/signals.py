@@ -568,14 +568,22 @@ _PURE_PLAN_HOLD = re.compile(
     r"^\s*(?:please\s+|wait[,!.\s]+|hold\s+on[,!.\s]+|no[,!.\s]+)*"
     r"(?:"
     r"(?:do\s+not|don'?t|never|stop)\s+(?:implement|build|execute|carry\s+out|start|begin|code|write|run|proceed|ship|continue)"
-    r"(?:\s+(?:(?:the|this|that|your|my|our|approved|above)\s+plan|it|this|that|everything|all\s+of\s+it|implementing|building|coding|executing|yet|now))*"
-    r"|not\s+yet|not\s+ready(?:\s+to\s+(?:implement|build|code|start|execute)(?:\s+(?:it|this|that|(?:the|this|that)\s+plan))?)?"
-    r"|hold\s+off(?:\s+(?:on\s+)?(?:implementing|building|coding|executing|starting|it|this|that|(?:the|this|that)\s+plan))*"
-    r"|hold\s+on|wait(?:\s+a\s+(?:sec|second|moment|minute))?"
+    r"(?:\s+(?:(?:(?:the|this|that|your|my|our|above)\s+(?:approved\s+)?|approved\s+)plan|it|this|that|everything|all\s+of\s+it|implementing|building|coding|executing|(?:just\s+)?yet|(?:right\s+|for\s+)?now|first))*"
+    r"|not\s+(?:just\s+)?yet|not\s+ready(?:\s+to\s+(?:implement|build|code|start|execute)(?:\s+(?:it|this|that|(?:(?:the|this|that)\s+(?:approved\s+)?|approved\s+)plan))?)?"
+    r"|hold\s+off(?:\s+(?:on\s+)?(?:implementing|building|coding|executing|starting|it|this|that|(?:(?:the|this|that)\s+(?:approved\s+)?|approved\s+)plan|(?:for\s+|right\s+)?now|(?:just\s+)?yet))*"
+    r"|hold\s+on(?:\s+(?:for\s+|right\s+)?now)?|wait(?:\s+a\s+(?:sec|second|moment|minute))?"
     r")[\s!.,:;-]*$",
     re.IGNORECASE,
 )
-_PLAN_EXPLICIT_WORD = re.compile(r"\bplan\b", re.IGNORECASE)
+_EXPLICIT_PLAN_EXEC = re.compile(
+    r"\b(?:"
+    r"(?:implement|build|execute|carry\s+out|follow|start|begin|run|proceed\s+with|go\s+ahead\s+with)\s+"
+    r"(?:(?:the|this|that|your|my|our|above)\s+(?:approved\s+)?|approved\s+)plan\b"
+    r"|(?:the|this|that|your|my|our|above)\s+plan\s+(?:looks?\s+good|sounds?\s+good|is\s+approved)\b"
+    r"|plan\s+(?:is\s+)?approved\b"
+    r")",
+    re.IGNORECASE,
+)
 _PLAN_BEFORE_CODING = re.compile(
     r"\bbefore\s+(?:building|coding|implementing|starting|writing|executing)\b",
     re.IGNORECASE,
@@ -601,9 +609,9 @@ _PLAN_ASK = re.compile(
 _PLAN_EXEC = re.compile(
     r"(?i)\b(?:"
     r"(?:implement|build|execute|carry\s+out|follow|start|begin|run|do|make|ship|code)\s+"
-    r"(?:(?:the|this|that|your|my|our|approved|above)\s+plan"
+    r"(?:(?:(?:the|this|that|your|my|our|above)\s+(?:approved\s+)?|approved\s+)plan"
     r"|it|this|that|everything|all\s+of\s+it|the\s+above|step\s*\d+|phase\s*\d+)\b"
-    r"|go\s+ahead\b|proceed\b|looks?\s+good\b|sounds?\s+good\b|lgtm\b|approved?\b"
+    r"|go\s+ahead\b|proceed\b|looks?\s+good\b|sounds?\s+good\b|lgtm\b|approved\b"
     r"|let'?s\s+(?:go|do\s+it|build(?:\s+it)?|start|begin|implement|proceed)\b"
     r"|continue\s+(?:implementing|building|coding|executing|with\s+(?:the\s+)?(?:implementation|build|coding|step|phase)|from\s+(?:step|phase))\b"
     r"|start\s+(?:with\s+)?(?:step|phase)\s*\d+\b"
@@ -612,12 +620,12 @@ _PLAN_EXEC = re.compile(
 )
 _PLAN_REF = re.compile(
     r"(?i)\b(?:"
-    r"(?:the|this|that|your|my|our|approved|above)\s+plan\b"
+    r"(?:(?:the|this|that|your|my|our|above)\s+(?:approved\s+)?|approved\s+)plan\b"
     r"|plan\s+above\b"
     r"|from\s+above\b|as\s+(?:planned|described|outlined|above)\b"
     r"|(?:implement|build|execute|carry\s+out|follow|start|begin|run|do|make|ship|code)\s+"
     r"(?:it|this|that|everything|all\s+of\s+it|the\s+above|step\s*\d+|phase\s*\d+)\b"
-    r"|go\s+ahead\b|proceed\b|looks?\s+good\b|sounds?\s+good\b|lgtm\b|approved?\b"
+    r"|go\s+ahead\b|proceed\b|looks?\s+good\b|sounds?\s+good\b|lgtm\b|approved\b"
     r"|let'?s\s+(?:go|do\s+it|build(?:\s+it)?|start|begin|implement|proceed)\b"
     r"|continue\s+(?:implementing|building|coding|executing|with\s+(?:the\s+)?(?:implementation|build|coding|step|phase)|from\s+(?:step|phase))\b"
     r"|start\s+(?:with\s+)?(?:step|phase)\s*\d+\b"
@@ -689,13 +697,16 @@ def is_pure_plan_hold(text: str) -> bool:
 
 
 def is_explicit_plan_execution(text: str) -> bool:
-    """Whether `text` explicitly asks to execute/implement a plan (names 'plan' or uses
-    `PLAN_APPROVED`), safe for cold non-chatd recovery without firing on bare 'yes'/'ok'."""
+    """Whether `text` explicitly asks to execute/implement a prior plan (uses `PLAN_APPROVED`
+    or a direct plan-execution phrase like 'implement the plan'), safe for cold non-chatd
+    recovery without firing on bare 'yes'/'ok' or unrelated requests mentioning 'approve' and
+    'payment plan'."""
     if not is_plan_execution(text):
         return False
     user_part = _norm_plan_text((text or "").split(_TODO_HEAD, 1)[0].strip())
-    return (user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED)
-            or bool(_PLAN_EXPLICIT_WORD.search(user_part)))
+    if user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED):
+        return True
+    return len(user_part) <= 200 and bool(_EXPLICIT_PLAN_EXEC.search(user_part))
 
 
 def is_plan_execution(text: str) -> bool:

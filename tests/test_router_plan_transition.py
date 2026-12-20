@@ -886,10 +886,16 @@ def test_astra_signoff_negations_revisions_and_cold_restart_revision():
             {"role": "assistant", "content": "1. Setup WebGL2\n2. Voxels"},
             {"role": "user", "content": msg},
         ]
-        cond_neg.plan({"model": "TandemLLM", "messages": msgs, "tools": TOOLS},
-                      {"x-session-id": sid}, client_kind="chat-app", chat=True, request_id=f"neg-{idx}")
-        cls_entries = [e for e in log_neg if "three_d" in e["options"]]
-        assert "plan" in cls_entries[-1]["options"], (msg, cls_entries[-1])
+        before = len(log_neg)
+        p_neg = cond_neg.plan({"model": "TandemLLM", "messages": msgs, "tools": TOOLS},
+                              {"x-session-id": sid}, client_kind="chat-app", chat=True,
+                              request_id=f"neg-{idx}")
+        assert p_neg.row["class_id"] == "plan", (msg, p_neg.row)
+        new_cls = [e for e in log_neg[before:] if "three_d" in e["options"]]
+        if new_cls:
+            assert "plan" in new_cls[-1]["options"], (msg, new_cls[-1])
+        else:
+            assert p_neg.row["source"] == "sticky" and p_neg.row["kept"] == "plan_hold"
 
     # 2. Non-chatd `plan -> revise -> implement` preserves original task + isolates cache, AND
     # a new planning task ("before coding") after an unrelated earlier task must NOT inherit it.
@@ -988,14 +994,22 @@ def test_astra_signoff_negations_revisions_and_cold_restart_revision():
     cls_entries_held = [e for e in log_held if "three_d" in e["options"]]
     assert "plan" in cls_entries_held[-1]["options"], cls_entries_held[-1]
 
-    # 4. Standalone pure hold ("Do not implement the plan yet." / curly quote) followed by
-    # "implement the plan" must traverse the hold and recover the original WebGL task on BOTH
-    # warm sessions and cold restarts (both chatd and non-chatd).
-    for hold_msg in ("Do not implement the plan yet.", "Don\u2019t implement the plan yet"):
+    # 4. Standalone pure holds (including "Do not implement it yet.", "Do not carry out the
+    # approved plan yet.", and "Don’t implement the plan just yet.") stay in `plan` during the
+    # hold (never drifting to `chat`) and recover the original WebGL task on BOTH warm sessions
+    # and cold restarts (both chatd and non-chatd).
+    for hold_msg in (
+        "Do not implement the plan yet.",
+        "Don\u2019t implement the plan yet",
+        "Do not carry out the approved plan yet.",
+        "Don\u2019t implement the plan just yet.",
+        "Do not implement it yet.",
+    ):
+        assert signals.is_pure_plan_hold(hold_msg) is True, hold_msg
         for use_plan_rule in (True, False):
             # Warm session
             cond_w, _ = _conductor(class_conf=0.65)
-            sid_w = f"chat-hold-warm-{use_plan_rule}-{len(hold_msg)}"
+            sid_w = f"chat-hold-warm-{use_plan_rule}-{hash(hold_msg) & 0xffff}"
             u1_text = "Build a 3D WebGL2 voxel archipelago."
             if use_plan_rule:
                 u1_text = f"{u1_text}\n\n{signals.PLAN_MODE_RULE}"
@@ -1024,6 +1038,7 @@ def test_astra_signoff_negations_revisions_and_cold_restart_revision():
                                 request_id="hw2")
             assert p_res.row["class_id"] == "three_d", (hold_msg, use_plan_rule, p_res.row)
             assert "webgl2 voxel archipelago" in p_res.task_text.lower(), p_res.task_text
+            assert hold_msg not in p_res.task_text, p_res.task_text
             pkgs_res = _plan_packages(p_res)
             assert "threejs-scene" in pkgs_res and "voxel-worlds" in pkgs_res, pkgs_res
 
@@ -1066,3 +1081,21 @@ def test_astra_signoff_negations_revisions_and_cold_restart_revision():
         assert p_s.row["class_id"] == "code_edit", (with_rev, p_s.row)
         assert "fastapi" in p_s.task_text.lower(), (with_rev, p_s.task_text)
         assert "webgl" not in p_s.task_text.lower(), (with_rev, p_s.task_text)
+
+    # 6. Unrelated request mentioning "approve" and "payment plan" must NOT trigger cold
+    # non-chatd plan-execution recovery onto an earlier WebGL task.
+    payment_req = "Build a Python FastAPI endpoint to approve a payment plan."
+    assert signals.is_plan_execution(payment_req) is False
+    assert signals.is_explicit_plan_execution(payment_req) is False
+    cond_pay, _ = _conductor(class_conf=0.65)
+    m_pay = [
+        {"role": "user", "content": "Build a 3D WebGL2 voxel archipelago."},
+        {"role": "assistant", "content": "Done."},
+        {"role": "user", "content": payment_req},
+    ]
+    p_pay = cond_pay.plan({"model": "TandemLLM", "messages": m_pay, "tools": TOOLS},
+                          {"x-session-id": "chat-cold-payment"},
+                          client_kind="chat-app", chat=True, request_id="pay1")
+    assert p_pay.row["class_id"] == "code_edit", p_pay.row
+    assert "webgl" not in p_pay.task_text.lower(), p_pay.task_text
+    assert "fastapi" in p_pay.task_text.lower(), p_pay.task_text
