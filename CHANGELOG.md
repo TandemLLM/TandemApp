@@ -2,6 +2,14 @@
 
 Releases of TandemApp: the dashboard, the controller (`tandem-app`), Chat (chatd), the conductor and TandemNode. Up to TandemLLM 0.15.4 TandemApp shipped inside the engine's releases; 0.16.0 is its first release of its own, and its first section below is TandemApp's part of the engine's Unreleased section, taken over when the docs were split (ENG-413). Older releases are in the engine's [CHANGELOG.md](https://github.com/TandemLLM/TandemEngine/blob/main/CHANGELOG.md).
 
+## 0.20.0, 2026-12-20
+
+### Nemotron-Labs-Cascade-3-30B-A3B cards, `xml_exact` tools, and conductor hardening
+
+- Nemotron-Labs-Cascade-3-30B-A3B Setup Guide model cards (`dashboard/mock/setup/nemotron-labs-cascade-3-30b-a3b.json`, `dashboard/mock/setup.ts`, `dashboard/mock/deploy.ts`, `dashboard/tests/setup-integration.test.ts`): registers the Cascade-3 tile paired with TandemEngine `v0.25.0` across both standalone EXL3-SC packs in [one Hugging Face collection](https://huggingface.co/collections/0xBakeer/nemotron-labs-cascade-3-30b-a3b-exl3-sc-for-tandemllm-6b2830f1814d3f2c25b68f64) (`cascade3-exl3-k6mix-h8` flagship 6.06 bpw `25.31 GB` / `30.30 GiB` at 1M and `cascade3-exl3` compact 4.04 bpw `17.15 GB` / `22.72 GiB` at 1M), 8-lane `1,048,576`-token (1M) default paged-KV window estimate at `6,144` bytes per token, and 31.6B placement planner entry.
+- `xml_exact` lossless tool-call parser (`tandemapp/toolformats/xml_exact.py`, `tests/test_xml_exact_toolformat.py`, `contracts/engine-api-v1/toolcalls/xml_exact.json`, `contracts/engine-api-v1/toolcalls/check.py`): adds batch and streaming `<tool_call><function=name><parameter=k>v</parameter></function></tool_call>` parsing without unintended JSON coercion of string parameters, handles partial-tag streaming holdback, and pins `contracts/engine-api-v1/PIN` to TandemEngine `0.25.0`.
+- `chatd` tool argument validation and conductor transition hardening (`tandemapp/chatd/tools.py`, `tandemapp/conductor/router.py`, `tandemapp/conductor/state.py`, `tandemapp/conductor/packages/base/plans.py`, `tests/test_chatd_tool_validation.py`, `tests/test_router_plan_transition.py`): enforces strict schema-based argument type/required checks in `chatd` with actionable error responses, frames classifier prompts cleanly around quoted user text, distinguishes explicit plan execution from plan holds and revisions across warm and cold restarts, and handles curly quotes and multi-turn hold anchors deterministically.
+
 ## 0.19.0, 2026-12-19
 
 ### Muse-Glimmer-1.5-30B cards and chat composer redesign

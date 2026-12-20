@@ -46,6 +46,19 @@ TandemApp runs no model itself. The engine is a separate project,
 OpenAI-compatible server, over HTTP. The engine API it expects is
 [contracts/engine-api-v1](contracts/engine-api-v1/README.md).
 
+## Nemotron-Labs-Cascade-3-30B-A3B setup cards, `xml_exact` tools, and conductor hardening (v0.20.0 + TandemEngine v0.25.0)
+
+![Nemotron-Labs-Cascade-3-30B-A3B in TandemEngine v0.25.0 and TandemApp v0.20.0](docs/media/release-v0.25.0-hero.png)
+
+`v0.20.0` pairs with [TandemEngine v0.25.0](https://github.com/TandemLLM/TandemEngine/releases/tag/v0.25.0) to add Setup Guide cards, 8-lane 1M-token (`1,048,576`) placement planning (`6,144 B/tok`), and lossless `xml_exact` tool-call parsing for NVIDIA's Nemotron-Labs-Cascade-3-30B-A3B across two standalone EXL3-SC packs in [one Hugging Face collection](https://huggingface.co/collections/0xBakeer/nemotron-labs-cascade-3-30b-a3b-exl3-sc-for-tandemllm-6b2830f1814d3f2c25b68f64). It also adds strict `chatd` tool argument validation and hardens conductor classifier framing and plan-to-execution transitions across warm and cold restarts. Measured on one NVIDIA DGX Spark GB10 (67 of 67 bit-exact `self_check`, 6 of 6 NIAH):
+
+| profile | Hugging Face pack | disk / 1M memory | quality vs BF16 | decode C=1 (2k) / C=4 / C=8 (tok/s) | prefill 8k / 32k / 128k / 512k |
+|-|-|-|-|-|-|
+| `cascade3-exl3-k6mix-h8` (recommended, 6.06 bpw H8) | [`0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-6.0`](https://huggingface.co/0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-6.0) | 25.31 GB / 30.30 GiB | Real-domain KL `0.0117`, Top-1 `96.96 %` (`95.18 %` 4-domain) | 68.4 (`25.0` @ 900k) / 186.6 / 247.0 (`237.7` v+c) | 6,930 / 6,408 / 4,424 / 2,168 |
+| `cascade3-exl3` (compact, 4.04 bpw H6) | [`0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0`](https://huggingface.co/0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0) | 17.15 GB / 22.72 GiB | 4-domain PPL `7.1921`, KL `0.0570`, Top-1 `93.08 %` | 99.0 (`39.9` @ 512k) / 231.7 / 343.5 (`318.5` v+c) | 7,152 / 6,638 / 4,781 / 2,184 |
+
+![Nemotron-Labs-Cascade-3-30B-A3B speed benchmarks on DGX Spark GB10](docs/media/cascade3-v0250-speed-benchmarks.png)
+
 ## Muse-Glimmer-1.5-30B setup cards and composer update (v0.19.0 + TandemEngine v0.24.0)
 
 ![Muse-Glimmer-1.5-30B in TandemEngine v0.24.0 and TandemApp v0.19.0](docs/media/release-v0.24.0-hero.png)
@@ -79,12 +92,12 @@ measured on one NVIDIA DGX Spark (131,072 window, 8 lanes, vision on, thinking o
 
 From a release: the archive carries the built page, so the host needs Python alone.
 
-    curl -fsSLO https://github.com/TandemLLM/TandemApp/releases/download/v0.19.0/tandemapp-0.19.0.tar.gz
-    tar -xzf tandemapp-0.19.0.tar.gz && bash tandemapp-0.19.0/packaging/install.sh
+    curl -fsSLO https://github.com/TandemLLM/TandemApp/releases/download/v0.20.0/tandemapp-0.20.0.tar.gz
+    tar -xzf tandemapp-0.20.0.tar.gz && bash tandemapp-0.20.0/packaging/install.sh
 
 A release also has the wheel the engine loads as its extension for the chat mode
-(`tandemapp-0.19.0-py3-none-any.whl`, for the engine's `install.sh --with-chat --app-wheel FILE`), the
-page alone (`tandemapp-dashboard-0.19.0.tar.gz`) and the Helm chart (`tandemapp-0.19.0.tgz`).
+(`tandemapp-0.20.0-py3-none-any.whl`, for the engine's `install.sh --with-chat --app-wheel FILE`), the
+page alone (`tandemapp-dashboard-0.20.0.tar.gz`) and the Helm chart (`tandemapp-0.20.0.tgz`).
 
 From a checkout:
 

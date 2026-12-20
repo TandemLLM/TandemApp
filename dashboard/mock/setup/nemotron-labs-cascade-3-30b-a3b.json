@@ -13,6 +13,10 @@
  "icon": null,
  "links": [
   {
+   "label": "TandemLLM EXL3-SC collection",
+   "url": "https://huggingface.co/collections/0xBakeer/nemotron-labs-cascade-3-30b-a3b-exl3-sc-for-tandemllm-6b2830f1814d3f2c25b68f64"
+  },
+  {
    "label": "Base model card",
    "url": "https://huggingface.co/nvidia/Nemotron-Labs-Cascade-3-30B-A3B"
   },
@@ -96,6 +100,7 @@
    "weights_gib": 23.57,
    "drafters_gib": 0.0,
    "hf_repo": "0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-6.0",
+   "hf_revision": "79f4b15b79feec7b713fedb77d67a68f78e7dd4e",
    "hf_private": false,
    "made_by": {
     "kind": "ours",
@@ -126,6 +131,7 @@
    "weights_gib": 16.47,
    "drafters_gib": 0.0,
    "hf_repo": "0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0",
+   "hf_revision": "3250f0fc796c56074dfb552d38179e817a126032",
    "hf_private": false,
    "made_by": {
     "kind": "ours",
@@ -147,7 +153,7 @@
   }
  ],
  "measurements": {
-  "build": "0.24.0",
+  "build": "0.25.0",
   "date": "2026-12-20",
   "method": "Measured on NVIDIA DGX Spark GB10 (sm_121a, 128 GB unified LPDDR5x) with locked defaults (SM121a decode kernels, direct FP8 MoE prefill, BF16 SSD, dense FP8 off, gr=4, prefill_window=4): 67/67 bit-exact load-time self_check (rows=64), 10/10 Top-1 parity vs control (max KL 0.0241), 6/6 NIAH, prefill 2k to 512k, C1/C2/C4/C8 decode, and canonical StairCut price table M=1..16 recorded in models/nemotron-labs-cascade-3-30b-a3b/measurements/2026-12-20-gb10-summary.json and docs/cascade-3-30b-a3b.md. Standard tools/parallel_card.py card-v1 3-run table is pending.",
   "source": "docs/cascade-3-30b-a3b.md",
