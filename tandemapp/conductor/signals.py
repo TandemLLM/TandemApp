@@ -564,6 +564,18 @@ _PLAN_DIRECT_HOLD = re.compile(
     r")",
     re.IGNORECASE,
 )
+_PURE_PLAN_HOLD = re.compile(
+    r"^\s*(?:please\s+|wait[,!.\s]+|hold\s+on[,!.\s]+|no[,!.\s]+)*"
+    r"(?:"
+    r"(?:do\s+not|don'?t|never|stop)\s+(?:implement|build|execute|carry\s+out|start|begin|code|write|run|proceed|ship|continue)"
+    r"(?:\s+(?:(?:the|this|that|your|my|our|approved|above)\s+plan|it|this|that|everything|all\s+of\s+it|implementing|building|coding|executing|yet|now))*"
+    r"|not\s+yet|not\s+ready(?:\s+to\s+(?:implement|build|code|start|execute)(?:\s+(?:it|this|that|(?:the|this|that)\s+plan))?)?"
+    r"|hold\s+off(?:\s+(?:on\s+)?(?:implementing|building|coding|executing|starting|it|this|that|(?:the|this|that)\s+plan))*"
+    r"|hold\s+on|wait(?:\s+a\s+(?:sec|second|moment|minute))?"
+    r")[\s!.,:;-]*$",
+    re.IGNORECASE,
+)
+_PLAN_EXPLICIT_WORD = re.compile(r"\bplan\b", re.IGNORECASE)
 _PLAN_BEFORE_CODING = re.compile(
     r"\bbefore\s+(?:building|coding|implementing|starting|writing|executing)\b",
     re.IGNORECASE,
@@ -662,18 +674,28 @@ def is_plan_hold(text: str) -> bool:
 
 
 def is_pure_plan_hold(text: str) -> bool:
-    """Whether `text` is a short direct pause/hold on executing the prior plan (e.g.
-    'Do not implement the plan yet.'), rather than a standalone new task ending in
-    'before coding' or a plan revision carrying new requirements."""
+    """Whether the entire message is solely a direct pause/hold on executing the prior plan
+    (e.g. 'Do not implement the plan yet.'), never a substantive new task that also contains a
+    hold clause (e.g. 'Draft a FastAPI migration plan. Do not implement it yet.')."""
     s = (text or "").strip()
     if not s:
         return False
     user_part = _norm_plan_text(s.split(_TODO_HEAD, 1)[0].strip())
-    if len(user_part) > 200 or user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED):
+    if len(user_part) > 160 or user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED):
         return False
     if _PLAN_CANCEL.search(user_part) or _PLAN_REVISE.search(user_part) or _PLAN_ASK.search(user_part):
         return False
-    return bool(_PLAN_DIRECT_HOLD.search(user_part))
+    return bool(_PURE_PLAN_HOLD.match(user_part))
+
+
+def is_explicit_plan_execution(text: str) -> bool:
+    """Whether `text` explicitly asks to execute/implement a plan (names 'plan' or uses
+    `PLAN_APPROVED`), safe for cold non-chatd recovery without firing on bare 'yes'/'ok'."""
+    if not is_plan_execution(text):
+        return False
+    user_part = _norm_plan_text((text or "").split(_TODO_HEAD, 1)[0].strip())
+    return (user_part == PLAN_APPROVED or user_part.startswith(PLAN_APPROVED)
+            or bool(_PLAN_EXPLICIT_WORD.search(user_part)))
 
 
 def is_plan_execution(text: str) -> bool:

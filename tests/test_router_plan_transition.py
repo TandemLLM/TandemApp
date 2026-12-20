@@ -1027,13 +1027,42 @@ def test_astra_signoff_negations_revisions_and_cold_restart_revision():
             pkgs_res = _plan_packages(p_res)
             assert "threejs-scene" in pkgs_res and "voxel-worlds" in pkgs_res, pkgs_res
 
-            # Cold restart (with PLAN_MODE_RULE history)
-            if use_plan_rule:
-                cond_c, _ = _conductor(class_conf=0.65)
-                p_cres = cond_c.plan({"model": "TandemLLM", "messages": m_resume, "tools": TOOLS},
-                                     {"x-session-id": sid_w + "-cold"},
-                                     client_kind="chat-app", chat=True, request_id="hc2")
-                assert p_cres.row["class_id"] == "three_d", (hold_msg, p_cres.row)
-                assert "webgl2 voxel archipelago" in p_cres.task_text.lower(), p_cres.task_text
-                pkgs_cres = _plan_packages(p_cres)
-                assert "threejs-scene" in pkgs_cres and "voxel-worlds" in pkgs_cres, pkgs_cres
+            # Cold restart (BOTH chatd PLAN_MODE_RULE and non-chatd unmarked histories!)
+            cond_c, _ = _conductor(class_conf=0.65)
+            p_cres = cond_c.plan({"model": "TandemLLM", "messages": m_resume, "tools": TOOLS},
+                                 {"x-session-id": sid_w + "-cold"},
+                                 client_kind="chat-app", chat=True, request_id="hc2")
+            assert p_cres.row["class_id"] == "three_d", (hold_msg, use_plan_rule, p_cres.row)
+            assert "webgl2 voxel archipelago" in p_cres.task_text.lower(), p_cres.task_text
+            assert hold_msg not in p_cres.task_text, p_cres.task_text
+            pkgs_cres = _plan_packages(p_cres)
+            assert "threejs-scene" in pkgs_cres and "voxel-worlds" in pkgs_cres, pkgs_cres
+
+    # 5. Substantive new planning task that includes a hold clause ("Draft a Python FastAPI
+    # migration plan. Do not implement it yet.") must NOT be treated as a pure hold and must NOT
+    # inherit an earlier unrelated WebGL task, with or without an intermediate revision.
+    req_subst = "Draft a Python FastAPI migration plan. Do not implement it yet."
+    assert signals.is_pure_plan_hold(req_subst) is False
+    for with_rev in (False, True):
+        cond_s, _ = _conductor(class_conf=0.65)
+        sid_s = f"chat-subst-hold-{with_rev}"
+        sess_s = cond_s.router.session("c:" + sid_s)
+        sess_s.cls, sess_s.conf, sess_s.source = "plan", 0.90, "qwen"
+        m_s = [
+            {"role": "user", "content": "Build a 3D WebGL2 voxel archipelago."},
+            {"role": "assistant", "content": "Done."},
+            {"role": "user", "content": req_subst},
+            {"role": "assistant", "content": "1. Draft routes.\n2. Add tests."},
+        ]
+        if with_rev:
+            m_s += [
+                {"role": "user", "content": "Revise the plan to include automated tests."},
+                {"role": "assistant", "content": "Updated plan."},
+            ]
+        m_s.append({"role": "user", "content": "implement the plan"})
+        p_s = cond_s.plan({"model": "TandemLLM", "messages": m_s, "tools": TOOLS},
+                          {"x-session-id": sid_s}, client_kind="chat-app", chat=True,
+                          request_id=f"sh-{with_rev}")
+        assert p_s.row["class_id"] == "code_edit", (with_rev, p_s.row)
+        assert "fastapi" in p_s.task_text.lower(), (with_rev, p_s.task_text)
+        assert "webgl" not in p_s.task_text.lower(), (with_rev, p_s.task_text)

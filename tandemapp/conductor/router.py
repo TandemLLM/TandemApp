@@ -1283,6 +1283,8 @@ class Router:
         recover_plan = (
             (leaving_plan or sh.prior_plan_mode
              or (sh.has_prior_plan_mode and signals.is_plan_execution(sh.user_text))
+             or (prev_cls is None and sh.n_user >= 2
+                 and signals.is_explicit_plan_execution(sh.user_text))
              or (cold_tool_turn and sh.has_prior_plan_mode)
              or same_raw_recovered)
             and not sh.plan_mode
