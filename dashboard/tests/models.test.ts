@@ -15,7 +15,8 @@ import { createMockMiddleware } from '../mock/server.ts';
 import { bound, writeOf } from '../mock/setup-relay.ts';
 import type { FleetDeployment, Placement, PlacementNode, SetupConfirm, WeightsCopyJob, WeightsMatrix } from '../src/api/fleet.ts';
 import { basisWord, capabilityWords, copyWords, countWords, depActions, depCounts, linkWords, managedWords, MEMBER_WORD, membersFor, memberTone, newDeployment, phaseWords, pickType, placeBar, scoped, setSimpleMode, shortId, simpleMode, sizeWords, SPLIT_MOVE, SPLIT_NO_PLAN, stageBar, tileFigures, weightsCell } from '../src/lib/models.ts';
-import { isCancelled, setConfirmer, setSetupNode, setupApi, setupBase } from '../src/setup/api.ts';
+import { ApiError } from '../src/api/client.ts';
+import { isCancelled, isMissingSetupError, setConfirmer, setSetupNode, setupApi, setupBase } from '../src/setup/api.ts';
 
 const FDIR = join(__dirname, '..', '..', 'contracts', 'fleet-v1');
 // allowUnionTypes: one fleet schema says a field as a string or a list (engine-connect-key-body `from`)
@@ -417,5 +418,13 @@ describe('the Setup Guide of another Spark (setup/api.ts)', () => {
     setConfirmer(async () => false);
     const b = await setupApi.reset({ level: 2, confirm: true } as never).catch((x) => x);
     expect([b.type, b.status, b.message]).toEqual(['blocked', 409, 'R-1 does not answer']);
+  });
+  it('treats the controller’s unmapped direct setup route as a missing local guide', () => {
+    expect(isMissingSetupError(new ApiError('/v1/setup/models', 404, 'missing'))).toBe(true);
+    expect(isMissingSetupError(new ApiError('/v1/setup/models', 403, 'no permission', 'forbidden',
+      { error: { code: 'unmapped_route' } }))).toBe(true);
+    expect(isMissingSetupError(new ApiError('/v1/setup/models', 403, 'denied', 'forbidden',
+      { error: { code: 'permission_denied' } }))).toBe(false);
+    expect(isMissingSetupError(new Error('offline'))).toBe(false);
   });
 });

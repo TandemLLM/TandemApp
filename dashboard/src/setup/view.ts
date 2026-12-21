@@ -26,7 +26,7 @@ import { hashFor, parseHash } from '../lib/router';
 import { rememberJob } from '../lib/restart';
 import { LightElement, type Loadable } from '../ui/base';
 import { emptyState as emptyPanel, errorState, icon, skeleton } from '../ui/bits';
-import { isCancelled, setConfirmer, setSetupNode, setupApi } from './api';
+import { isCancelled, isMissingSetupError, setConfirmer, setSetupNode, setupApi } from './api';
 import { fleetNow } from '../lib/fleet-state';
 import { sparksOf } from '../api/fleet';
 import { nodeChip } from '../ui/node-chip';
@@ -204,8 +204,10 @@ export class QseSetup extends LightElement {
     } catch (e) {
       const d = describeError(e);
       // VIS-252: a controller without an engine of its own (TandemApp on a Mac) has no /v1/setup:
-      // the guide is its first Spark's, through the controller
-      const n = !this.node && d.status === 404 ? sparksOf(fleetNow()?.nodes).find((x) => x.status !== 'off') : null;
+      // the guide is its first Spark's, through the controller. The accounts gate calls that
+      // direct route unmapped_route (403), while the other controller answers 404; both mean
+      // "no local guide", not a permission failure.
+      const n = !this.node && isMissingSetupError(e) ? sparksOf(fleetNow()?.nodes).find((x) => x.status !== 'off') : null;
       if (n) {
         location.replace(`${SERVE}${this.path.length ? `/${this.path.map(encodeURIComponent).join('/')}` : ''}?node=${encodeURIComponent(n.id)}`);
         return;

@@ -47,6 +47,15 @@ export function setupBase(): string {
   return node ? `/v1/fleet/nodes/${encodeURIComponent(node.id)}/setup` : '/v1/setup';
 }
 
+/** A missing local Setup Guide: the engine-less controller answers 404, or the accounts gate
+ *  refuses its unmapped direct /v1/setup route with 403 unmapped_route. */
+export function isMissingSetupError(e: unknown): boolean {
+  if (!(e instanceof ApiError)) return false;
+  if (e.status === 404) return true;
+  const body = e.body as { error?: { code?: string } } | undefined;
+  return e.status === 403 && body?.error?.code === 'unmapped_route';
+}
+
 /** asks the user about a write's plan on another node: true runs it */
 export type Confirmer = (plan: SetupConfirm) => Promise<boolean>;
 let confirmer: Confirmer | null = null;
