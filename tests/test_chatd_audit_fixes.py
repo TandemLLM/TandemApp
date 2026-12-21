@@ -528,3 +528,8 @@ def test_websocket_control_frame_and_continuation_frame_caps(monkeypatch):
 def test_preview_csp_sandboxes_direct_navigation():
     assert "sandbox allow-scripts allow-forms allow-popups allow-modals" in panes.PREVIEW_CSP
     assert "allow-same-origin" not in panes.PREVIEW_CSP
+
+
+if __name__ == "__main__":
+    from scriptmode import run
+    run(globals())

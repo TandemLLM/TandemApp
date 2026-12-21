@@ -201,12 +201,5 @@ def fake(**kw):
 
 
 def run(glb: dict) -> None:
-    passed = 0
-    t0 = time.time()
-    for name, fn in sorted(glb.items()):
-        if name.startswith("test_") and callable(fn):
-            fn()
-            realnode.check()
-            print(f"  {name:64s} ok")
-            passed += 1
-    print(f"{passed} passed in {time.time() - t0:.1f} s")
+    import scriptmode
+    scriptmode.run(glb)

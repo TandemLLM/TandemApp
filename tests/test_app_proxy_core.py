@@ -520,3 +520,8 @@ def test_deployment_act_does_not_resurrect_deleted_record():
     with pytest.raises(deployments.DeployError) as refused:
         deps.act("d", "start", {}, "admin", 100.0)
     assert refused.value.status == 404 and "d" not in deps._running
+
+
+if __name__ == "__main__":
+    from scriptmode import run
+    run(globals())
