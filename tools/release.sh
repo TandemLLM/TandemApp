@@ -9,8 +9,8 @@
 # Sections (--only takes a comma-separated list; the default is preflight,gate,tag,push,release,verify):
 #
 #   bump       VERSION, the chart's version and appVersion, the Homebrew formula's source tarball and page
-#              resource, and the README's
-#              install lines. CHANGELOG.md stays the author's. Writes files, no commit.
+#              resource and their sha256 (HOMEBREW_SOURCE_SHA256 and HOMEBREW_DASHBOARD_SHA256),
+#              and the README's install lines. CHANGELOG.md stays the author's. Writes files, no commit.
 #   preflight  read-only: a clean tree on main; the remote's main an ancestor of HEAD; no vX.Y.Z on the
 #              remote; every version line says X.Y.Z and none the previous release; CHANGELOG.md's first
 #              section is "## X.Y.Z, YYYY-MM-DD"; no commit since the previous tag carries a co-author or
@@ -73,11 +73,27 @@ PREV="$(g describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)
 # ------------------------------------------------------------------------------------------- bump
 bump() {
     say "== bump $VERSION"
+    local formula="$ROOT/packaging/homebrew/tandemapp.rb"
+    local source_sha="${HOMEBREW_SOURCE_SHA256:-}" dashboard_sha="${HOMEBREW_DASHBOARD_SHA256:-}"
+    if [ -z "$source_sha" ] || [ -z "$dashboard_sha" ]; then
+        echo "set HOMEBREW_SOURCE_SHA256 and HOMEBREW_DASHBOARD_SHA256 to the new artifacts' hashes;" \
+             "refusing to leave stale Homebrew hashes" >&2
+        exit 2
+    fi
+    case "$source_sha$dashboard_sha" in *[!0-9a-f]*)
+        echo "Homebrew hashes must be lowercase hexadecimal sha256" >&2; exit 2 ;;
+    esac
+    [ "${#source_sha}" -eq 64 ] && [ "${#dashboard_sha}" -eq 64 ] || {
+        echo "Homebrew hashes must be 64 hexadecimal characters" >&2; exit 2; }
     printf '%s\n' "$VERSION" > "$ROOT/VERSION"
     sed -i.bak -E "s/^version: .*/version: $VERSION/; s/^appVersion: .*/appVersion: \"$VERSION\"/" "$ROOT/charts/tandemapp/Chart.yaml"
-    sed -i.bak -E "s#archive/refs/tags/v[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz#archive/refs/tags/$TAG.tar.gz#; s#releases/download/v[0-9]+\.[0-9]+\.[0-9]+/tandemapp-dashboard-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz#releases/download/$TAG/tandemapp-dashboard-$VERSION.tar.gz#" "$ROOT/packaging/homebrew/tandemapp.rb"
+    sed -i.bak -E "s#archive/refs/tags/v[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz#archive/refs/tags/$TAG.tar.gz#; s#releases/download/v[0-9]+\.[0-9]+\.[0-9]+/tandemapp-dashboard-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz#releases/download/$TAG/tandemapp-dashboard-$VERSION.tar.gz#" "$formula"
+    sed -i.bak -E "s#^  sha256 \"[0-9a-fA-F]{64}\"#  sha256 \"$source_sha\"#" "$formula"
+    sed -i.bak -E "/resource \"dashboard\" do/,/^  end/ s#^    sha256 \"[0-9a-fA-F]{64}\"#    sha256 \"$dashboard_sha\"#" "$formula"
+    grep -qF "  sha256 \"$source_sha\"" "$formula" || { echo "Homebrew source sha256 was not updated" >&2; exit 1; }
+    grep -qF "    sha256 \"$dashboard_sha\"" "$formula" || { echo "Homebrew dashboard sha256 was not updated" >&2; exit 1; }
     sed -i.bak -E "s#v[0-9]+\.[0-9]+\.[0-9]+/tandemapp-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz#$TAG/tandemapp-$VERSION.tar.gz#g; s#tandemapp-[0-9]+\.[0-9]+\.[0-9]+(\.tar\.gz|/packaging|-py3-none-any\.whl|\.tgz)#tandemapp-$VERSION\1#g; s#tandemapp-dashboard-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz#tandemapp-dashboard-$VERSION.tar.gz#g" "$ROOT/README.md"
-    rm -f "$ROOT/charts/tandemapp/Chart.yaml.bak" "$ROOT/packaging/homebrew/tandemapp.rb.bak" "$ROOT/README.md.bak"
+    rm -f "$ROOT/charts/tandemapp/Chart.yaml.bak" "$formula.bak" "$ROOT/README.md.bak"
     say "written; CHANGELOG.md's \"## $VERSION, YYYY-MM-DD\" section stays the author's"
 }
 
@@ -131,7 +147,9 @@ step page;  python3 tools/dashboard_bundle.py build --commit "$(cat "$D/sha")" >
 step venv;  python3 -m venv "$D/venv" && "$D/venv/bin/pip" install -q ".[host]" pytest jsonschema pyyaml > "$D/venv.log" 2>&1 || { echo "GATE FAIL venv"; exit 1; }
 step suite; mkdir -p "$D/suite"
 ls tests/test_*.py | xargs -P 4 -n 1 "$D/venv/bin/python" tests/script_suite.py --all --out "$D/suite/logs" > "$D/suite/RESULT" 2>&1
+suite_rc=$?
 grep -E "fail=[1-9]|FAIL \(" "$D/suite/RESULT" | head -20 > "$D/suite/bad"
+[ "$suite_rc" -eq 0 ] || echo "script_suite exited $suite_rc" >> "$D/suite/bad"
 [ "$(grep -c '^files=' "$D/suite/RESULT")" = "$(ls tests/test_*.py | wc -l | tr -d ' ')" ] || echo "not every test file reported" >> "$D/suite/bad"
 step files; mkdir -p "$D/out"; "$D/venv/bin/python" tools/app_release.py pack --out "$D/out/tandemapp-$(cat VERSION).tar.gz" > "$D/files.log" 2>&1 \
   && w="$("$D/venv/bin/python" -m proxy package --out "$D/wheel" 2>>"$D/files.log" | head -1)" && cp "$w" "$D/out/" || { echo "GATE FAIL files"; exit 1; }

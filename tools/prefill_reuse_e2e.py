@@ -217,7 +217,7 @@ def main() -> int:
         step += 1
     report = {"conversation": conv, "url": a.url, "history_tokens": a.history_tokens,
               "turns": rows, "parallel": parallel.get("row"),
-              "pass": all(r["resumed_at_end"] for r in rows if r["resumed_at_end"] is not None)
+              "pass": bool(rows) and all(r["resumed_at_end"] is True for r in rows)
               and (parallel.get("row") or {}).get("slot") not in (0, None)}
     print(json.dumps({"pass": report["pass"], "parallel_slot": (parallel.get("row") or {})
                       .get("slot")}), flush=True)

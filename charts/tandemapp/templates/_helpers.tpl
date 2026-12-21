@@ -176,8 +176,12 @@ an upgrade, else off (a new install starts bare) */}}
 
 {{/* the checks a bad combination of values fails on */}}
 {{- define "tandemapp.validate" -}}
-{{- if not .Values.release.id -}}
+{{- $release := toString .Values.release.id -}}
+{{- if not $release -}}
 {{- fail "release.id is required (the folder name in the release archive)" -}}
+{{- end -}}
+{{- if or (not (regexMatch "^[A-Za-z0-9._-]+$" $release)) (eq $release ".") (eq $release "..") -}}
+{{- fail "release.id must be one safe folder name (letters, digits, dot, underscore or hyphen)" -}}
 {{- end -}}
 {{- if and .Values.release.archive.url (not .Values.release.archive.sha256) -}}
 {{- fail "release.archive.sha256 is required with release.archive.url" -}}

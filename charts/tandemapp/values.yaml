@@ -16,14 +16,15 @@ imagePullSecrets: []
 # -- the release the pod runs: an archive `tandemapp-<id>.tar.gz` holding one folder `<id>/` with
 # the source tree, the built page (dashboard/dist) and a wheelhouse/ for the virtualenv
 release:
-  # the release's id (the folder in the archive; the commit's short hash). Required.
+  # the release's id (the folder in the archive; the commit's short hash). Required; one safe
+  # folder name, with no path separators or `.`/`..` components.
   id: ""
   # where the init container gets the archive. With url empty it waits until the file
   # `<persistence.mountPath>/incoming/tandemapp-<id>.tar.gz` is there (copy it in with the
   # `kubectl cp` line NOTES prints), for at most waitSeconds, then fails and the pod retries.
   archive:
     url: ""
-    # the archive's sha256: required with url, checked when set
+    # the archive's sha256: required before an archive is unpacked, including kubectl cp flow
     sha256: ""
     waitSeconds: 1800
   # what the virtualenv gets, from the archive's wheelhouse only (no index is asked)

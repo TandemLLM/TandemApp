@@ -21,6 +21,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 CALL_TIMEOUT_S = 600.0
+MAX_BODY_BYTES = 8 << 20       # a JSON-RPC request, not an unbounded allocation
 
 
 class Child:
@@ -141,9 +142,24 @@ def make_handler(child: Child, path: str):
         def do_POST(self):
             if self.path.split("?")[0] != path:
                 return self._send(404, b"", "text/plain")
+            raw = self.headers.get("Content-Length")
             try:
-                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+                if raw is None or not raw.strip():
+                    n = 0
+                elif not raw.isascii() or not raw.isdigit():
+                    raise ValueError("Content-Length is not ASCII digits")
+                else:
+                    n = int(raw)
             except ValueError:
+                self.close_connection = True       # the body was not consumed
+                return self._send(400, b'{"error":"bad content length"}')
+            if n > MAX_BODY_BYTES:
+                self.close_connection = True       # the body was not consumed
+                return self._send(413, b'{"error":"body too large"}')
+            try:
+                body = json.loads(self.rfile.read(n))
+            except ValueError:
+                self.close_connection = True
                 return self._send(400, b'{"error":"bad json"}')
             msgs = body if isinstance(body, list) else [body]
             answers = [a for a in (child.handle(m) for m in msgs) if a is not None]

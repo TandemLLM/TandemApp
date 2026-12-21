@@ -79,8 +79,11 @@ def stage(out: str, dist: str | None = None) -> int:
 
 
 def pack(out: str, dist: str | None = None) -> str:
-    ents = entries(dist)
     version = inst.read_version(APP)
+    if (not version or version in (".", "..") or os.path.isabs(version)
+            or "/" in version or "\\" in version or "\n" in version or "\r" in version):
+        raise SystemExit("app_release: VERSION must be one safe version component, not a path")
+    ents = entries(dist)
     top = f"tandemapp-{version}"
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as tar:

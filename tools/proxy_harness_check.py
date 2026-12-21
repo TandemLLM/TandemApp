@@ -110,9 +110,11 @@ def main(argv=None) -> int:
             {"role": "user", "content": "Read utils.py and explain add"}]}
         st3, _, out3 = px.post("/v1/chat/completions", title, headers=UA, timeout=120)
         rows = px.rows()
-        side = [r for r in rows if r.get("client_kind") != "harness"][-1] if rows else {}
-        check("side_title", st3 == 200 and (side.get("completion_tokens") or 0) <= 64,
-              status=st3, completion_tokens=side.get("completion_tokens"))
+        side_rows = [r for r in rows if r.get("client_kind") != "harness"]
+        side = side_rows[-1] if side_rows else None
+        check("side_title", st3 == 200 and side is not None and
+              side.get("completion_tokens") is not None and side["completion_tokens"] <= 64,
+              status=st3, completion_tokens=(side or {}).get("completion_tokens"))
         res["ledger_harness_rows"] = sum(1 for r in rows if r.get("client_kind") == "harness")
     res["ok"] = ok_all
     if a.out:

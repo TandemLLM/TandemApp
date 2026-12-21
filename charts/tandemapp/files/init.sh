@@ -5,6 +5,12 @@
 set -euo pipefail
 ROOT=$TA_ROOT
 REL=$TA_RELEASE
+case "$REL" in
+  ''|.|..|*/*|*[!A-Za-z0-9._-]*)
+    echo "[init] invalid TA_RELEASE: $REL (one safe folder name)" >&2
+    exit 2
+    ;;
+esac
 DEST=$ROOT/releases/$REL
 ARC=$ROOT/incoming/tandemapp-$REL.tar.gz
 umask 027
@@ -28,10 +34,18 @@ if [ ! -f "$DEST/.ready" ]; then
     # a copy in progress: wait until the size holds still
     s=-1; while [ "$(stat -c %s "$ARC")" != "$s" ]; do s=$(stat -c %s "$ARC"); sleep 3; done
   fi
-  if [ -n "${TA_ARCHIVE_SHA256:-}" ]; then
-    echo "$TA_ARCHIVE_SHA256  $ARC" | sha256sum -c - >/dev/null || { echo "[init] sha256 differs: $ARC"; exit 1; }
-    echo "[init] archive sha256 ok"
+  if [ -z "${TA_ARCHIVE_SHA256:-}" ]; then
+    echo "[init] TA_ARCHIVE_SHA256 is required; refusing an unverified archive" >&2
+    exit 1
   fi
+  case "$TA_ARCHIVE_SHA256" in *[!0-9a-fA-F]*)
+    echo "[init] invalid TA_ARCHIVE_SHA256" >&2
+    exit 2
+    ;;
+  esac
+  [ "${#TA_ARCHIVE_SHA256}" -eq 64 ] || { echo "[init] TA_ARCHIVE_SHA256 must be 64 hex characters" >&2; exit 2; }
+  echo "$TA_ARCHIVE_SHA256  $ARC" | sha256sum -c - >/dev/null || { echo "[init] sha256 differs: $ARC"; exit 1; }
+  echo "[init] archive sha256 ok"
   if [ -e "$DEST" ]; then
     # an unpack that did not finish: kept aside, never removed here
     mv "$DEST" "$ROOT/releases/.unfinished-$REL-$(date -u +%Y%m%dT%H%M%SZ)"

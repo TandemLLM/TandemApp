@@ -29,8 +29,8 @@
 # pyproject.toml asks for 3.11.
 #
 # The environment: run by hand in an installed tree (no serve.env in the environment, REPO unset),
-# DIR/run/ops/serve.env and its local.env are read as start.sh reads them; then QSE_CHATD_ENV, else
-# run/chatd.env of the install or of TOP, when there is one. The forward key,
+# DIR/run/ops/serve.env and its local.env are parsed as KEY=VALUE data (never executed); then
+# QSE_CHATD_ENV, else run/chatd.env of the install or of TOP, when there is one. The forward key,
 # QSE_CHAT_FORWARD_KEY, comes from the secrets file the engine reads (QSE_SECRETS, else
 # $QSE_STATE_DIR/secrets.env, else ~/.qwen38-spark-engine/secrets.env, start.sh's order); with no
 # key there chatd makes <data>/forward.key, which the engine reads too. The admin and metrics
@@ -41,6 +41,42 @@
 # `--front HOST:PORT` also serves the dashboard and the Chat tab from this process, for an engine
 # whose server has no /v1/chat-app forward yet (chatd/front.py).
 set -eu
+
+# Env files are data, not shell programs. Accept KEY=VALUE lines (optionally `export`),
+# ignore other lines (serve.env can contain its local.env loader), and never evaluate values.
+read_env_file() {
+    local file=$1 line key value
+    [ -f "$file" ] || return 0
+    while IFS= read -r line || [ -n "${line:-}" ]; do
+        line=${line%$'\r'}
+        line=${line#"${line%%[![:space:]]*}"}
+        line=${line%"${line##*[![:space:]]}"}
+        case "$line" in ''|\#*) continue ;; esac
+        case "$line" in
+            export[[:space:]]*)
+                line=${line#export}
+                line=${line#"${line%%[![:space:]]*}"} ;;
+        esac
+        case "$line" in *=*) ;; *) continue ;; esac
+        key=${line%%=*}
+        value=${line#*=}
+        key=${key#"${key%%[![:space:]]*}"}
+        key=${key%"${key##*[![:space:]]}"}
+        value=${value#"${value%%[![:space:]]*}"}
+        value=${value%"${value##*[![:space:]]}"}
+        case "$key" in
+            ''|[0-9]*|*[!A-Za-z0-9_]*)
+                echo "[chatd] $file: not a KEY=VALUE line" >&2
+                return 1 ;;
+        esac
+        case "$value" in
+            \"*\"|\'*\') value=${value:1:${#value}-2} ;;
+        esac
+        printf -v "$key" '%s' "$value"
+        export "$key"
+    done < "$file"
+}
+
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 WHEEL_PY=""
 if [ "$(basename "$HERE")" = chatd ] && [ -f "$HERE/__init__.py" ] && [ -f "$HERE/__main__.py" ]; then
@@ -52,11 +88,12 @@ if [ -f "$HERE/../server/app.py" ]; then TOP="$(cd "$HERE/.." && pwd)"; fi
 UP="$(cd "$TOP/.." && pwd)"                  # an install's DIR when TOP is DIR/src
 if [ -n "$WHEEL_PY" ]; then TOP="$HOME/.tandemllm"; UP="$HOME"; fi
 if [ -z "${REPO:-}" ] && [ -f "$UP/.tandemllm-install" ] && [ -f "$UP/run/ops/serve.env" ]; then
-    set +u; set -a; . "$UP/run/ops/serve.env"; set +a; set -u
+    read_env_file "$UP/run/ops/serve.env"
+    read_env_file "$UP/run/local.env"
 fi
 CHATD_ENV="${QSE_CHATD_ENV:-$TOP/run/chatd.env}"
 [ -n "${QSE_CHATD_ENV:-}" ] || [ ! -f "$UP/.tandemllm-install" ] || CHATD_ENV="$UP/run/chatd.env"
-if [ -f "$CHATD_ENV" ]; then set +u; set -a; . "$CHATD_ENV"; set +a; set -u; fi
+if [ -f "$CHATD_ENV" ]; then read_env_file "$CHATD_ENV"; fi
 DATA="${QSE_CHAT_DATA:-$HOME/.tandemllm/chat}"
 PIDF="$DATA/chatd.pid"
 LOG="${QSE_CHAT_LOG:-$TOP/logs/chatd.log}"

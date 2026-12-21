@@ -133,6 +133,23 @@ def _x(path: str, base: str) -> str:
     return path if os.path.isabs(path) else os.path.normpath(os.path.join(base, path))
 
 
+def _inside(base: str, name: str, what: str) -> str:
+    """Resolve a suite-supplied relative path below `base`, refusing path escapes."""
+    if not isinstance(name, str) or not name or os.path.isabs(name) or name.startswith("\\"):
+        raise ValueError(f"{what}: expected a relative path, got {name!r}")
+    if ".." in name.replace("\\", "/").split("/"):
+        raise ValueError(f"{what}: path escapes its folder: {name!r}")
+    base = os.path.abspath(base)
+    path = os.path.abspath(os.path.join(base, name))
+    try:
+        inside = os.path.commonpath((base, path)) == base
+    except ValueError:
+        inside = False
+    if not inside:
+        raise ValueError(f"{what}: path escapes its folder: {name!r}")
+    return path
+
+
 # ------------------------------------------------------------------ suites
 
 def load_suites(path: str = SUITES, only=None, include_disabled: bool = False) -> list[dict]:
@@ -300,7 +317,9 @@ def pristine_check(suite: dict, before: dict, run_dir: str | None) -> dict:
     for p in suite.get("pristine") or ():
         if p.startswith("run:") and run_dir:
             rel = p[4:]
-            if sha(os.path.join(run_dir, rel)) != sha(os.path.join(suite["template"], rel)):
+            run_path = _inside(run_dir, rel, "pristine run path")
+            template_path = _inside(suite["template"], rel, "pristine template path")
+            if sha(run_path) != sha(template_path):
                 changed.append(p)
     return {"ok": not changed, "changed": changed}
 
@@ -312,11 +331,11 @@ def restore_run_files(suite: dict, run_dir: str, changed: list[str]) -> list[str
     for p in changed:
         if p.startswith("run:"):
             rel = p[4:]
-            src = os.path.join(suite["template"], rel)
+            src = _inside(suite["template"], rel, "pristine template path")
+            dst = _inside(run_dir, rel, "pristine run path")
             if os.path.isfile(src):
-                os.makedirs(os.path.dirname(os.path.join(run_dir, rel)) or run_dir,
-                            exist_ok=True)
-                shutil.copy2(src, os.path.join(run_dir, rel))
+                os.makedirs(os.path.dirname(dst) or run_dir, exist_ok=True)
+                shutil.copy2(src, dst)
                 out.append(rel)
     return out
 
@@ -329,13 +348,14 @@ def prepare(suite: dict, run_dir: str, clock: str | None = None) -> None:
     names = suite.get("copy") or sorted(os.listdir(src))
     os.makedirs(run_dir)
     for name in names:
-        s, d = os.path.join(src, name), os.path.join(run_dir, name)
+        s = _inside(src, name, "copy source")
+        d = _inside(run_dir, name, "copy destination")
         if os.path.isdir(s):
             shutil.copytree(s, d, ignore=shutil.ignore_patterns(".git"))
         elif os.path.exists(s):
             shutil.copy2(s, d)
     for name in suite.get("rewrite_files") or ():
-        p = os.path.join(run_dir, name)
+        p = _inside(run_dir, name, "rewrite_files path")
         if os.path.isfile(p):
             with open(p) as f:
                 text = f.read()
@@ -506,7 +526,7 @@ def final_shot(suite: dict, run_dir: str) -> str | None:
     checker's heatmap (`*.check.png`) is never a shot."""
     for pat in suite.get("final_shot") or ():
         sub, name = os.path.split(pat)
-        folder = os.path.join(run_dir, sub)
+        folder = _inside(run_dir, sub or ".", "final_shot path")
         try:
             names = os.listdir(folder)
         except OSError:
@@ -576,7 +596,8 @@ def apply_final(gates: list[dict], suite: dict, fin: dict | None, run_dir: str, 
             continue
         if g["minutes"] is None:
             if fin.get("shot"):
-                t = os.path.getmtime(os.path.join(run_dir, fin["shot"]))
+                shot = _inside(run_dir, fin["shot"], "final shot path")
+                t = os.path.getmtime(shot)
                 g["minutes"] = round(max(0.0, t - t0) / 60.0, 2)
             else:
                 g["minutes"] = end_minutes
