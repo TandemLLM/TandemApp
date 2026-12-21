@@ -125,9 +125,14 @@ def validate(value, schema: dict, *, root: str = ROOT, doc: dict | None = None,
             elif value >= limit:
                 errs.append(f"{path}: {value!r} is not below {limit}")
         if schema.get("multipleOf"):
-            quotient = value / schema["multipleOf"]
-            if not math.isclose(quotient, round(quotient), rel_tol=1e-9, abs_tol=1e-9):
-                errs.append(f"{path}: {value!r} is not a multiple of {schema['multipleOf']}")
+            mult = schema["multipleOf"]
+            if not math.isfinite(value) or not math.isfinite(mult):
+                errs.append(f"{path}: {value!r} is not a multiple of {mult}")
+            else:
+                quotient = value / mult
+                if not math.isfinite(quotient) or \
+                        not math.isclose(quotient, round(quotient), rel_tol=1e-9, abs_tol=1e-9):
+                    errs.append(f"{path}: {value!r} is not a multiple of {mult}")
     if isinstance(value, str):
         if "minLength" in schema and len(value) < schema["minLength"]:
             errs.append(f"{path}: string is shorter than {schema['minLength']}")

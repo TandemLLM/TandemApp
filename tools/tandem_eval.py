@@ -139,8 +139,8 @@ def _inside(base: str, name: str, what: str) -> str:
         raise ValueError(f"{what}: expected a relative path, got {name!r}")
     if ".." in name.replace("\\", "/").split("/"):
         raise ValueError(f"{what}: path escapes its folder: {name!r}")
-    base = os.path.abspath(base)
-    path = os.path.abspath(os.path.join(base, name))
+    base = os.path.realpath(base)
+    path = os.path.realpath(os.path.join(base, name))
     try:
         inside = os.path.commonpath((base, path)) == base
     except ValueError:

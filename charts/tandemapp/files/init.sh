@@ -18,6 +18,18 @@ mkdir -p "$ROOT/releases" "$ROOT/incoming" "$ROOT/state" "$ROOT/home" "$ROOT/ca"
 chmod 700 "$ROOT/state" "$ROOT/backups"
 
 if [ ! -f "$DEST/.ready" ]; then
+  if [ -n "${TA_ARCHIVE_URL:-}" ] && [ -z "${TA_ARCHIVE_SHA256:-}" ]; then
+    echo "[init] TA_ARCHIVE_SHA256 is required when TA_ARCHIVE_URL is set" >&2
+    exit 1
+  fi
+  if [ -n "${TA_ARCHIVE_SHA256:-}" ]; then
+    case "$TA_ARCHIVE_SHA256" in *[!0-9a-fA-F]*)
+      echo "[init] invalid TA_ARCHIVE_SHA256" >&2
+      exit 2
+      ;;
+    esac
+    [ "${#TA_ARCHIVE_SHA256}" -eq 64 ] || { echo "[init] TA_ARCHIVE_SHA256 must be 64 hex characters" >&2; exit 2; }
+  fi
   if [ -n "${TA_ARCHIVE_URL:-}" ] && [ ! -f "$ARC" ]; then
     echo "[init] fetching the release archive"
     python3 -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' \
@@ -34,18 +46,10 @@ if [ ! -f "$DEST/.ready" ]; then
     # a copy in progress: wait until the size holds still
     s=-1; while [ "$(stat -c %s "$ARC")" != "$s" ]; do s=$(stat -c %s "$ARC"); sleep 3; done
   fi
-  if [ -z "${TA_ARCHIVE_SHA256:-}" ]; then
-    echo "[init] TA_ARCHIVE_SHA256 is required; refusing an unverified archive" >&2
-    exit 1
+  if [ -n "${TA_ARCHIVE_SHA256:-}" ]; then
+    echo "$TA_ARCHIVE_SHA256  $ARC" | sha256sum -c - >/dev/null || { echo "[init] sha256 differs: $ARC"; exit 1; }
+    echo "[init] archive sha256 ok"
   fi
-  case "$TA_ARCHIVE_SHA256" in *[!0-9a-fA-F]*)
-    echo "[init] invalid TA_ARCHIVE_SHA256" >&2
-    exit 2
-    ;;
-  esac
-  [ "${#TA_ARCHIVE_SHA256}" -eq 64 ] || { echo "[init] TA_ARCHIVE_SHA256 must be 64 hex characters" >&2; exit 2; }
-  echo "$TA_ARCHIVE_SHA256  $ARC" | sha256sum -c - >/dev/null || { echo "[init] sha256 differs: $ARC"; exit 1; }
-  echo "[init] archive sha256 ok"
   if [ -e "$DEST" ]; then
     # an unpack that did not finish: kept aside, never removed here
     mv "$DEST" "$ROOT/releases/.unfinished-$REL-$(date -u +%Y%m%dT%H%M%SZ)"

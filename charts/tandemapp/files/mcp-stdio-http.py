@@ -142,7 +142,15 @@ def make_handler(child: Child, path: str):
         def do_POST(self):
             if self.path.split("?")[0] != path:
                 return self._send(404, b"", "text/plain")
-            raw = self.headers.get("Content-Length")
+            if self.headers.get("Transfer-Encoding") is not None:
+                self.close_connection = True       # the body was not consumed
+                return self._send(400, b'{"error":"transfer-encoding not supported"}')
+            vals = self.headers.get_all("Content-Length") \
+                if hasattr(self.headers, "get_all") else None
+            if vals is not None and len(vals) > 1:
+                self.close_connection = True       # the body was not consumed
+                return self._send(400, b'{"error":"duplicate content length"}')
+            raw = vals[0] if vals else self.headers.get("Content-Length")
             try:
                 if raw is None or not raw.strip():
                     n = 0

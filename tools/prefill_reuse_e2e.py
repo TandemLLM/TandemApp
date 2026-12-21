@@ -120,6 +120,13 @@ def ledger_row(path: str, rid: str, wait_s: float = 20) -> dict | None:
     return None
 
 
+def report_passed(rows: list[dict], parallel: dict | None) -> bool:
+    """Turn 0 is a cold prefill (`resumed_at_end is None`); every subsequent turn must resume."""
+    return (len(rows) > 1
+            and all(r["resumed_at_end"] is True for r in rows[1:])
+            and (parallel or {}).get("slot") not in (0, None))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--url", default="http://127.0.0.1:8000")
@@ -217,8 +224,7 @@ def main() -> int:
         step += 1
     report = {"conversation": conv, "url": a.url, "history_tokens": a.history_tokens,
               "turns": rows, "parallel": parallel.get("row"),
-              "pass": bool(rows) and all(r["resumed_at_end"] is True for r in rows)
-              and (parallel.get("row") or {}).get("slot") not in (0, None)}
+              "pass": report_passed(rows, parallel.get("row"))}
     print(json.dumps({"pass": report["pass"], "parallel_slot": (parallel.get("row") or {})
                       .get("slot")}), flush=True)
     out = a.out or os.path.join(ROOT, "results", "prefill-reuse", f"{stamp}.json")

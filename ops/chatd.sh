@@ -43,38 +43,161 @@
 set -eu
 
 # Env files are data, not shell programs. Accept KEY=VALUE lines (optionally `export`),
-# ignore other lines (serve.env can contain its local.env loader), and never evaluate values.
+# skip non-assignment shell lines (e.g., `if [ ... = ... ]` / `source`), strip unquoted `#`
+# comments, preserve matched quoting without corrupting `"a" "b"`, and expand only safe
+# `$VAR` / `${VAR}` references (never executing `$(...)` or backticks).
+_expand_env_vars() {
+    local _s=$1 _dq=$2 _out="" _i=0 _len=${#1} _ch _nxt _rest _var _end _in_sq=0 _in_dq=0
+    while [ "$_i" -lt "$_len" ]; do
+        _ch=${_s:_i:1}
+        if [ "$_dq" = 0 ] && [ "$_in_sq" = 1 ]; then
+            _out+="$_ch"
+            [ "$_ch" = "'" ] && _in_sq=0
+            _i=$((_i + 1))
+            continue
+        fi
+        if [ "$_ch" = "\\" ] && [ $((_i + 1)) -lt "$_len" ]; then
+            _nxt=${_s:_i+1:1}
+            if [ "$_dq" = 1 ]; then
+                case "$_nxt" in
+                    \"|\\|\$|\`) _out+="$_nxt" ;;
+                    *) _out+="\\$_nxt" ;;
+                esac
+            elif [ "$_in_dq" = 1 ]; then
+                _out+="\\$_nxt"
+            else
+                _out+="$_nxt"
+            fi
+            _i=$((_i + 2))
+            continue
+        fi
+        if [ "$_dq" = 0 ]; then
+            if [ "$_in_dq" = 0 ] && [ "$_ch" = "'" ]; then
+                _in_sq=1; _out+="$_ch"; _i=$((_i + 1)); continue
+            fi
+            if [ "$_ch" = '"' ]; then
+                if [ "$_in_dq" = 1 ]; then _in_dq=0; else _in_dq=1; fi
+                _out+="$_ch"; _i=$((_i + 1)); continue
+            fi
+        fi
+        if [ "$_ch" = '$' ] && [ $((_i + 1)) -lt "$_len" ]; then
+            _nxt=${_s:_i+1:1}
+            if [ "$_nxt" = '{' ]; then
+                _rest=${_s:_i+2}
+                case "$_rest" in
+                    *\}*)
+                        _var=${_rest%%\}*}
+                        case "$_var" in
+                            ''|[0-9]*|*[!A-Za-z0-9_]*)
+                                _out+='$'; _i=$((_i + 1)) ;;
+                            *)
+                                _out+="${!_var-}"
+                                _i=$((_i + 3 + ${#_var})) ;;
+                        esac ;;
+                    *)
+                        _out+='$'; _i=$((_i + 1)) ;;
+                esac
+                continue
+            fi
+            case "$_nxt" in
+                [A-Za-z_])
+                    _end=$((_i + 2))
+                    while [ "$_end" -lt "$_len" ]; do
+                        case "${_s:_end:1}" in
+                            [A-Za-z0-9_]) _end=$((_end + 1)) ;;
+                            *) break ;;
+                        esac
+                    done
+                    _var=${_s:_i+1:_end-_i-1}
+                    _out+="${!_var-}"
+                    _i=$_end
+                    continue ;;
+            esac
+        fi
+        _out+="$_ch"
+        _i=$((_i + 1))
+    done
+    _ENV_VAL="$_out"
+}
+
+_parse_env_value() {
+    local _raw=$1 _i=0 _len _q="" _ch _prev="" _s _inner _matched=0
+    _raw=${_raw#"${_raw%%[![:space:]]*}"}
+    _len=${#_raw}
+    while [ "$_i" -lt "$_len" ]; do
+        _ch=${_raw:_i:1}
+        if [ "$_q" = "'" ]; then
+            [ "$_ch" = "'" ] && _q=""
+        elif [ "$_q" = '"' ]; then
+            if [ "$_ch" = "\\" ] && [ $((_i + 1)) -lt "$_len" ]; then
+                _i=$((_i + 2)); _prev=""; continue
+            fi
+            [ "$_ch" = '"' ] && _q=""
+        else
+            if [ "$_ch" = "\\" ] && [ $((_i + 1)) -lt "$_len" ]; then
+                _i=$((_i + 2)); _prev=""; continue
+            fi
+            if [ "$_ch" = "'" ] || [ "$_ch" = '"' ]; then
+                _q="$_ch"
+            elif [ "$_ch" = '#' ] && { [ "$_i" -eq 0 ] || [ "$_prev" = " " ] || [ "$_prev" = $'\t' ]; }; then
+                _raw=${_raw:0:_i}
+                break
+            fi
+        fi
+        _prev="$_ch"
+        _i=$((_i + 1))
+    done
+    _s=${_raw%"${_raw##*[![:space:]]}"}
+    _len=${#_s}
+    if [ "$_len" -ge 2 ] && [ "${_s:0:1}" = "'" ] && [ "${_s:_len-1:1}" = "'" ]; then
+        _inner=${_s:1:_len-2}
+        case "$_inner" in
+            *\'*) ;;
+            *) _ENV_VAL="$_inner"; return 0 ;;
+        esac
+    elif [ "$_len" -ge 2 ] && [ "${_s:0:1}" = '"' ] && [ "${_s:_len-1:1}" = '"' ]; then
+        _i=1; _matched=0
+        while [ "$_i" -lt "$_len" ]; do
+            _ch=${_s:_i:1}
+            if [ "$_ch" = "\\" ] && [ $((_i + 1)) -lt "$_len" ]; then
+                _i=$((_i + 2)); continue
+            fi
+            if [ "$_ch" = '"' ]; then
+                [ "$_i" -eq $((_len - 1)) ] && _matched=1
+                break
+            fi
+            _i=$((_i + 1))
+        done
+        if [ "$_matched" = 1 ]; then
+            _expand_env_vars "${_s:1:_len-2}" 1
+            return 0
+        fi
+    fi
+    _expand_env_vars "$_s" 0
+}
+
 read_env_file() {
-    local file=$1 line key value
-    [ -f "$file" ] || return 0
-    while IFS= read -r line || [ -n "${line:-}" ]; do
-        line=${line%$'\r'}
-        line=${line#"${line%%[![:space:]]*}"}
-        line=${line%"${line##*[![:space:]]}"}
-        case "$line" in ''|\#*) continue ;; esac
-        case "$line" in
+    local _env_file=$1 _env_line _env_key _env_raw _ENV_VAL
+    [ -f "$_env_file" ] || return 0
+    while IFS= read -r _env_line || [ -n "${_env_line:-}" ]; do
+        _env_line=${_env_line%$'\r'}
+        _env_line=${_env_line#"${_env_line%%[![:space:]]*}"}
+        case "$_env_line" in ''|\#*) continue ;; esac
+        case "$_env_line" in
             export[[:space:]]*)
-                line=${line#export}
-                line=${line#"${line%%[![:space:]]*}"} ;;
+                _env_line=${_env_line#export}
+                _env_line=${_env_line#"${_env_line%%[![:space:]]*}"} ;;
         esac
-        case "$line" in *=*) ;; *) continue ;; esac
-        key=${line%%=*}
-        value=${line#*=}
-        key=${key#"${key%%[![:space:]]*}"}
-        key=${key%"${key##*[![:space:]]}"}
-        value=${value#"${value%%[![:space:]]*}"}
-        value=${value%"${value##*[![:space:]]}"}
-        case "$key" in
-            ''|[0-9]*|*[!A-Za-z0-9_]*)
-                echo "[chatd] $file: not a KEY=VALUE line" >&2
-                return 1 ;;
+        case "$_env_line" in *=*) ;; *) continue ;; esac
+        _env_key=${_env_line%%=*}
+        case "$_env_key" in
+            ''|[0-9]*|*[!A-Za-z0-9_]*) continue ;;
         esac
-        case "$value" in
-            \"*\"|\'*\') value=${value:1:${#value}-2} ;;
-        esac
-        printf -v "$key" '%s' "$value"
-        export "$key"
-    done < "$file"
+        _env_raw=${_env_line#*=}
+        _parse_env_value "$_env_raw"
+        printf -v "$_env_key" '%s' "$_ENV_VAL"
+        export "$_env_key"
+    done < "$_env_file"
 }
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"

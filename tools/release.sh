@@ -75,23 +75,28 @@ bump() {
     say "== bump $VERSION"
     local formula="$ROOT/packaging/homebrew/tandemapp.rb"
     local source_sha="${HOMEBREW_SOURCE_SHA256:-}" dashboard_sha="${HOMEBREW_DASHBOARD_SHA256:-}"
-    if [ -z "$source_sha" ] || [ -z "$dashboard_sha" ]; then
-        echo "set HOMEBREW_SOURCE_SHA256 and HOMEBREW_DASHBOARD_SHA256 to the new artifacts' hashes;" \
-             "refusing to leave stale Homebrew hashes" >&2
-        exit 2
+    if [ -n "$source_sha" ] || [ -n "$dashboard_sha" ]; then
+        if [ -z "$source_sha" ] || [ -z "$dashboard_sha" ]; then
+            echo "set both HOMEBREW_SOURCE_SHA256 and HOMEBREW_DASHBOARD_SHA256 (or neither for a pre-tag bump)" >&2
+            exit 2
+        fi
+        case "$source_sha$dashboard_sha" in *[!0-9a-f]*)
+            echo "Homebrew hashes must be lowercase hexadecimal sha256" >&2; exit 2 ;;
+        esac
+        [ "${#source_sha}" -eq 64 ] && [ "${#dashboard_sha}" -eq 64 ] || {
+            echo "Homebrew hashes must be 64 hexadecimal characters" >&2; exit 2; }
     fi
-    case "$source_sha$dashboard_sha" in *[!0-9a-f]*)
-        echo "Homebrew hashes must be lowercase hexadecimal sha256" >&2; exit 2 ;;
-    esac
-    [ "${#source_sha}" -eq 64 ] && [ "${#dashboard_sha}" -eq 64 ] || {
-        echo "Homebrew hashes must be 64 hexadecimal characters" >&2; exit 2; }
     printf '%s\n' "$VERSION" > "$ROOT/VERSION"
     sed -i.bak -E "s/^version: .*/version: $VERSION/; s/^appVersion: .*/appVersion: \"$VERSION\"/" "$ROOT/charts/tandemapp/Chart.yaml"
     sed -i.bak -E "s#archive/refs/tags/v[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz#archive/refs/tags/$TAG.tar.gz#; s#releases/download/v[0-9]+\.[0-9]+\.[0-9]+/tandemapp-dashboard-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz#releases/download/$TAG/tandemapp-dashboard-$VERSION.tar.gz#" "$formula"
-    sed -i.bak -E "s#^  sha256 \"[0-9a-fA-F]{64}\"#  sha256 \"$source_sha\"#" "$formula"
-    sed -i.bak -E "/resource \"dashboard\" do/,/^  end/ s#^    sha256 \"[0-9a-fA-F]{64}\"#    sha256 \"$dashboard_sha\"#" "$formula"
-    grep -qF "  sha256 \"$source_sha\"" "$formula" || { echo "Homebrew source sha256 was not updated" >&2; exit 1; }
-    grep -qF "    sha256 \"$dashboard_sha\"" "$formula" || { echo "Homebrew dashboard sha256 was not updated" >&2; exit 1; }
+    if [ -n "$source_sha" ]; then
+        sed -i.bak -E "s#^  sha256 \"[^\"]*\"#  sha256 \"$source_sha\"#" "$formula"
+        sed -i.bak -E "/resource \"dashboard\" do/,/^  end/ s#^    sha256 \"[^\"]*\"#    sha256 \"$dashboard_sha\"#" "$formula"
+        grep -qF "  sha256 \"$source_sha\"" "$formula" || { echo "Homebrew source sha256 was not updated" >&2; exit 1; }
+        grep -qF "    sha256 \"$dashboard_sha\"" "$formula" || { echo "Homebrew dashboard sha256 was not updated" >&2; exit 1; }
+    else
+        say "  note: HOMEBREW_SOURCE_SHA256/HOMEBREW_DASHBOARD_SHA256 unset; update Homebrew sha256 after tagging $TAG"
+    fi
     sed -i.bak -E "s#v[0-9]+\.[0-9]+\.[0-9]+/tandemapp-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz#$TAG/tandemapp-$VERSION.tar.gz#g; s#tandemapp-[0-9]+\.[0-9]+\.[0-9]+(\.tar\.gz|/packaging|-py3-none-any\.whl|\.tgz)#tandemapp-$VERSION\1#g; s#tandemapp-dashboard-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz#tandemapp-dashboard-$VERSION.tar.gz#g" "$ROOT/README.md"
     rm -f "$ROOT/charts/tandemapp/Chart.yaml.bak" "$formula.bak" "$ROOT/README.md.bak"
     say "written; CHANGELOG.md's \"## $VERSION, YYYY-MM-DD\" section stays the author's"
