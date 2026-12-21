@@ -94,7 +94,8 @@ def dir_name(key: str) -> str:
     """A session key as a directory name: `c:ses_ab12` -> `c-ses_ab12`; a key that loses
     characters on the way gets a short hash, so two keys never share a directory."""
     head, _, rest = key.partition(":")
-    name = f"{head}-{_NAME.sub('_', rest)}" if rest else _NAME.sub("_", key)
+    safe_head = _NAME.sub("_", head)
+    name = f"{safe_head}-{_NAME.sub('_', rest)}" if rest else _NAME.sub("_", key)
     if name != f"{head}-{rest}" or len(name) > 96:
         name = f"{name[:80]}-{hashlib.sha256(key.encode()).hexdigest()[:10]}"
     return name

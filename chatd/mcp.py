@@ -295,8 +295,14 @@ def exec_pipe(sandboxes, cid: str, command: str, args: list[str], env: dict):
             buf["b"] += chunk
             while b"\n" in buf["b"]:
                 ln, buf["b"] = buf["b"].split(b"\n", 1)
+                if len(ln) > MAX_BODY:
+                    raise OverCap(f"answer over {MAX_BODY >> 20} MiB")
                 if ln.strip():
                     on_line(ln)
+            if len(buf["b"]) > MAX_BODY:
+                # A frame cap does not bound the pending line across many frames. Refuse the
+                # stream instead of letting a newline-less server grow this buffer forever.
+                raise OverCap(f"answer over {MAX_BODY >> 20} MiB")
 
         def reader():
             # box() may raise (a chat gone mid-connect): even then on_line(None) must run, or
@@ -309,6 +315,12 @@ def exec_pipe(sandboxes, cid: str, command: str, args: list[str], env: dict):
                     # an exec that hijacks and never writes would otherwise sit on this
                     # socket and the box's busy slot until its own socket dies
                     demux(sock, first, data, first_timeout=EXEC_FIRST_FRAME_S)
+                except OverCap:
+                    # the pending JSON line exceeded MAX_BODY; close the stream cleanly
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
                 finally:
                     with box.lock:
                         box.busy -= 1

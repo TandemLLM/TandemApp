@@ -20,11 +20,21 @@ from __future__ import annotations
 import difflib
 import json
 import os
+import re
 
 from chatd.workspace import PathError, Workspace, etag
 
 MAX_FILE = 5 * 1024 * 1024
 MAX_FILES = 20_000
+_COMPONENT = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
+_HASH = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _component(value: str, label: str) -> str:
+    """One path component below the snapshot root, never an absolute path or `..`."""
+    if not isinstance(value, str) or not _COMPONENT.fullmatch(value) or value in (".", ".."):
+        raise PathError(f"invalid snapshot {label}")
+    return value
 
 
 class Snapshots:
@@ -32,16 +42,23 @@ class Snapshots:
         self.root = root
 
     def _dir(self, cid: str) -> str:
-        return os.path.join(self.root, cid)
+        return os.path.join(self.root, _component(cid, "conversation id"))
 
     def _obj(self, cid: str, h: str) -> str:
+        if not isinstance(h, str) or not _HASH.fullmatch(h):
+            raise PathError("invalid snapshot object hash")
         return os.path.join(self._dir(cid), "objects", h[:2], h)
 
     def _manifest(self, cid: str, run: str, which: str) -> str:
+        run = _component(run, "run id")
+        which = _component(which, "manifest name")
         return os.path.join(self._dir(cid), "runs", run, which + ".json")
 
     def has(self, cid: str, run: str, which: str) -> bool:
-        return os.path.exists(self._manifest(cid, run, which))
+        try:
+            return os.path.exists(self._manifest(cid, run, which))
+        except (OSError, ValueError):
+            return False
 
     def take(self, cid: str, ws: Workspace, run: str, which: str) -> dict:
         """Record the tree; returns the manifest {path: hash or "big:<size>"}."""
@@ -81,19 +98,25 @@ class Snapshots:
     def load(self, cid: str, run: str, which: str) -> dict | None:
         try:
             with open(self._manifest(cid, run, which)) as fh:
-                return json.load(fh)
+                doc = json.load(fh)
+            if not isinstance(doc, dict) or any(
+                    not isinstance(k, str) or not isinstance(v, str) for k, v in doc.items()):
+                return None
+            return doc
         except (OSError, ValueError):
             return None
 
     def _text(self, cid: str, h: str | None) -> list[str] | None:
         if not h:
             return []
+        if not isinstance(h, str):
+            return None
         if h.startswith("big:"):
             return None
         try:
             with open(self._obj(cid, h), "rb") as fh:
                 data = fh.read()
-        except OSError:
+        except (OSError, ValueError):
             return None
         if b"\0" in data[:4096]:
             return None
@@ -103,11 +126,16 @@ class Snapshots:
         """A recorded file's size: 0 for none (deleted), else the object's or a big one's."""
         if not h:
             return 0
+        if not isinstance(h, str):
+            return 0
         if h.startswith("big:"):
-            return int(h[4:])
+            try:
+                return int(h[4:])
+            except ValueError:
+                return 0
         try:
             return os.path.getsize(self._obj(cid, h))
-        except OSError:
+        except (OSError, ValueError):
             return 0
 
     def diff(self, cid: str, run: str) -> dict:

@@ -362,7 +362,10 @@ def _note_as_content(ctx, path: str, note: str) -> str:
     except Exception:                                              # noqa: BLE001
         where = path
     try:
-        data = ctx.ws.read(path)
+        data = ctx.ws.read(path, limit=READ_WINDOW + 1)
+        if len(data) > READ_WINDOW:
+            return head + (f"{where} is too large to compare with the note; use read_file to "
+                           "inspect it and edit_file to change part of it.")
     except Exception:                                              # noqa: BLE001
         return head + (f"There is no file at {where} yet: write it with its whole text as the "
                        f"content.")
@@ -398,7 +401,10 @@ def _edit(ctx, a):
         raise ToolError("path is required")
     if not isinstance(old, str) or not isinstance(new, str) or not old:
         raise ToolError("old and new must be strings, old not empty")
-    text = ctx.ws.read(path).decode("utf-8")
+    data = ctx.ws.read(path, limit=READ_WINDOW + 1)
+    if len(data) > READ_WINDOW:
+        raise ToolError(f"{path} is too large to edit (max {READ_WINDOW:,} bytes)")
+    text = data.decode("utf-8")
     n = text.count(old)
     if n == 0:
         # the request shows an earlier write's or read's text as a stub (chatd/render.py)
@@ -892,7 +898,7 @@ _SUB = re.compile(r"^[a-z][a-z0-9_-]*$")
 # for any other program the second word is an argument (`grep tilt` would allow only that search)
 _SUBCOMMANDS = {"git", "npm", "pnpm", "yarn", "npx", "pip", "pip3", "uv", "poetry", "cargo", "go",
                 "docker", "podman", "kubectl", "apt", "apt-get", "brew", "make", "dotnet", "gh"}
-_SPLIT = re.compile(r"\s*(?:&&|\|\||;|\||\n)\s*")
+_SPLIT = re.compile(r"\s*(?:&&|\|\||;|(?<![>&])&(?![>&])|\||\n)\s*")
 
 
 def bash_prefix(command: str) -> str:

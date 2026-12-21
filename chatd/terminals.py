@@ -47,6 +47,8 @@ from chatd.sandbox import ClientGone, ExecReader, Unavailable, demux, relay_cmd
 
 RING = 1024 * 1024
 IDLE_CLOSE_S = 30 * 60
+WS_MAX_FRAME = 1024 * 1024
+WS_MAX_MESSAGE = 1024 * 1024
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 _PORT_PATH = re.compile(r"/sandbox/ports/\d+")
 # the port preview's bounds (#86): the app's head, a page/script/style sheet read whole for its
@@ -130,16 +132,34 @@ class WsConn:
         buf, first_op = b"", None
         while True:
             h = self.r.read(2)
-            if len(h) < 2:
+            if len(h) != 2:
                 return None
             fin, op = h[0] & 0x80, h[0] & 0x0F
             masked, n = h[1] & 0x80, h[1] & 0x7F
             if n == 126:
-                n = struct.unpack(">H", self.r.read(2))[0]
+                ext = self.r.read(2)
+                if len(ext) != 2:
+                    return None
+                n = struct.unpack(">H", ext)[0]
             elif n == 127:
-                n = struct.unpack(">Q", self.r.read(8))[0]
+                ext = self.r.read(8)
+                if len(ext) != 8:
+                    return None
+                n = struct.unpack(">Q", ext)[0]
+            # Check the announced size before reading the payload: a 64-bit length is not a
+            # allocation request, and fragments must not grow one message without bound.
+            if n > WS_MAX_FRAME:
+                self.closed = True
+                return None
+            if op not in (0x8, 0x9, 0xA) and len(buf) + n > WS_MAX_MESSAGE:
+                self.closed = True
+                return None
             mask = self.r.read(4) if masked else b""
+            if masked and len(mask) != 4:
+                return None
             data = self.r.read(n) if n else b""
+            if len(data) != n:
+                return None
             if masked:
                 data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
             if op == 0x8:
@@ -363,11 +383,19 @@ class TerminalsMixin:
                                                      "or names no port")
         if (handler.headers.get("Upgrade") or "").lower() == "websocket":
             return self._proxy_ws(handler, cid, port, path)
-        try:
-            n = int(handler.headers.get("Content-Length") or 0)
-        except ValueError:
+        if handler.headers.get("Transfer-Encoding") is not None:
+            handler.close_connection = True       # no chunked body is read by this proxy
+            raise self._api_error(400, "bad_request",
+                                  "Transfer-Encoding is not supported; send Content-Length")
+        raw = handler.headers.get("Content-Length")
+        if raw is None or raw == "":
+            n = 0
+        elif not raw.isascii() or not raw.isdigit():
             n = -1
+        else:
+            n = int(raw)
         if n < 0:
+            handler.close_connection = True
             raise self._api_error(400, "bad_request", "Content-Length is not a length")
         lines = [f"{handler.command} {path} HTTP/1.1", f"Host: 127.0.0.1:{port}",
                  "Connection: close"]

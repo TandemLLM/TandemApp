@@ -45,6 +45,8 @@ import urllib.parse
 
 CHUNK = 65536
 CONNECT_TIMEOUT_S = 15.0
+UNKNOWN_DRAIN_S = 2.0
+UNKNOWN_DRAIN_MAX = CHUNK
 SPLICE_IDLE_TIMEOUT_S = 300.0        # a tunnel with nothing either way this long is half-open:
                                      # the pump ends on it and both sockets close
 MAX_FETCH = 4 * 1024 * 1024
@@ -83,10 +85,13 @@ class Allow:
     def connect(self, host: str, port: int) -> socket.socket:
         if not self.permits(host, port):
             raise Refused(f"{host}:{port} is not a host this plugin was granted")
-        for fam, _, _, _, sa in resolve(host, port, private_ok=True):
+        infos = resolve(host, port, private_ok=True)
+        for fam, _, _, _, sa in infos:
             if never(sa[0]):
                 raise Refused(f"{host} resolves to an address no plugin may reach")
-        return connect(host, port, private_ok=True)
+        # Connect to the addresses just checked. Resolving again here would let a rebinding
+        # answer replace the checked public address with a loopback or private one.
+        return _connect_resolved(host, port, infos, CONNECT_TIMEOUT_S)
 
 
 def allowed(addr: str) -> bool:
@@ -117,10 +122,10 @@ def resolve(host: str, port: int, private_ok: bool = False) -> list[tuple]:
     return infos
 
 
-def connect(host: str, port: int, private_ok: bool = False,
-            timeout: float = CONNECT_TIMEOUT_S) -> socket.socket:
+def _connect_resolved(host: str, port: int, infos: list[tuple], timeout: float) -> socket.socket:
+    """Connect to an already resolved and checked address list, without another DNS lookup."""
     last = None
-    for fam, typ, proto, _, sa in resolve(host, port, private_ok):
+    for fam, typ, proto, _, sa in infos:
         s = socket.socket(fam, typ, proto)
         s.settimeout(timeout)
         try:
@@ -131,6 +136,11 @@ def connect(host: str, port: int, private_ok: bool = False,
             last = exc
             s.close()
     raise Refused(f"cannot connect to {host}:{port} ({type(last).__name__})")
+
+
+def connect(host: str, port: int, private_ok: bool = False,
+            timeout: float = CONNECT_TIMEOUT_S) -> socket.socket:
+    return _connect_resolved(host, port, resolve(host, port, private_ok), timeout)
 
 
 def _hostport(u: urllib.parse.SplitResult) -> tuple[str, int]:
@@ -292,9 +302,17 @@ class TcpProxy:
                 # what the client sent is read, not left behind: a close with unread bytes is a
                 # reset, and the client could lose the answer
                 c.shutdown(socket.SHUT_WR)
-                c.settimeout(2)
-                while c.recv(CHUNK):
-                    pass
+                deadline = time.monotonic() + UNKNOWN_DRAIN_S
+                left = UNKNOWN_DRAIN_MAX
+                while left:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    c.settimeout(remaining)
+                    d = c.recv(min(CHUNK, left))
+                    if not d:
+                        break
+                    left -= len(d)
             except OSError:
                 pass
             try:

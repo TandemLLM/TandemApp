@@ -463,6 +463,9 @@ class Sandboxes:
         self.clock = clock
         self.boxes: dict[str, Box] = {}
         self.lock = threading.Lock()
+        # Serializes the admission snapshot with the container start. Box locks alone do not
+        # stop two different chats from both admitting against the same running count.
+        self.admission_lock = threading.Lock()
         self.host = host or HOST_KIND
         self.max_running = int(os.environ.get("QSE_SANDBOX_MAX_RUNNING") or
                                HOST_DEFAULTS[self.host]["max_running"])
@@ -730,9 +733,28 @@ class Sandboxes:
                 self.gone(cid)
             waited, t0 = False, time.monotonic()
             while True:
-                why = self.admit()
-                if why is None:
-                    break
+                # The running-count snapshot and the start are one admission critical section.
+                # Otherwise two chats can both see room and both start, exceeding max_running.
+                with self.admission_lock:
+                    why = self.admit()
+                    if why is None:
+                        b.state, b.error = "creating", None
+                        self._changed(b)
+                        try:
+                            b.container = self._start(cid)
+                            # a fresh workspace is a git repository, for the agent's own history
+                            self.run(cid, ["bash", "-lc", "[ -d .git ] || git init -q . 2>/dev/null; true"],
+                                     timeout=20)
+                        except (Unavailable, OSError) as exc:
+                            b.state, b.error = "error", str(exc)
+                            self._changed(b)
+                            raise Unavailable(str(exc), getattr(exc, "data", None)) from None
+                        b.state, b.stopped_reason = "running", None
+                        b.started = b.last_used = self.clock()
+                        self._proxy(b)
+                        self._changed(b)
+                        self.log(f"[sandbox] {cid} running")
+                        return b.container
                 spent = time.monotonic() - t0
                 if not waited:
                     b.state, waited = "waiting_memory", True
@@ -747,23 +769,6 @@ class Sandboxes:
                     raise Unavailable("stopped while waiting for memory")
                 if cancel is None:
                     time.sleep(self.poll_s)
-            b.state, b.error = "creating", None
-            self._changed(b)
-            try:
-                b.container = self._start(cid)
-                # a fresh workspace is a git repository, for the agent's own history
-                self.run(cid, ["bash", "-lc", "[ -d .git ] || git init -q . 2>/dev/null; true"],
-                         timeout=20)
-            except (Unavailable, OSError) as exc:
-                b.state, b.error = "error", str(exc)
-                self._changed(b)
-                raise Unavailable(str(exc), getattr(exc, "data", None)) from None
-            b.state, b.stopped_reason = "running", None
-            b.started = b.last_used = self.clock()
-            self._proxy(b)
-            self._changed(b)
-            self.log(f"[sandbox] {cid} running")
-            return b.container
 
     def _alive(self, b: Box) -> bool:
         """The engine still has the box's container, running. True when it cannot say."""

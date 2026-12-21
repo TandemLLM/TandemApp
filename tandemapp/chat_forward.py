@@ -211,12 +211,18 @@ def forward(handler, method: str, extra: list[tuple[str, str]],
     else:
         lines.append("Connection: close")
     lines += [f"{k}: {v}" for k, v in extra]
-    if (h.get("Transfer-Encoding") or "").lower() == "chunked":
+    if h.get("Transfer-Encoding") is not None:
         sock.close()
+        handler.close_connection = True       # the transfer-coded body is still unread
         return _json(handler, 411, "length_required", "send a Content-Length")
+    raw_length = h.get("Content-Length")
+    if raw_length is not None and (not raw_length.isascii() or not raw_length.isdigit()):
+        sock.close()
+        handler.close_connection = True
+        return _json(handler, 400, "bad_request", "Content-Length is not a length")
     try:
         sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
-        left = int(h.get("Content-Length") or 0)
+        left = int(raw_length or 0)
         while left > 0:
             chunk = handler.rfile.read(min(CHUNK, left))
             if not chunk:

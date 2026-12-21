@@ -221,10 +221,25 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
 
+    def _content_length(self, limit: int, message: str) -> int:
+        """A validated, nonnegative body length; an unread body closes the connection."""
+        if self.headers.get("Transfer-Encoding") is not None:
+            self.close_connection = True
+            raise ApiError(400, "bad_request", "Transfer-Encoding is not supported")
+        raw = self.headers.get("Content-Length")
+        if raw is None or raw == "":
+            return 0
+        if not raw.isascii() or not raw.isdigit():
+            self.close_connection = True
+            raise ApiError(400, "bad_request", "Content-Length is not a length")
+        n = int(raw)
+        if n > limit:
+            self.close_connection = True
+            raise ApiError(413, "too_large", message)
+        return n
+
     def _body(self) -> dict:
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > MAX_JSON:
-            raise ApiError(413, "too_large", "the body is too large")
+        n = self._content_length(MAX_JSON, "the body is too large")
         raw = self.rfile.read(n) if n else b""
         if not raw:
             return {}
@@ -411,9 +426,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, self.svc.get_task(cid, task_id))
 
     def r_upload(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > MAX_UPLOAD:
-            raise ApiError(413, "too_large", "an attachment may be at most 50 MB")
+        n = self._content_length(MAX_UPLOAD, "an attachment may be at most 50 MB")
         raw = self.rfile.read(n) if n else b""
         self._json(200, self.svc.upload(self.headers.get("Content-Type") or "", raw))
 
@@ -427,9 +440,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, [])
 
     def _raw(self, limit: int) -> bytes:
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > limit:
-            raise ApiError(413, "too_large", f"at most {limit // (1024 * 1024)} MB")
+        n = self._content_length(limit, f"at most {limit // (1024 * 1024)} MB")
         return self.rfile.read(n) if n else b""
 
     def r_upload_skill(self):
@@ -571,9 +582,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, meta)
 
     def r_put_file(self, cid):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > MAX_UPLOAD:
-            raise ApiError(413, "too_large", "a file may be at most 50 MB")
+        n = self._content_length(MAX_UPLOAD, "a file may be at most 50 MB")
         data = self.rfile.read(n) if n else b""
         self.svc.put_file(cid, self.query.get("path") or "", data,
                           self.headers.get("If-Match") or None)
@@ -584,9 +593,7 @@ class Handler(BaseHTTPRequestHandler):
         self._empty(204)
 
     def r_upload_files(self, cid):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > MAX_UPLOAD * 4:
-            raise ApiError(413, "too_large", "the upload is too large")
+        n = self._content_length(MAX_UPLOAD * 4, "the upload is too large")
         raw = self.rfile.read(n) if n else b""
         self._json(200, self.svc.upload_files(cid, self.query.get("dir") or "/workspace",
                                               self.headers.get("Content-Type") or "", raw))
