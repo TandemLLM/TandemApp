@@ -51,6 +51,7 @@ import sys
 import time
 
 CTL, VERSION = "engine-ctl-v1", "1.1"
+CURRENT_ENGINE_API = "1.10"
 VERBS = {"status": None, "start": None, "stop": None, "restart": None, "mode": ("get", "set"),
          "settings": ("get", "plan", "apply", "versions", "restore"), "logs": None,
          "doctor": None, "unpair": None, "ext": ("list", "install", "remove"),
@@ -355,11 +356,11 @@ def sim_answer(d: str, st: dict, name: str, opts: dict, pos: list) -> tuple[dict
         healthy = st.get("engine", "healthy") == "healthy"
         return {"engine": {"state": "healthy" if healthy else "down", "pid": 4242 if healthy else None,
                            "port": 8000, "health_code": 200 if healthy else None,
-                           "engine_api": "1.9", "version": "0.15.4",
+                           "engine_api": CURRENT_ENGINE_API if healthy else None, "version": "0.15.4",
                            "model": st.get("model", "fake-model") if healthy else None,
                            "running_mode": "engine" if healthy else None, "stopped_on_purpose": False},
                 "mode": _effective(m, _set_of(m, m["current"])).get("QSE_MODE"), "profile": None,
-                "engine_version": "0.15.4", "engine_api": "1.9",
+                "engine_version": "0.15.4", "engine_api": CURRENT_ENGINE_API,
                 "http": {"token": True, "allow_from": None}, "install": True,
                 "overlay": {"current": m["current"], "good": m["good"],
                             "versions": len(m["versions"]), "file": m["current"] > 0},
@@ -452,13 +453,13 @@ def answer(d: str, st: dict, name: str, opts: dict, pos: list, key_id: str | Non
         healthy = st.get("engine") == "healthy"
         return {"engine": {"state": st.get("engine", "down"), "pid": 4242 if healthy else None,
                            "port": 8000, "health_code": 200 if healthy else None,
-                           "engine_api": "1.9" if healthy else None,
+                           "engine_api": CURRENT_ENGINE_API if healthy else None,
                            "version": "0.15.4" if healthy else None,
                            "model": st.get("model", "fake-model") if healthy else None,
                            "running_mode": "engine" if healthy else None,
                            "stopped_on_purpose": st.get("engine") == "down"},
                 "mode": st.get("mode", "engine"), "profile": None, "engine_version": "0.15.4",
-                "engine_api": "1.9",
+                "engine_api": CURRENT_ENGINE_API,
                 "http": {"token": bool(st.get("rotated")), "allow_from": None},
                 "install": True, "overlay": {"current": 0, "good": 0, "versions": 1, "file": False},
                 "hook": True, "job": None}, 0

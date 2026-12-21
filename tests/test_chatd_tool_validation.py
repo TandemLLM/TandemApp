@@ -626,3 +626,9 @@ def test_lcp_prefix_stability_across_plan_approval_tools_restart_and_compaction(
         assert all(r is None for r in turn5_reasons[:-2])
     finally:
         c.close()
+
+
+if __name__ == "__main__":
+    from scriptmode import run
+    run(globals())
+

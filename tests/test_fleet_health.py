@@ -296,8 +296,12 @@ def test_engine_findings(tmp_path, monkeypatch):
         clk.tick(61)
         v = health(r, hid)
         f = one(v, "engine_api_unsupported")
+        from proxy import engineapi
+        routes_ver = json.load(open(os.path.join(os.path.dirname(__file__), "..", "contracts",
+                                                 "engine-api-v1", "routes.json"), encoding="utf-8"))["version"]
+        assert engineapi.SPEAKS == routes_ver, (engineapi.SPEAKS, routes_ver)
         assert f["action"] is None and f["facts"] == {"host": "127.0.0.1", "engine_api": "2.0",
-                                                      "speaks": "1.9"}, f
+                                                      "speaks": engineapi.SPEAKS}, f
         st, e = fix(r, hid, "upgrade", ref="v0.16.0")
         assert st == 409 and e["error"]["code"] == "not_offered"
         ftr.set_state(r.engine_dir, script={})

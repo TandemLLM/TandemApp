@@ -1099,3 +1099,9 @@ def test_astra_signoff_negations_revisions_and_cold_restart_revision():
     assert p_pay.row["class_id"] == "code_edit", p_pay.row
     assert "webgl" not in p_pay.task_text.lower(), p_pay.task_text
     assert "fastapi" in p_pay.task_text.lower(), p_pay.task_text
+
+
+if __name__ == "__main__":
+    from scriptmode import run
+    run(globals())
+
