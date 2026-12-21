@@ -1393,12 +1393,12 @@
 </tr>
 <tr>
 <td><code>qse_proxy_overhead_ms</code></td>
-<td><code>histogram</code></td>
+<td><code>histogram, backend</code></td>
 <td>the proxy's own time per request: arrival to the upstream send, plus the first frame's delay through the proxy</td>
 </tr>
 <tr>
 <td><code>qse_proxy_ttft_seconds</code></td>
-<td><code>histogram</code></td>
+<td><code>histogram, backend</code></td>
 <td>arrival at the proxy to the first token frame (the network and the backend's queue inside)</td>
 </tr>
 <tr>
@@ -1425,6 +1425,46 @@
 <td><code>qse_backend_plugin_joins</code></td>
 <td><code>gauge, backend, join</code></td>
 <td>requests whose ledger row got the engine's own numbers, by how the plugin's item was matched (exact, approximate) or why it was not (unmatched, untagged)</td>
+</tr>
+<tr>
+<td><code>qse_ocr_requests_total</code></td>
+<td><code>counter, backend, model, endpoint, input_type, status</code></td>
+<td>OCR requests processed, by backend, model, endpoint, input type and HTTP status</td>
+</tr>
+<tr>
+<td><code>qse_ocr_documents_total</code></td>
+<td><code>counter, backend, model, input_type</code></td>
+<td>OCR documents completed successfully</td>
+</tr>
+<tr>
+<td><code>qse_ocr_pages_total</code></td>
+<td><code>counter, backend, model</code></td>
+<td>OCR pages processed successfully</td>
+</tr>
+<tr>
+<td><code>qse_ocr_tokens_total</code></td>
+<td><code>counter, backend, model, type</code></td>
+<td>OCR tokens processed (prompt, completion)</td>
+</tr>
+<tr>
+<td><code>qse_ocr_bytes_total</code></td>
+<td><code>counter, backend, model</code></td>
+<td>OCR document input bytes processed</td>
+</tr>
+<tr>
+<td><code>qse_ocr_cold_loads_total</code></td>
+<td><code>counter, backend, model</code></td>
+<td>OCR requests that triggered an on-demand model load</td>
+</tr>
+<tr>
+<td><code>qse_ocr_duration_seconds</code></td>
+<td><code>histogram, backend, model</code></td>
+<td>Total end-to-end OCR request duration in seconds</td>
+</tr>
+<tr>
+<td><code>qse_ocr_page_seconds</code></td>
+<td><code>histogram, backend, model</code></td>
+<td>Average OCR processing time per page in seconds</td>
 </tr>
 </tbody>
 </table>

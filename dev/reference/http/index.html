@@ -1470,6 +1470,11 @@
 <td>viewer and up</td>
 <td>the data plane: the OpenAI and Messages API routes, the models, the library and Laya; an API token needs the protocol's scope (inference:openai, inference:anthropic)</td>
 </tr>
+<tr>
+<td><code>settings:write</code></td>
+<td>operator and up</td>
+<td>changes to the settings, the configuration and the conductor's documents</td>
+</tr>
 </tbody>
 </table>
 <h3 id="who-may-call-a-route-the-extension-serves-inside-an-engine-the-engines-own-rule">Who may call a route the extension serves inside an engine: the engine's own rule<a class="headerlink" href="#who-may-call-a-route-the-extension-serves-inside-an-engine-the-engines-own-rule" title="Permanent link">&para;</a></h3>
@@ -1618,6 +1623,36 @@
 <td><code>POST</code> <code>/v1/messages/count_tokens</code></td>
 <td>inference</td>
 <td>The prompt's exact token count from a backend that can count it; any other answers 404 <code>not_found_error</code>. <em>Answer:</em> <code>{input_tokens}</code>.</td>
+</tr>
+<tr>
+<td><code>POST</code> <code>/v1/ocr</code></td>
+<td>inference</td>
+<td>OCR requests (JSON or multipart PDF/image uploads), relayed to the configured OCR backend and recorded in the ledger. <em>Body:</em> JSON or multipart/form-data. <em>Answer:</em> the OCR backend's JSON answer.</td>
+</tr>
+<tr>
+<td><code>GET\|POST</code> <code>/v1/ocr/*</code></td>
+<td>inference</td>
+<td>OCR worker pool controls and status (GET <code>/v1/ocr/status</code>, POST <code>/v1/ocr/load</code>, POST <code>/v1/ocr/unload</code>). <em>Body:</em> JSON body for load/unload. <em>Answer:</em> worker pool status or action JSON.</td>
+</tr>
+<tr>
+<td><code>GET</code> <code>/v1/ocr/metrics</code></td>
+<td>read</td>
+<td>Per-token, per-model, per-input-type, and timeline OCR analytics from ledger.sqlite3::<code>ocr_events</code>. <em>Answer:</em> OCR analytics JSON.</td>
+</tr>
+<tr>
+<td><code>GET</code> <code>/v1/ocr/config</code></td>
+<td>read</td>
+<td>Live OCR gateway and per-model configuration. <em>Answer:</em> OCR configuration JSON.</td>
+</tr>
+<tr>
+<td><code>PUT\|PATCH</code> <code>/v1/ocr/config</code></td>
+<td>settings:write</td>
+<td>Validate, apply, persist, and audit live OCR gateway configuration changes. <em>Body:</em> configuration JSON. <em>Answer:</em> updated OCR configuration JSON.</td>
+</tr>
+<tr>
+<td><code>GET\|POST\|DELETE</code> <code>/v1/ocr/compose/*</code></td>
+<td>inference</td>
+<td>Async OCR compose jobs (POST <code>/v1/ocr/compose</code>, GET status and <code>/result</code>, DELETE cancel/cleanup). <em>Body:</em> JSON or multipart/form-data on POST. <em>Answer:</em> job status or compose result JSON.</td>
 </tr>
 <tr>
 <td><code>POST</code> <code>/v1/cache/peek</code></td>
@@ -3078,8 +3113,8 @@
 <tr>
 <td><code>permission_denied</code></td>
 <td>403</td>
-<td class="..">this needs the permission</td>
-<td><code>proxy/accounts.py</code>, <code>proxy/app.py</code> and 6 more</td>
+<td>only an owner changes an owner</td>
+<td><code>proxy/accounts.py</code>, <code>proxy/app.py</code> and 7 more</td>
 </tr>
 <tr>
 <td><code>permission_error</code></td>
