@@ -898,7 +898,90 @@ _SUB = re.compile(r"^[a-z][a-z0-9_-]*$")
 # for any other program the second word is an argument (`grep tilt` would allow only that search)
 _SUBCOMMANDS = {"git", "npm", "pnpm", "yarn", "npx", "pip", "pip3", "uv", "poetry", "cargo", "go",
                 "docker", "podman", "kubectl", "apt", "apt-get", "brew", "make", "dotnet", "gh"}
-_SPLIT = re.compile(r"\s*(?:&&|\|\||;|(?<![>&])&(?![>&])|\||\n)\s*")
+def _hides_command(command: str) -> bool:
+    """Command or process substitutions that can hide another command from prefix rules."""
+    return "$(" in command or "`" in command or "<(" in command or ">(" in command
+
+
+def _split_shell(command: str) -> list[str]:
+    """Split a shell command on unquoted separators (&&, ||, |&, |, ;, &, newline) while
+    preserving single/double quotes, backslash escapes, and & redirections (<&, >&, &>, &>>)."""
+    parts: list[str] = []
+    buf: list[str] = []
+    i, n = 0, len(command)
+    quote: str | None = None
+
+    def flush() -> None:
+        part = "".join(buf).strip()
+        buf.clear()
+        if part:
+            parts.append(part)
+
+    while i < n:
+        ch = command[i]
+        if quote == "'":
+            buf.append(ch)
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+        if quote == '"':
+            if ch == "\\" and i + 1 < n:
+                buf.append(command[i:i + 2])
+                i += 2
+                continue
+            buf.append(ch)
+            if ch == '"':
+                quote = None
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            buf.append(command[i:i + 2])
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in ("<", ">") and i + 1 < n and command[i + 1] == "&":
+            buf.append(command[i:i + 2])
+            i += 2
+            continue
+        if ch == "&":
+            if i + 1 < n and command[i + 1] == "&":
+                flush()
+                i += 2
+                continue
+            if i + 1 < n and command[i + 1] == ">":
+                step = 3 if i + 2 < n and command[i + 2] == ">" else 2
+                buf.append(command[i:i + step])
+                i += step
+                continue
+            flush()
+            i += 1
+            continue
+        if ch == "|":
+            flush()
+            i += 2 if i + 1 < n and command[i + 1] in ("|", "&") else 1
+            continue
+        if ch == ";":
+            flush()
+            if command[i:i + 3] == ";;&":
+                i += 3
+            elif command[i:i + 2] in (";;", ";&"):
+                i += 2
+            else:
+                i += 1
+            continue
+        if ch == "\n":
+            flush()
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    flush()
+    return parts
 
 
 def bash_prefix(command: str) -> str:
@@ -906,8 +989,10 @@ def bash_prefix(command: str) -> str:
     it is a subcommand of a program that has them (`npm install`, `git status`; _SUBCOMMANDS),
     never the whole line. Of a chained command,
     its first part (bash_prefixes has them all)."""
+    parts = _split_shell(command.strip())
+    first = parts[0] if parts else ""
     try:
-        words = shlex.split(_SPLIT.split(command.strip())[0])
+        words = shlex.split(first)
     except ValueError:
         words = command.split()
     if not words:
@@ -933,14 +1018,15 @@ def bash_prefixes(command: str, allows: list[dict] = ()) -> list[str]:
 
 
 def _bash_matches(match: str, command: str) -> bool:
-    if "$(" in command or "`" in command:
+    if _hides_command(command):
         return False
     want = match.split()
     if not want:
         return False
-    for part in _SPLIT.split(command.strip()):
-        if not part:
-            continue
+    parts = _split_shell(command.strip())
+    if not parts:
+        return False
+    for part in parts:
         try:
             words = shlex.split(part)
         except ValueError:
@@ -989,10 +1075,10 @@ def suggested_rule(tool: str, args: dict, allows: list[dict] = ()) -> dict:
 
 def _bash_parts(command: str) -> list[dict] | None:
     """A compound command as its parts (each matched on its own); None when it hides a command
-    (`$(...)`, backticks), which no rule may allow."""
-    if "$(" in command or "`" in command:
+    (`$(...)`, backticks, `<(...)`, `>(...)`), which no rule may allow."""
+    if _hides_command(command):
         return None
-    return [{"command": p} for p in _SPLIT.split(command.strip()) if p.strip()]
+    return [{"command": p} for p in _split_shell(command.strip())]
 
 
 def decide(tool: Tool, args: dict, chat_rules: list[dict], global_rules: list[dict],
@@ -1044,9 +1130,9 @@ _RM_TARGET = re.compile(r"^(?:/|/workspace|~|\$HOME|\$\{HOME\}|/root|/home(?:/[^
 def risky_rm(command: str) -> bool:
     """rm or rmdir aimed at /, /workspace or a home directory (or a command that hides what it
     runs and mentions rm)."""
-    if "$(" in command or "`" in command:
+    if _hides_command(command):
         return bool(re.search(r"\brm(?:dir)?\b", command))
-    for part in _SPLIT.split(command.strip()):
+    for part in _split_shell(command.strip()):
         try:
             words = shlex.split(part)
         except ValueError:

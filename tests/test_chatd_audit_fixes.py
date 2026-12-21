@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import email.message
 import io
 import json
 import os
@@ -13,7 +14,7 @@ import types
 
 import pytest
 
-from chatd import egress, mcp, sandbox, terminals, tools
+from chatd import egress, mcp, panes, sandbox, terminals, tools
 from chatd.http import Handler
 from chatd.service import ApiError
 from chatd.snapshots import Snapshots
@@ -216,6 +217,7 @@ class _McpSandboxes:
     def __init__(self):
         self.box_obj = _McpBox()
         self.peer = None
+        self.ended = []
 
     def ensure(self, cid):
         pass
@@ -229,7 +231,7 @@ class _McpSandboxes:
         return self.box_obj
 
     def end_exec(self, exec_id):
-        pass
+        self.ended.append(exec_id)
 
 
 def _frame(payload):
@@ -246,11 +248,12 @@ def test_mcp_pending_line_has_a_bound_across_frames(monkeypatch):
     sandboxes.peer.sendall(_frame(b"1234") + _frame(b"5678") + _frame(b"9\n"))
     sandboxes.peer.close()
     for _ in range(100):
-        if seen:
+        if seen and sandboxes.ended:
             break
         time.sleep(0.01)
-    closer()
+    assert "exec1" in sandboxes.ended
     assert seen == [None], seen
+    closer()
     assert sandboxes.box_obj.busy == 0
 
 
@@ -333,3 +336,195 @@ def test_sandbox_admission_and_start_are_serialized(tmp_path, monkeypatch):
     assert not any(thread.is_alive() for thread in threads)
     assert len(started) == 1, (started, results)
     assert sorted(kind for kind, _ in results) == ["error", "ok"]
+
+
+def test_quote_aware_shell_splitter_and_process_substitution():
+    curl = 'curl "https://api.example.com/search?q=foo&limit=10"'
+    sed = "sed 's/foo/bar&baz/' a.txt"
+    cat_fd = "cat <&3"
+    append_all = "echo ok &>>out.log"
+    escaped = r"echo a\&b"
+    for cmd in (curl, sed, cat_fd, append_all, escaped):
+        assert tools._bash_parts(cmd) == [{"command": cmd}], cmd
+    assert tools._bash_matches("curl", curl)
+    assert tools._bash_matches("sed", sed)
+    assert tools._bash_matches("cat", cat_fd)
+    assert tools._bash_matches("echo", append_all)
+    assert tools._bash_matches("echo", escaped)
+
+    # Single quote closes before backslash: trailing `; rm -rf /` is a separate command.
+    sneaky = r"echo 'a\'; rm -rf /"
+    assert [p["command"] for p in tools._bash_parts(sneaky)] == [r"echo 'a\'", "rm -rf /"]
+    assert tools.risky_rm(sneaky)
+
+    # Process substitution hides commands just like $(...) and backticks.
+    bash = tools.BY_NAME["bash"]
+    allow_cat = [{"tool": "bash", "match": "cat", "decision": "allow"}]
+    for sub in ("cat <(rm -rf /)", "cat >(rm -rf /)"):
+        assert tools._bash_parts(sub) is None, sub
+        assert not tools._bash_matches("cat", sub), sub
+        assert tools.risky_rm(sub), sub
+        assert tools.decide(bash, {"command": sub}, allow_cat, [], {}) == "ask", sub
+
+
+def test_sandbox_admission_releases_lock_during_start_and_allows_cancel(tmp_path):
+    # 1. With max_running=2, two sandboxes enter _start() concurrently without serializing.
+    sb = sandbox.Sandboxes(str(tmp_path / "parallel"), engine=object(),
+                           meminfo_fn=lambda: {"MemAvailable": 100 * sandbox.GiB})
+    sb.max_running = 2
+    sb.total_gb = 2 * sandbox.LIMIT_BYTES / sandbox.GiB
+    sb.wait_s = 0
+    sb.available = lambda: True
+    sb._changed = lambda b: None
+    sb._proxy = lambda b: None
+    sb.run = lambda *args, **kwargs: (0, False)
+    both_starting = threading.Barrier(2, timeout=2)
+    errors = []
+
+    def concurrent_start(cid):
+        both_starting.wait()
+        return "container-" + cid
+
+    sb._start = concurrent_start
+
+    def run_ensure(cid):
+        try:
+            sb.ensure(cid)
+        except Exception as exc:  # noqa: BLE001
+            errors.append((cid, exc))
+
+    t1 = threading.Thread(target=run_ensure, args=("a",))
+    t2 = threading.Thread(target=run_ensure, args=("b",))
+    t1.start()
+    t2.start()
+    t1.join(5)
+    t2.join(5)
+    assert not errors, errors
+    assert sb.box("a").state == "running" and sb.box("b").state == "running"
+
+    # 2. With max_running=1, a second caller cancels promptly while the first is in _start(),
+    #    and a failing _start() resets state to "error" freeing the slot for a later caller.
+    sb2 = sandbox.Sandboxes(str(tmp_path / "cancel"), engine=object(),
+                            meminfo_fn=lambda: {"MemAvailable": 100 * sandbox.GiB})
+    sb2.max_running = 1
+    sb2.total_gb = sandbox.LIMIT_BYTES / sandbox.GiB
+    sb2.wait_s = 5.0
+    sb2.available = lambda: True
+    sb2._changed = lambda b: None
+    sb2._proxy = lambda b: None
+    sb2.run = lambda *args, **kwargs: (0, False)
+    in_start = threading.Event()
+    release_start = threading.Event()
+    fail_first = [True]
+
+    def slow_start(cid):
+        if cid == "a":
+            in_start.set()
+            release_start.wait(5)
+            if fail_first[0]:
+                raise RuntimeError("docker start failed")
+        return "container-" + cid
+
+    sb2._start = slow_start
+    first_err = []
+
+    def start_a():
+        try:
+            sb2.ensure("a")
+        except Exception as exc:  # noqa: BLE001
+            first_err.append(exc)
+
+    ta = threading.Thread(target=start_a)
+    ta.start()
+    assert in_start.wait(2)
+    assert sb2.box("a").state == "creating"
+    cancel = threading.Event()
+    cancel.set()
+    t0 = time.monotonic()
+    with pytest.raises(sandbox.Unavailable):
+        sb2.ensure("b", cancel=cancel)
+    assert time.monotonic() - t0 < 1.0
+    release_start.set()
+    ta.join(5)
+    assert len(first_err) == 1
+    assert sb2.box("a").state == "error"
+    # Slot is now free for b.
+    assert sb2.ensure("b") == "container-b"
+
+
+def _dup_cl_headers():
+    msg = email.message.Message()
+    msg.add_header("Content-Length", "5")
+    msg.add_header("Content-Length", "5")
+    return msg
+
+
+def test_duplicate_content_length_rejected_across_chatd_and_forward(monkeypatch):
+    # chatd.http.Handler._body
+    handler = object.__new__(Handler)
+    handler.headers = _dup_cl_headers()
+    handler.rfile = io.BytesIO(b"hello")
+    handler.close_connection = False
+    with pytest.raises(ApiError) as exc:
+        handler._body()
+    assert exc.value.status == 400
+    assert handler.close_connection
+
+    # tandemapp.chat_forward.forward
+    upstream = _ForwardSocket()
+    monkeypatch.setattr(chat_forward.socket, "create_connection",
+                        lambda *args, **kwargs: upstream)
+    fh = _ForwardHandler()
+    fh.headers = _dup_cl_headers()
+    chat_forward.forward(fh, "POST", [])
+    assert upstream.closed
+    assert fh.close_connection
+    assert fh.status == 400
+
+    # tandemapp.chat_forward.route POST /v1/chat-app/session
+    sh = _ForwardHandler()
+    sh.path = "/v1/chat-app/session"
+    sh._session = lambda *a: None
+    sh.headers = _dup_cl_headers()
+    sh.rfile = io.BytesIO(b"hello")
+    assert chat_forward.route(sh, "POST", None)
+    assert sh.close_connection
+    assert sh.status == 400
+
+    # chatd.terminals.TerminalsMixin.proxy_port
+    ph = types.SimpleNamespace(
+        path="/sandbox/ports/8080/", command="POST", close_connection=False,
+        headers=_dup_cl_headers())
+    with pytest.raises(ApiError) as exc:
+        _PortService().proxy_port(ph, "c1", 8080)
+    assert exc.value.status == 400
+    assert ph.close_connection
+
+
+def test_websocket_control_frame_and_continuation_frame_caps(monkeypatch):
+    # Control frames (close 0x8, ping 0x9, pong 0xA) must be FIN=1 and payload <= 125 bytes.
+    for op in (0x8, 0x9, 0xA):
+        # Fragmented control frame (FIN=0)
+        ws = _ws(bytes([op, 0x00]))
+        assert ws.recv() is None and ws.closed
+        # Oversized control frame (126 bytes via 16-bit extended length)
+        oversized = bytes([0x80 | op, 126]) + struct.pack(">H", 126) + (b"x" * 126)
+        ws = _ws(oversized)
+        assert ws.recv() is None and ws.closed
+
+    # Valid ping followed by a valid text message still works.
+    ping_then_text = b"\x89\x02hi" + b"\x81\x02ok"
+    ws = _ws(ping_then_text)
+    assert ws.recv() == (1, b"ok")
+    assert not ws.closed
+
+    # Zero-byte continuation flood is rejected once frames exceed WS_MAX_FRAMES.
+    monkeypatch.setattr(terminals, "WS_MAX_FRAMES", 4)
+    flood = b"\x02\x00" + (b"\x00\x00" * 4) + b"\x80\x00"
+    ws = _ws(flood)
+    assert ws.recv() is None and ws.closed
+
+
+def test_preview_csp_sandboxes_direct_navigation():
+    assert "sandbox allow-scripts allow-forms allow-popups allow-modals" in panes.PREVIEW_CSP
+    assert "allow-same-origin" not in panes.PREVIEW_CSP

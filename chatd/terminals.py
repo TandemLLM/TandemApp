@@ -49,6 +49,7 @@ RING = 1024 * 1024
 IDLE_CLOSE_S = 30 * 60
 WS_MAX_FRAME = 1024 * 1024
 WS_MAX_MESSAGE = 1024 * 1024
+WS_MAX_FRAMES = 1024
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 _PORT_PATH = re.compile(r"/sandbox/ports/\d+")
 # the port preview's bounds (#86): the app's head, a page/script/style sheet read whole for its
@@ -129,13 +130,18 @@ class WsConn:
 
     def recv(self) -> tuple[int, bytes] | None:
         """The next whole message (fragments joined); pings answered here. None: closed."""
-        buf, first_op = b"", None
+        parts: list[bytes] = []
+        total, first_op, frames = 0, None, 0
         while True:
             h = self.r.read(2)
             if len(h) != 2:
                 return None
             fin, op = h[0] & 0x80, h[0] & 0x0F
             masked, n = h[1] & 0x80, h[1] & 0x7F
+            # RFC 6455 §5.5: control frames (0x8..0xF) must not be fragmented and have payload <= 125.
+            if (op & 0x8) and (not fin or n > 125):
+                self.closed = True
+                return None
             if n == 126:
                 ext = self.r.read(2)
                 if len(ext) != 2:
@@ -151,9 +157,11 @@ class WsConn:
             if n > WS_MAX_FRAME:
                 self.closed = True
                 return None
-            if op not in (0x8, 0x9, 0xA) and len(buf) + n > WS_MAX_MESSAGE:
-                self.closed = True
-                return None
+            if op not in (0x8, 0x9, 0xA):
+                frames += 1
+                if frames > WS_MAX_FRAMES or total + n > WS_MAX_MESSAGE:
+                    self.closed = True
+                    return None
             mask = self.r.read(4) if masked else b""
             if masked and len(mask) != 4:
                 return None
@@ -173,9 +181,10 @@ class WsConn:
                 continue
             if first_op is None:
                 first_op = op
-            buf += data
+            parts.append(data)
+            total += len(data)
             if fin:
-                return first_op, buf
+                return first_op, b"".join(parts)
 
 
 class Terminal:
@@ -387,7 +396,12 @@ class TerminalsMixin:
             handler.close_connection = True       # no chunked body is read by this proxy
             raise self._api_error(400, "bad_request",
                                   "Transfer-Encoding is not supported; send Content-Length")
-        raw = handler.headers.get("Content-Length")
+        vals = handler.headers.get_all("Content-Length") \
+            if hasattr(handler.headers, "get_all") else None
+        if vals is not None and len(vals) > 1:
+            handler.close_connection = True
+            raise self._api_error(400, "bad_request", "duplicate Content-Length header")
+        raw = vals[0] if vals else handler.headers.get("Content-Length")
         if raw is None or raw == "":
             n = 0
         elif not raw.isascii() or not raw.isdigit():

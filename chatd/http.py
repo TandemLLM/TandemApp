@@ -226,7 +226,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Transfer-Encoding") is not None:
             self.close_connection = True
             raise ApiError(400, "bad_request", "Transfer-Encoding is not supported")
-        raw = self.headers.get("Content-Length")
+        vals = self.headers.get_all("Content-Length") if hasattr(self.headers, "get_all") else None
+        if vals is not None:
+            if len(vals) > 1:
+                self.close_connection = True
+                raise ApiError(400, "bad_request", "duplicate Content-Length header")
+            raw = vals[0] if vals else None
+        else:
+            raw = self.headers.get("Content-Length")
         if raw is None or raw == "":
             return 0
         if not raw.isascii() or not raw.isdigit():

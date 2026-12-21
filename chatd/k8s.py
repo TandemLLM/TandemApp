@@ -1144,7 +1144,8 @@ class KubeSandboxes(Sandboxes):
                 ("Pending", "Running") and not (p.get("metadata") or {}).get("deletionTimestamp")]
         n = max(len(running), len(live) if pods is not None else 0)
         if (n + 1) * self.limit_bytes / GiB > self.total_gb or n >= self.max_running:
-            idle = sorted((b for b in running if not b.busy), key=lambda b: b.last_used)
+            idle = sorted((b for b in running if b.state == "running" and not b.busy),
+                          key=lambda b: b.last_used)
             if idle:
                 self.stop(idle[0].cid, "idle")
                 return None if n - 1 < self.max_running else "making room"
@@ -1161,7 +1162,7 @@ class KubeSandboxes(Sandboxes):
             except Exception as exc:                                # noqa: BLE001
                 self.log(f"[sandbox] sweep {type(exc).__name__}")
         for b in self._running():
-            if not b.busy and now - b.last_used > _sb.IDLE_S:
+            if b.state == "running" and not b.busy and now - b.last_used > _sb.IDLE_S:
                 self.stop(b.cid, "idle")
                 return f"idle {b.cid}"
         return None

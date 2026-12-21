@@ -671,7 +671,7 @@ class Sandboxes:
     # ------------------------------------------------------------------ start
     def _running(self) -> list[Box]:
         with self.lock:
-            return [b for b in self.boxes.values() if b.state == "running"]
+            return [b for b in self.boxes.values() if b.state in ("running", "creating")]
 
     def _avail_gb(self) -> float:
         return self.meminfo().get("MemAvailable", 0) / GiB
@@ -711,7 +711,8 @@ class Sandboxes:
         running = self._running()
         if (len(running) + 1) * LIMIT_BYTES / GiB > self.total_gb or \
                 len(running) >= self.max_running:
-            idle = sorted((b for b in running if not b.busy), key=lambda b: b.last_used)
+            idle = sorted((b for b in running if b.state == "running" and not b.busy),
+                          key=lambda b: b.last_used)
             if idle:
                 self.stop(idle[0].cid, "idle")
                 return None if len(self._running()) < self.max_running else "making room"
@@ -733,28 +734,33 @@ class Sandboxes:
                 self.gone(cid)
             waited, t0 = False, time.monotonic()
             while True:
-                # The running-count snapshot and the start are one admission critical section.
-                # Otherwise two chats can both see room and both start, exceeding max_running.
+                # Reserve the slot inside admission_lock so two chats cannot both admit past
+                # max_running, then release admission_lock before container start / git init.
                 with self.admission_lock:
                     why = self.admit()
                     if why is None:
                         b.state, b.error = "creating", None
+                if why is None:
+                    self._changed(b)
+                    try:
+                        b.container = self._start(cid)
+                        # a fresh workspace is a git repository, for the agent's own history
+                        self.run(cid, ["bash", "-lc", "[ -d .git ] || git init -q . 2>/dev/null; true"],
+                                 timeout=20)
+                    except (Unavailable, OSError) as exc:
+                        b.state, b.error = "error", str(exc)
                         self._changed(b)
-                        try:
-                            b.container = self._start(cid)
-                            # a fresh workspace is a git repository, for the agent's own history
-                            self.run(cid, ["bash", "-lc", "[ -d .git ] || git init -q . 2>/dev/null; true"],
-                                     timeout=20)
-                        except (Unavailable, OSError) as exc:
-                            b.state, b.error = "error", str(exc)
-                            self._changed(b)
-                            raise Unavailable(str(exc), getattr(exc, "data", None)) from None
-                        b.state, b.stopped_reason = "running", None
-                        b.started = b.last_used = self.clock()
-                        self._proxy(b)
+                        raise Unavailable(str(exc), getattr(exc, "data", None)) from None
+                    except Exception as exc:
+                        b.state, b.error = "error", str(exc)
                         self._changed(b)
-                        self.log(f"[sandbox] {cid} running")
-                        return b.container
+                        raise
+                    b.state, b.stopped_reason = "running", None
+                    b.started = b.last_used = self.clock()
+                    self._proxy(b)
+                    self._changed(b)
+                    self.log(f"[sandbox] {cid} running")
+                    return b.container
                 spent = time.monotonic() - t0
                 if not waited:
                     b.state, waited = "waiting_memory", True
@@ -907,10 +913,11 @@ class Sandboxes:
 
     def kill_all(self, reason: str = "memory_guard") -> None:
         for b in self._running():
-            try:
-                self.engine.call("POST", f"/containers/{b.container}/kill", timeout=10)
-            except OSError:
-                pass
+            if b.container:
+                try:
+                    self.engine.call("POST", f"/containers/{b.container}/kill", timeout=10)
+                except OSError:
+                    pass
             b.state, b.stopped_reason = "stopped", reason
             if b.proxy is not None:
                 b.proxy.close()
@@ -1049,7 +1056,7 @@ class Sandboxes:
     def guard_once(self) -> str | None:
         """One look: what it did, for the tests and the log."""
         avail = self.meminfo().get("MemAvailable", 0) / GiB
-        running = self._running()
+        running = [b for b in self._running() if b.state == "running"]
         if not avail or not running:
             return None
         if avail < KILL_GB:

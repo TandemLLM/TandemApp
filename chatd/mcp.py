@@ -316,11 +316,8 @@ def exec_pipe(sandboxes, cid: str, command: str, args: list[str], env: dict):
                     # socket and the box's busy slot until its own socket dies
                     demux(sock, first, data, first_timeout=EXEC_FIRST_FRAME_S)
                 except OverCap:
-                    # the pending JSON line exceeded MAX_BODY; close the stream cleanly
-                    try:
-                        sock.close()
-                    except OSError:
-                        pass
+                    # the pending JSON line exceeded MAX_BODY; terminate the exec and close stream
+                    closer()
                 finally:
                     with box.lock:
                         box.busy -= 1
@@ -343,7 +340,10 @@ def exec_pipe(sandboxes, cid: str, command: str, args: list[str], env: dict):
                 except Exception:                     # a log must never outlive its caller
                     pass
             finally:
-                sock.close()
+                try:
+                    sock.close()
+                except OSError:
+                    pass
         return (sock.sendall, lambda: threading.Thread(target=reader, daemon=True).start(),
                 closer)
     return open_pipe

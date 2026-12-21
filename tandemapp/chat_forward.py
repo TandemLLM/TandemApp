@@ -152,7 +152,17 @@ def route(handler, method: str, auth, *, peer: str | None = None) -> bool:
         if method == "DELETE":
             handler._session("DELETE")
             return True
-        raw = (handler.headers.get("Content-Length") or "0").strip()
+        if handler.headers.get("Transfer-Encoding") is not None:
+            handler.close_connection = True
+            _json(handler, 400, "bad_request", "Transfer-Encoding is not supported")
+            return True
+        vals = handler.headers.get_all("Content-Length") \
+            if hasattr(handler.headers, "get_all") else None
+        if vals is not None and len(vals) > 1:
+            handler.close_connection = True
+            _json(handler, 400, "bad_request", "duplicate Content-Length header")
+            return True
+        raw = ((vals[0] if vals else handler.headers.get("Content-Length")) or "0").strip()
         if not (raw.isascii() and raw.isdigit()):
             handler.close_connection = True
             _json(handler, 400, "bad_request", "Content-Length is not a length")
@@ -215,7 +225,12 @@ def forward(handler, method: str, extra: list[tuple[str, str]],
         sock.close()
         handler.close_connection = True       # the transfer-coded body is still unread
         return _json(handler, 411, "length_required", "send a Content-Length")
-    raw_length = h.get("Content-Length")
+    vals = h.get_all("Content-Length") if hasattr(h, "get_all") else None
+    if vals is not None and len(vals) > 1:
+        sock.close()
+        handler.close_connection = True
+        return _json(handler, 400, "bad_request", "duplicate Content-Length header")
+    raw_length = vals[0] if vals else h.get("Content-Length")
     if raw_length is not None and (not raw_length.isascii() or not raw_length.isdigit()):
         sock.close()
         handler.close_connection = True

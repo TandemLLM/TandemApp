@@ -39,7 +39,8 @@ from chatd.workspace import ChangedError, PathError
 # connect-src names http: and ws: too: in the preview's opaque origin WebKit does not match 'self'
 # for a fetch or a socket (scripts and images it does), so on the engine's plain http port a page's
 # fetch("data.json") and a dev server's hot-reload socket were refused (2026-10-16, SRV-511)
-PREVIEW_CSP = ("default-src 'self' data: blob: https:; script-src 'self' 'unsafe-inline' "
+PREVIEW_CSP = ("sandbox allow-scripts allow-forms allow-popups allow-modals; "
+               "default-src 'self' data: blob: https:; script-src 'self' 'unsafe-inline' "
                "'unsafe-eval' https: blob:; style-src 'self' 'unsafe-inline' https:; "
                "connect-src 'self' https: wss: http: ws:; frame-ancestors 'self'")
 # VIS-159: video, audio, PDFs and other binaries play or download from the view route; their
