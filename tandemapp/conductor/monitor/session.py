@@ -24,7 +24,7 @@ from collections import OrderedDict, deque
 
 
 def _h(data) -> str:
-    raw = data if isinstance(data, bytes) else str(data).encode()
+    raw = data if isinstance(data, bytes) else str(data).encode("utf-8", errors="surrogatepass")
     return hashlib.sha256(raw).hexdigest()[:16]
 
 
@@ -32,7 +32,7 @@ def args_hash(arguments) -> str:
     """The hash of a call's arguments, canonical: key order and whitespace do not count."""
     try:
         obj = json.loads(arguments) if isinstance(arguments, str) else arguments
-        return _h(json.dumps(obj, sort_keys=True, separators=(",", ":")))
+        return _h(json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False))
     except (TypeError, ValueError):
         return _h(arguments)
 

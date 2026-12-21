@@ -22,7 +22,9 @@ opencode's working directory and AGENTS.md). Never the reasoning; never the mode
 
 from __future__ import annotations
 
+import collections
 import fnmatch
+import functools
 import hashlib
 import json
 import posixpath
@@ -142,9 +144,34 @@ def tool_history(messages, *, _turn_offset: int = 0) -> list[dict]:
                     fn = {}
                 cid = str(c.get("id") or "")
                 raw_args = fn.get("arguments")
-                rec = {"name": str(fn.get("name") or ""), "args": _args(raw_args),
-                       "args_hash": args_hash(raw_args or "{}"),
-                       "args_text": _canon(raw_args),
+                if isinstance(raw_args, dict):
+                    args_dict = raw_args
+                    try:
+                        args_text = json.dumps(raw_args, sort_keys=True, separators=(",", ":"),
+                                               ensure_ascii=False)
+                        a_hash = _hash(args_text)
+                    except (TypeError, ValueError):
+                        args_text = str(raw_args)
+                        a_hash = _hash(args_text)
+                elif isinstance(raw_args, str) and raw_args:
+                    try:
+                        parsed = json.loads(raw_args)
+                    except (TypeError, ValueError):
+                        args_dict = {}
+                        args_text = raw_args
+                        a_hash = _hash(raw_args)
+                    else:
+                        args_dict = parsed if isinstance(parsed, dict) else {}
+                        args_text = json.dumps(parsed, sort_keys=True, separators=(",", ":"),
+                                               ensure_ascii=False)
+                        a_hash = _hash(args_text)
+                else:
+                    args_dict = {}
+                    args_text = _canon(raw_args)
+                    a_hash = args_hash(raw_args or "{}")
+                rec = {"name": str(fn.get("name") or ""), "args": args_dict,
+                       "args_hash": a_hash,
+                       "args_text": args_text,
                        "result_hash": None, "result_norm_hash": None, "_result_text": None,
                        "result_line": "", "id": cid, "turn": users}
                 calls.append(rec)
@@ -262,8 +289,13 @@ def _sample_three(seq, limit: int):
     return seq[:k] + seq[mid:mid + k] + seq[-k:]
 
 
+@functools.lru_cache(maxsize=64)
+def _near_tokens(sample: str) -> tuple[tuple[str, ...], collections.Counter]:
+    toks = tuple(_NEAR_TOKEN_RE.findall(sample))
+    return toks, collections.Counter(toks)
+
+
 def _near(a: str, b: str, ratio: float) -> bool:
-    import collections
     import difflib
     if a == b:
         return True
@@ -287,11 +319,9 @@ def _near(a: str, b: str, ratio: float) -> bool:
         return (2.0 * matches / total) >= ratio
     sa = _sample_three(ma, _NEAR_MAX_SAMPLE)
     sb = _sample_three(mb, _NEAR_MAX_SAMPLE)
-    ta = _NEAR_TOKEN_RE.findall(sa)
-    tb = _NEAR_TOKEN_RE.findall(sb)
+    ta, ca = _near_tokens(sa)
+    tb, cb = _near_tokens(sb)
     scale = (len(ma) + len(mb)) / max(1, len(sa) + len(sb))
-    ca = collections.Counter(ta)
-    cb = collections.Counter(tb)
     overlap = sum(len(k) * min(ca[k], cb[k]) for k in ca.keys() & cb.keys())
     if (2.0 * (fixed + overlap * scale) / total) < ratio:
         return False
@@ -523,7 +553,7 @@ def cycle_streak(hist: list[dict], period: int, cycles: int = 2, waits: dict | N
     # A period-1 streak (A, A, A, A) belongs to `streak()`, not `cycle_streak()`.
     if len({(last[i]["name"], last[i]["args_hash"]) for i in range(period)}) < 2:
         return None
-    for i in range(period):
+    for i in range(period - 1, -1, -1):
         slot = [last[i + k * period] for k in range(cycles)]
         head = slot[-1]
         if any(c["name"] != head["name"] for c in slot):

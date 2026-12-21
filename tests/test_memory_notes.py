@@ -178,6 +178,17 @@ def test_caps():
     refused(lambda: add(st, "one more session note zeta", body="omega psi chi", scope="session",
                         kind="program_state"), "cap")
     assert len(add(st, "t" * 120)["title"]) == 120
+    # duplicate new_id() draws in the same second must retry rather than shadow an existing live note
+    st2 = store(clock=lambda: 1_700_000_000.0)
+    seq = iter(["0001", "0001", "0002"])
+    orig_hex = notes_mod.secrets.token_hex
+    notes_mod.secrets.token_hex = lambda n: next(seq) if n == 2 else orig_hex(n)
+    try:
+        r1 = add(st2, "first unique alpha fact", body="alpha beta gamma delta")
+        r2 = add(st2, "second distinct omega fact", body="omega psi chi phi")
+    finally:
+        notes_mod.secrets.token_hex = orig_hex
+    assert r1["id"] != r2["id"] and len(st2.notes("owner")) == 2, (r1, r2)
 
 
 def test_secrets():

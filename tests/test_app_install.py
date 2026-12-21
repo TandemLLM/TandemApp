@@ -675,7 +675,7 @@ def test_release_archive(tmp_path):
                  "proxy/__main__.py", "chatd/__main__.py", "ops/sandbox/install.sh", "VERSION",
                  "pyproject.toml", "dashboard/dist/index.html", "dashboard/dist/bundle.json"):
         assert need in names, need
-    assert not any(n.startswith(("tests/", "dashboard/src/", ".git")) for n in names)
+    assert not any(n.startswith(("tests/", "dashboard/src/", ".git", "results/", "logs/", "run/")) for n in names)
     assert not any("__pycache__" in n or n.endswith(".pyc") for n in names)
     assert members[top + "packaging/install.sh"].mode == 0o755
     assert members[top + "proxy/app.py"].mode == 0o644

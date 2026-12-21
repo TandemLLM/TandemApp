@@ -543,8 +543,12 @@ class NoteStore:
             if scope == "session" and sum(1 for n in live if n.scope == "session" and
                                           n.session == session) >= CAPS["session_notes"]:
                 raise Refused("cap", f"{CAPS['session_notes']} notes in this session")
+            existing_ids = {x.id for x in live}
             now = self.clock()
-            n = Note(id=new_id(self.clock), title=title, kind=kind, scope=scope,
+            nid = new_id(lambda: now)
+            while nid in existing_ids:
+                nid = new_id(lambda: now)
+            n = Note(id=nid, title=title, kind=kind, scope=scope,
                      project=project if scope == "project" else None,
                      session=session if scope == "session" else None,
                      status="ratified" if writer == "human" and not demoted else "provisional",

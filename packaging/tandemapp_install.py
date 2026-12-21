@@ -99,7 +99,7 @@ DEFAULT_HOST = "127.0.0.1"
 MANAGERS = ("auto", "systemd", "launchd", "process", "none")
 #: paths a release leaves out (tools/app_release.py's list): tests, the page's sources, caches
 EXCLUDE_TOP = {".git", ".github", "tests", "bench", "node_modules", "build", "dist", ".venv",
-               "venv", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+               "venv", ".pytest_cache", ".mypy_cache", ".ruff_cache", "results", "logs", "run"}
 EXCLUDE_ANY = {"__pycache__", ".DS_Store", "node_modules", ".pytest_cache"}
 SUFFIX_SKIP = (".pyc", ".pyo", ".egg-info")
 ARCHES = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "arm64", "arm64": "arm64"}
