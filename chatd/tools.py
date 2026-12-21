@@ -898,14 +898,85 @@ _SUB = re.compile(r"^[a-z][a-z0-9_-]*$")
 # for any other program the second word is an argument (`grep tilt` would allow only that search)
 _SUBCOMMANDS = {"git", "npm", "pnpm", "yarn", "npx", "pip", "pip3", "uv", "poetry", "cargo", "go",
                 "docker", "podman", "kubectl", "apt", "apt-get", "brew", "make", "dotnet", "gh"}
+def _join_continuations(command: str) -> str:
+    """Remove POSIX/Bash `\\<newline>` line continuations outside single and ANSI-C quotes."""
+    if "\\\n" not in command:
+        return command
+    out: list[str] = []
+    i, n = 0, len(command)
+    quote: str | None = None
+    while i < n:
+        ch = command[i]
+        if quote == "'":
+            out.append(ch)
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+        if quote == "$'":
+            if ch == "\\" and i + 1 < n:
+                out.append(command[i:i + 2])
+                i += 2
+                continue
+            out.append(ch)
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+        if quote == '"':
+            if ch == "\\" and i + 1 < n:
+                if command[i + 1] == "\n":
+                    i += 2
+                    continue
+                out.append(command[i:i + 2])
+                i += 2
+                continue
+            out.append(ch)
+            if ch == '"':
+                quote = None
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            if command[i + 1] == "\n":
+                i += 2
+                continue
+            out.append(command[i:i + 2])
+            i += 2
+            continue
+        if ch == "#" and (not out or out[-1][-1].isspace() or out[-1][-1] in ";&|"):
+            start = i
+            while i < n and command[i] != "\n":
+                i += 1
+            out.append(command[start:i])
+            continue
+        if ch == "$" and i + 1 < n and command[i + 1] == "$":
+            out.append("$$")
+            i += 2
+            continue
+        if ch == "$" and i + 1 < n and command[i + 1] == "'":
+            quote = "$'"
+            out.append("$'")
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _hides_command(command: str) -> bool:
     """Command or process substitutions that can hide another command from prefix rules."""
-    return "$(" in command or "`" in command or "<(" in command or ">(" in command
+    for s in (command, _join_continuations(command)):
+        if "$(" in s or "`" in s or "<(" in s or ">(" in s:
+            return True
+    return False
 
 
 def _split_shell(command: str) -> list[str]:
     """Split a shell command on unquoted separators (&&, ||, |&, |, ;, &, newline) while
-    preserving single/double quotes, backslash escapes, and & redirections (<&, >&, &>, &>>)."""
+    preserving single/double/ANSI-C quotes, backslash escapes, # comments, and & redirections."""
+    command = _join_continuations(command)
     parts: list[str] = []
     buf: list[str] = []
     i, n = 0, len(command)
@@ -925,6 +996,16 @@ def _split_shell(command: str) -> list[str]:
                 quote = None
             i += 1
             continue
+        if quote == "$'":
+            if ch == "\\" and i + 1 < n:
+                buf.append(command[i:i + 2])
+                i += 2
+                continue
+            buf.append(ch)
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
         if quote == '"':
             if ch == "\\" and i + 1 < n:
                 buf.append(command[i:i + 2])
@@ -937,6 +1018,19 @@ def _split_shell(command: str) -> list[str]:
             continue
         if ch == "\\" and i + 1 < n:
             buf.append(command[i:i + 2])
+            i += 2
+            continue
+        if ch == "#" and (not buf or buf[-1].isspace()):
+            while i < n and command[i] != "\n":
+                i += 1
+            continue
+        if ch == "$" and i + 1 < n and command[i + 1] == "$":
+            buf.append("$$")
+            i += 2
+            continue
+        if ch == "$" and i + 1 < n and command[i + 1] == "'":
+            quote = "$'"
+            buf.append("$'")
             i += 2
             continue
         if ch in ("'", '"'):
@@ -1136,7 +1230,9 @@ def risky_rm(command: str) -> bool:
         try:
             words = shlex.split(part)
         except ValueError:
-            return bool(re.search(r"\brm(?:dir)?\b", part))
+            if re.search(r"\brm(?:dir)?\b", part):
+                return True
+            continue
         while words and words[0] in ("sudo", "command", "exec", "nice", "nohup", "time"):
             words = words[1:]
         if words and os.path.basename(words[0]) in ("rm", "rmdir") and \

@@ -8,9 +8,14 @@ import json
 import os
 import socket
 import struct
+import sys
 import threading
 import time
 import types
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 import pytest
 
@@ -528,6 +533,25 @@ def test_websocket_control_frame_and_continuation_frame_caps(monkeypatch):
 def test_preview_csp_sandboxes_direct_navigation():
     assert "sandbox allow-scripts allow-forms allow-popups allow-modals" in panes.PREVIEW_CSP
     assert "allow-same-origin" not in panes.PREVIEW_CSP
+
+
+def test_shell_split_blocks_hash_comment_and_ansi_c_quote_bypasses():
+    for cmd in (
+        'echo ok # "\nrm -rf /\n# "',
+        "echo ok # '\nrm -rf /\n# '",
+        r"echo $'\'' && rm -rf / && echo \'",
+        r"echo $'\'' && rm -rf / # '",
+        "echo $$'\\' && rm -rf / && echo '\\'",
+        "echo $\\\n(rm -rf /)",
+        "cat <\\\n(rm -rf /)",
+        "echo $\\\n'\\'' && rm -rf / && echo \\'",
+    ):
+        assert not tools._bash_matches("echo", cmd), cmd
+        assert not tools._bash_matches("cat", cmd), cmd
+        assert tools.risky_rm(cmd) is True, cmd
+    # Non-word-start `#` and benign line continuations stay valid
+    assert tools._bash_matches("echo", "echo foo#bar")
+    assert tools._bash_matches("echo", "echo foo \\\n  bar")
 
 
 if __name__ == "__main__":

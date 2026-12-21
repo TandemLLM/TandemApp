@@ -45,54 +45,55 @@ OPEN_S = 10.0
 BACKOFF_MAX_S = 60.0
 
 
-def _route_host_names(route: dict) -> set[str]:
-    """Host identifiers a route (and any jump hosts) matches in known_hosts."""
+def _route_host_groups(route: dict) -> list[set[str]]:
+    """Per-target host identifier alias sets a route (and any jump hosts) matches in known_hosts."""
     targets: list[tuple[str, int]] = []
     host = route.get("host")
     if host:
-        targets.append((str(host).strip(), int(route.get("port") or 22)))
+        targets.append((str(host).strip().lower(), int(route.get("port") or 22)))
     for j in route.get("jumps") or ():
         if isinstance(j, dict) and j.get("host"):
-            targets.append((str(j["host"]).strip(), int(j.get("port") or 22)))
-    names: set[str] = set()
+            targets.append((str(j["host"]).strip().lower(), int(j.get("port") or 22)))
+    groups: list[set[str]] = []
     for h, port in targets:
         if not h:
             continue
-        names.add(sshonce.entry(h, port))
-        names.add(f"[{h}]:{port}")
+        aliases = {sshonce.entry(h, port).lower(), f"[{h}]:{port}"}
         if port == 22:
-            names.add(h)
-    return names
+            aliases.add(h)
+        groups.append(aliases)
+    return groups
 
 
 def _pattern_matches(pattern: str, name: str) -> bool:
+    low = name.lower()
     if pattern.startswith("|1|"):
         try:
             salt, digest = pattern[3:].split("|", 1)
-            mac = hmac.new(base64.b64decode(salt), name.encode(), hashlib.sha1).digest()
+            mac = hmac.new(base64.b64decode(salt), low.encode(), hashlib.sha1).digest()
             return hmac.compare_digest(mac, base64.b64decode(digest))
         except (ValueError, TypeError):
             return False
     # OpenSSH known_hosts patterns support only * and ? wildcards; [ and ] are literal ([host]:port).
     rx = "^" + "".join(".*" if c == "*" else "." if c == "?" else re.escape(c)
                        for c in pattern.lower()) + "$"
-    return re.match(rx, name.lower()) is not None
+    return re.match(rx, low) is not None
 
 
-def _line_matches(patterns: list[str], names: set[str]) -> bool:
+def _line_matches(patterns: list[str], groups: list[set[str]]) -> bool:
     pos = [p for p in patterns if p and not p.startswith("!")]
     neg = [p[1:] for p in patterns if p.startswith("!") and len(p) > 1]
-    for name in names:
-        if any(_pattern_matches(p, name) for p in pos) and \
-                not any(_pattern_matches(p, name) for p in neg):
+    for aliases in groups:
+        if any(_pattern_matches(p, a) for a in aliases for p in pos) and \
+                not any(_pattern_matches(p, a) for a in aliases for p in neg):
             return True
     return False
 
 
 def known_hosts_for_route(path: str, route: dict) -> bytes:
     """The known_hosts lines relevant to `route`'s host/port and jump hosts."""
-    names = _route_host_names(route)
-    if not names:
+    groups = _route_host_groups(route)
+    if not groups:
         return b""
     matched: list[str] = []
     try:
@@ -105,7 +106,7 @@ def known_hosts_for_route(path: str, route: dict) -> bytes:
                 idx = 1 if parts[0].startswith("@") else 0
                 if len(parts) < idx + 3:
                     continue
-                if _line_matches(parts[idx].split(","), names):
+                if _line_matches(parts[idx].split(","), groups):
                     matched.append(line)
     except OSError:
         return b""

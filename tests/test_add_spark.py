@@ -1222,5 +1222,28 @@ def test_the_node_wheel():
         shutil.rmtree(out_dir, ignore_errors=True)
 
 
+def test_known_hosts_hashed_case_and_port22_negation(tmp_path):
+    """Hashed |1| entries match case-insensitively and !negation applies across all aliases of a target."""
+    import base64
+    import hashlib
+    import hmac
+    salt = b"0123456789abcdef0123"
+    h_spark = "|1|" + base64.b64encode(salt).decode() + "|" + base64.b64encode(
+        hmac.new(salt, b"spark.local", hashlib.sha1).digest()).decode()
+    h_v6 = "|1|" + base64.b64encode(salt).decode() + "|" + base64.b64encode(
+        hmac.new(salt, b"2001:db8::1", hashlib.sha1).digest()).decode()
+    kh = tmp_path / "known_hosts"
+    kh.write_text(
+        f"{h_spark} ssh-ed25519 AAAA_SPARK\n"
+        f"{h_v6} ssh-ed25519 AAAA_V6\n"
+        f"*,!10.0.0.5 ssh-ed25519 AAAA_WILD\n",
+        encoding="utf-8",
+    )
+    assert b"AAAA_SPARK" in sshtunnel.known_hosts_for_route(str(kh), {"host": "Spark.Local", "port": 22})
+    assert b"AAAA_V6" in sshtunnel.known_hosts_for_route(str(kh), {"host": "2001:DB8::1", "port": 22})
+    assert b"AAAA_WILD" not in sshtunnel.known_hosts_for_route(str(kh), {"host": "10.0.0.5", "port": 22})
+    assert b"AAAA_WILD" in sshtunnel.known_hosts_for_route(str(kh), {"host": "10.0.0.6", "port": 22})
+
+
 if __name__ == "__main__":
     run(globals())

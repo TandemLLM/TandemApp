@@ -121,7 +121,10 @@ _expand_env_vars() {
 }
 
 _parse_env_value() {
-    local _raw=$1 _i=0 _len _q="" _ch _prev="" _s _inner _matched=0
+    local _raw=$1 _i=0 _len _q="" _ch _prev="" _s _inner _matched=0 _had_lead=0
+    if [ "${_raw:0:1}" = " " ] || [ "${_raw:0:1}" = $'\t' ]; then
+        _had_lead=1
+    fi
     _raw=${_raw#"${_raw%%[![:space:]]*}"}
     _len=${#_raw}
     while [ "$_i" -lt "$_len" ]; do
@@ -139,7 +142,7 @@ _parse_env_value() {
             fi
             if [ "$_ch" = "'" ] || [ "$_ch" = '"' ]; then
                 _q="$_ch"
-            elif [ "$_ch" = '#' ] && { [ "$_i" -eq 0 ] || [ "$_prev" = " " ] || [ "$_prev" = $'\t' ]; }; then
+            elif [ "$_ch" = '#' ] && { { [ "$_i" -eq 0 ] && [ "$_had_lead" -eq 1 ]; } || [ "$_prev" = " " ] || [ "$_prev" = $'\t' ]; }; then
                 _raw=${_raw:0:_i}
                 break
             fi
