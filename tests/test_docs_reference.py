@@ -143,6 +143,48 @@ def test_the_index_lists_every_page():
     return "every page"
 
 
+def test_gen_metrics_handles_histograms_and_rejects_bad_labels():
+    import json
+    import tempfile
+    import gen_reference
+    text = gen_reference.gen_metrics(ROOT)
+    assert "| `qse_proxy_overhead_ms` | `histogram, backend` |" in text, text
+    assert "| `qse_proxy_ttft_seconds` | `histogram, backend` |" in text, text
+    assert "| `qse_ocr_duration_seconds` | `histogram, backend, model` |" in text, text
+    assert "| `qse_ocr_page_seconds` | `histogram, backend, model` |" in text, text
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "contracts", "engine-api-v1"))
+        os.makedirs(os.path.join(td, "proxy"))
+        with open(os.path.join(td, "contracts", "engine-api-v1", "metrics-families.json"), "w") as fh:
+            json.dump({"families": []}, fh)
+        with open(os.path.join(td, "proxy", "service.py"), "w") as fh:
+            fh.write(
+                'Counter("qse_a", "a", ("x",))\n'
+                'Gauge("qse_b", "b", labelnames=("y",))\n'
+                'Histogram("qse_c", "c", (0.1, 1.0), ("z",))\n'
+                'Histogram("qse_d", "d", BUCKETS, labelnames=("w",))\n'
+                'Histogram("qse_e", "e", (0.1, 1.0))\n'
+            )
+        rendered = gen_reference.gen_metrics(td)
+        for want in (
+            "| `qse_a` | `counter, x` |",
+            "| `qse_b` | `gauge, y` |",
+            "| `qse_c` | `histogram, z` |",
+            "| `qse_d` | `histogram, w` |",
+            "| `qse_e` | `histogram` |",
+        ):
+            assert want in rendered, (want, rendered)
+        with open(os.path.join(td, "proxy", "service.py"), "w") as fh:
+            fh.write('Counter("qse_bad", "bad", (1.5, 2.5))\n')
+        try:
+            gen_reference.gen_metrics(td)
+        except ValueError as exc:
+            assert "qse_bad" in str(exc) and "proxy/service.py:1" in str(exc), str(exc)
+        else:
+            raise AssertionError("non-string labelnames must fail")
+    return "histograms, keywords, omitted and non-string rejections"
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):

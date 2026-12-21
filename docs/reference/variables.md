@@ -94,6 +94,7 @@ The proxy, the collector and the plugins read `TANDEM_*` variables. TandemApp's 
 | `TANDEM_NODE_WEIGHTS` |   | read in `proxy/nodeagent.py` |
 | `TANDEM_NODE_WHEEL` |   | read in `proxy/app.py, proxy/fleetupdate.py` |
 | `TANDEM_NOTIFY_URL` |   | read in `tandemapp/conductor/monitor/notify.py, tandemapp/conductor/monitor/sessiontasks.py` |
+| `TANDEM_OCR_URL` |   | read in `proxy/ocr.py` |
 | `TANDEM_PF_PREFIX` |   | read in `proxy/nodeinstall.py, proxy/preflight.py` |
 | `TANDEM_PF_SELF` |   | read in `proxy/nodeagent.py, proxy/preflight.py` |
 | `TANDEM_PLUGIN` |   | read in `proxy/pluginhost.py` |

@@ -89,6 +89,10 @@ export interface MockOptions {
   /** disable the live simulator (tests that want a still engine) */
   live?: boolean;
   tz?: string;
+  /** fixed clock instant (ms since epoch) for deterministic tests */
+  now?: number;
+  /** number of ledger days to synthesize (default 400) */
+  days?: number;
 }
 
 interface Session {
@@ -98,8 +102,8 @@ interface Session {
 export function createMockMiddleware(opts: MockOptions = {}): Middleware {
   const tz = opts.tz ?? TZ_DEFAULT;
   const seed = opts.seed ?? 42;
-  const now0 = Date.now();
-  const full = generateYear({ seed, tz, now: now0 });
+  const now0 = opts.now ?? Date.now();
+  const full = generateYear({ seed, tz, now: now0, ...(opts.days !== undefined ? { days: opts.days } : {}) });
   const emptyLedger = generateYear({ seed: seed + 1, tz, now: now0, days: 3 });
   const liveRng = rng(seed + 7);
 

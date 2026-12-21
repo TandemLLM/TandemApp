@@ -21,6 +21,7 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `chat` | operator and up | the Chat tab |
 | `metrics:read` | viewer and up | the Prometheus page |
 | `inference` | viewer and up | the data plane: the OpenAI and Messages API routes, the models, the library and Laya; an API token needs the protocol's scope (inference:openai, inference:anthropic) |
+| `settings:write` | operator and up | changes to the settings, the configuration and the conductor's documents |
 
 ### Who may call a route the extension serves inside an engine: the engine's own rule
 
@@ -60,6 +61,12 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `POST` `/v1/laya/ask` | inference | As on the engine, relayed to the decider role's endpoint. |
 | `POST` `/v1/messages` | inference | The Messages API: translated to a chat completion and run through the pipeline, or passed through untouched when every backend of the model's route is of kind anthropic (docs/proxy.md). *Body:* the Messages API's body, the key as x-api-key or a bearer. *Answer:* the Messages API's answer or event stream, with request-id. |
 | `POST` `/v1/messages/count_tokens` | inference | The prompt's exact token count from a backend that can count it; any other answers 404 `not_found_error`. *Answer:* `{input_tokens}`. |
+| `POST` `/v1/ocr` | inference | OCR requests (JSON or multipart PDF/image uploads), relayed to the configured OCR backend and recorded in the ledger. *Body:* JSON or multipart/form-data. *Answer:* the OCR backend's JSON answer. |
+| `GET\|POST` `/v1/ocr/*` | inference | OCR worker pool controls and status (GET `/v1/ocr/status`, POST `/v1/ocr/load`, POST `/v1/ocr/unload`). *Body:* JSON body for load/unload. *Answer:* worker pool status or action JSON. |
+| `GET` `/v1/ocr/metrics` | read | Per-token, per-model, per-input-type, and timeline OCR analytics from ledger.sqlite3::`ocr_events`. *Answer:* OCR analytics JSON. |
+| `GET` `/v1/ocr/config` | read | Live OCR gateway and per-model configuration. *Answer:* OCR configuration JSON. |
+| `PUT\|PATCH` `/v1/ocr/config` | settings:write | Validate, apply, persist, and audit live OCR gateway configuration changes. *Body:* configuration JSON. *Answer:* updated OCR configuration JSON. |
+| `GET\|POST\|DELETE` `/v1/ocr/compose/*` | inference | Async OCR compose jobs (POST `/v1/ocr/compose`, GET status and `/result`, DELETE cancel/cleanup). *Body:* JSON or multipart/form-data on POST. *Answer:* job status or compose result JSON. |
 | `POST` `/v1/cache/peek` | inference | With a deployment's model: relayed to the member that holds the conversation; the same for `/v1/cache/prewarm` and `/v1/cache/release.` Without the model: 400 `model_required`. *Body:* `{model, session?, ...}`. *Answer:* the member's answer, with X-Tandem-Node and X-Tandem-Deployment. |
 | `POST` `/v1/cache/prewarm` | inference | As `/v1/cache/peek.` |
 | `POST` `/v1/cache/release` | inference | As `/v1/cache/peek.` |
@@ -367,7 +374,7 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `password_change_required` | 403 | set a new password first (PUT /v1/auth/password) | `proxy/accounts.py` |
 | `password_first` | 409 | set the owner's password first: local mode trusts this machine only | `proxy/authapi.py`, `proxy/settingscopes.py` and 1 more |
 | `password_needed` | 409 | the new controller listens on the LAN: give it an admin password ({...} or more characters, no spaces) | `proxy/ctlmove.py` |
-| `permission_denied` | 403 | this needs the permission {...} | `proxy/accounts.py`, `proxy/app.py` and 6 more |
+| `permission_denied` | 403 | only an owner changes an owner | `proxy/accounts.py`, `proxy/app.py` and 7 more |
 | `permission_error` | in the body |   | `proxy/relay.py` |
 | `pin_failed` | 502 | {...} did not pin {...}: HTTP {...} | `proxy/fleetweights.py` |
 | `plugin_down` | 503 | no plugin host here | `proxy/chatengine.py`, `proxy/pluginhost.py` and 1 more |

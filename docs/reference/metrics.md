@@ -22,13 +22,21 @@ The controller's `/metrics` carries the proxy's families and the mapped engine f
 | `qse_proxy_tokens_total` | `counter, backend, type` | tokens a backend reported in `usage`, by type (prompt, cached, completion, reasoning) |
 | `qse_proxy_cost_micros_total` | `counter, backend` | cost at the model's price, micro-dollars |
 | `qse_upstream_retries_total` | `counter, backend, reason` | tries again before any byte reached the client, by backend and reason (429, 502, 503, connect) |
-| `qse_proxy_overhead_ms` | `histogram` | the proxy's own time per request: arrival to the upstream send, plus the first frame's delay through the proxy |
-| `qse_proxy_ttft_seconds` | `histogram` | arrival at the proxy to the first token frame (the network and the backend's queue inside) |
+| `qse_proxy_overhead_ms` | `histogram, backend` | the proxy's own time per request: arrival to the upstream send, plus the first frame's delay through the proxy |
+| `qse_proxy_ttft_seconds` | `histogram, backend` | arrival at the proxy to the first token frame (the network and the backend's queue inside) |
 | `qse_backend_up` | `gauge, backend` | 1 when the backend's last health check passed |
 | `qse_backend_inflight` | `gauge, backend` | requests relayed to the backend now |
 | `qse_backend_scrape_age_seconds` | `gauge, backend` | seconds since the backend's own /metrics page was last read (vLLM, SGLang) |
 | `qse_backend_plugin_age_seconds` | `gauge, backend` | seconds since the plugin inside the backend's engine last posted (vLLM, SGLang with tandemllm-\*-plugin) |
 | `qse_backend_plugin_joins` | `gauge, backend, join` | requests whose ledger row got the engine's own numbers, by how the plugin's item was matched (exact, approximate) or why it was not (unmatched, untagged) |
+| `qse_ocr_requests_total` | `counter, backend, model, endpoint, input_type, status` | OCR requests processed, by backend, model, endpoint, input type and HTTP status |
+| `qse_ocr_documents_total` | `counter, backend, model, input_type` | OCR documents completed successfully |
+| `qse_ocr_pages_total` | `counter, backend, model` | OCR pages processed successfully |
+| `qse_ocr_tokens_total` | `counter, backend, model, type` | OCR tokens processed (prompt, completion) |
+| `qse_ocr_bytes_total` | `counter, backend, model` | OCR document input bytes processed |
+| `qse_ocr_cold_loads_total` | `counter, backend, model` | OCR requests that triggered an on-demand model load |
+| `qse_ocr_duration_seconds` | `histogram, backend, model` | Total end-to-end OCR request duration in seconds |
+| `qse_ocr_page_seconds` | `histogram, backend, model` | Average OCR processing time per page in seconds |
 
 <!-- /generated -->
 

@@ -75,9 +75,9 @@ describe('Gherkin: limits and usage (SRV-873)', () => {
   });
 
   it('Usage adds up: grouped by token, then by user, each sum is the sum of the ledger’s rows', async () => {
-    const mw = createMockMiddleware({ live: false });
+    const mw = createMockMiddleware({ live: false, now: Date.UTC(2026, 5, 15, 12, 0, 0), days: 30 });
     const cookie = await signedIn(mw, 'sam');
-    const q = '/v1/dashboard/usage?bucket=day&tz=UTC&from=2026-01-01&to=2026-12-31';
+    const q = '/v1/dashboard/usage?bucket=day&tz=UTC&from=2026-05-15&to=2026-06-16';
     const all = (await call(mw, 'GET', q, cookie)).body as Usage;
     const tokens = all.dimensions.tokens!;
     expect(tokens.length).toBeGreaterThan(1);
@@ -101,14 +101,14 @@ describe('Gherkin: limits and usage (SRV-873)', () => {
   });
 
   it('Only one’s own tokens: a viewer sees its own token’s rows, label and owner; an admin sees all', async () => {
-    const mw = createMockMiddleware({ live: false });
+    const mw = createMockMiddleware({ live: false, now: Date.UTC(2026, 5, 15, 12, 0, 0), days: 30 });
     const sam = await signedIn(mw, 'sam');
     const vic = await signedIn(mw, 'vic');
     expect((await call(mw, 'POST', '/__mock/auth', vic, { viewers: 'on' })).status).toBe(200);
     const made = await call(mw, 'POST', '/v1/auth/tokens', vic, { label: 'vic-notebook', scopes: ['inference:openai'] });
     expect(made.status).toBe(201);
     const mine = (made.body as { id: string }).id;
-    const q = '/v1/dashboard/usage?bucket=day&tz=UTC&from=2026-01-01&to=2026-12-31';
+    const q = '/v1/dashboard/usage?bucket=day&tz=UTC&from=2026-05-15&to=2026-06-16';
     const read = async (who: string, more = '') => (await call(mw, 'GET', `${q}${more}`, who)).body as Usage;
     const all = await read(sam, '&group=token');
     const others = all.dimensions.tokens!.filter((t) => t.id !== mine);
@@ -134,10 +134,10 @@ describe('Gherkin: limits and usage (SRV-873)', () => {
   });
 
   it('No other username (SEC-28): a viewer sees “another account” in the user list and on the rows; an admin sees the names', async () => {
-    const mw = createMockMiddleware({ live: false });
+    const mw = createMockMiddleware({ live: false, now: Date.UTC(2026, 5, 15, 12, 0, 0), days: 30 });
     const sam = await signedIn(mw, 'sam');
     const vic = await signedIn(mw, 'vic');
-    const q = '/v1/dashboard/usage?bucket=day&tz=UTC&from=2026-01-01&to=2026-12-31';
+    const q = '/v1/dashboard/usage?bucket=day&tz=UTC&from=2026-05-15&to=2026-06-16';
     const rq = '/v1/dashboard/requests?limit=50';
     const users = async (who: string) => ((await call(mw, 'GET', q, who)).body as Usage).dimensions.users;
     const rowUsers = async (who: string) => ((await call(mw, 'GET', rq, who)).body as { requests: { user?: string | null }[] }).requests.map((r) => r.user).filter((u) => u);

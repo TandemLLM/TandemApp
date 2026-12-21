@@ -482,9 +482,19 @@ def gen_metrics(root: str) -> str:
             if rel == "tandemapp/metrics.py" and owner.get(name) != "ext":
                 continue
             helps = help_text(node.args[1]) if len(node.args) > 1 else ""
-            labels = lit(node.args[2]) if len(node.args) > 2 else lit(kw(node, "labels"), ())
-            if not isinstance(labels, (list, tuple)):
+            label_pos = 3 if fn == "Histogram" else 2
+            label_node = kw(node, "labelnames")
+            if label_node is None and len(node.args) > label_pos:
+                label_node = node.args[label_pos]
+            if label_node is None:
+                label_node = kw(node, "labels")
+            labels = () if label_node is None else lit(label_node)
+            if labels is None:
                 labels = ()
+            if not isinstance(labels, (list, tuple)) or any(not isinstance(item, str) for item in labels):
+                raise ValueError(
+                    f"{rel}:{node.lineno}: {name} ({fn}) labelnames must be a sequence of strings, got {labels!r}"
+                )
             rows.append((name, fn.lower(), ", ".join(labels), helps, rel))
     seen, uniq = set(), []
     for r in rows:
