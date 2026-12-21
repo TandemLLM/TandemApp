@@ -119,11 +119,27 @@ def destinations(d: dict) -> dict:
 _LAN_SEEN: dict = {}
 
 
+def _legacy_origins(p: dict | None, g: dict) -> dict:
+    """Derive granted origins for a legacy host-only grant (no `_origins`) from the stored
+    row's configured endpoints whose hosts appear in the grant's destinations."""
+    if not p:
+        return {}
+    dests = g.get("destinations") or {}
+    out = {}
+    for key, lan in origin_destinations(p).items():
+        o = origin(key)
+        if o is not None and o[1] in dests:
+            out[key] = bool(dests[o[1]]) and bool(lan)
+    return out
+
+
 def granted(p: dict, url: str | None) -> bool:
     """A call may send text only to an origin named by the provider's grant.
 
     New grants carry ``_origins`` (scheme, host and port) beside the public host map.  A
-    host-only grant from an older row is not enough to authorize a different scheme or port.
+    legacy host-only grant (without ``_origins``) falls back to the stored row's configured
+    origins for hosts named in ``destinations``, so upgraded providers keep working while
+    mutated schemes or ports are still rejected.
     """
     if p.get("kind") != "systemone-http" or not url:
         return True
@@ -142,10 +158,13 @@ def granted(p: dict, url: str | None) -> bool:
             if host not in dests or key not in origins:
                 return False
             return bool(origins[key]) or g.get("confirmed_by") is not None
-        # Also accept a canonical map written by a newer caller, but never a legacy host-only
-        # grant for an origin it did not record.
         if key in dests:
             return bool(dests[key]) or g.get("confirmed_by") is not None
+        if host in dests:
+            configured = origin_destinations(p)
+            if key in configured:
+                return (bool(dests[host]) and bool(configured[key])) or \
+                    g.get("confirmed_by") is not None
         return False
     configured = origin_destinations(p)
     if configured:
@@ -399,10 +418,10 @@ class ProviderStore:
         if not new_origins:
             return False
         g = (old or {}).get("grant") or {}
-        if old is not None and g and "_origins" not in g:
-            return True                       # migrate a host-only grant before reusing it
         if g and "_origins" in g:
             have = g["_origins"]
+        elif old is not None and g:
+            have = _legacy_origins(old, g)
         elif old is not None and not g:
             have = origin_destinations(old)   # a row from before the grant: what it reached
         else:
@@ -416,8 +435,10 @@ class ProviderStore:
     def away_origins(old: dict | None, new: dict):
         """Canonical origins outside the LAN whose confirmation is not already held."""
         g = (old or {}).get("grant") or {}
-        sure = set(g.get("_origins") or {}) if g.get("confirmed_by") and \
-            "_origins" in g else set()
+        if g.get("confirmed_by"):
+            sure = set(g.get("_origins") or {}) if "_origins" in g else set(_legacy_origins(old, g))
+        else:
+            sure = set()
         return sorted(k for k, lan in origin_destinations(new).items()
                       if not lan and k not in sure)
 
@@ -440,12 +461,15 @@ class ProviderStore:
         if not origins:
             raise _bad("endpoint: a valid http or https URL", "endpoint")
         g = (old or {}).get("grant")
-        if g and "_origins" in g and all(k in g["_origins"] for k in origins) and \
-                all(h in (g.get("destinations") or {}) for h in dests):
-            kept = {h: g["destinations"][h] for h in dests}
-            kept_origins = {k: g["_origins"][k] for k in origins}
-            updated = dict(g, destinations=kept, _origins=kept_origins)
-            return updated, updated != g
+        if g:
+            have_dests = g.get("destinations") or {}
+            have_origins = g["_origins"] if "_origins" in g else _legacy_origins(old, g)
+            if all(k in have_origins for k in origins) and all(h in have_dests for h in dests):
+                kept = {h: have_dests[h] for h in dests}
+                kept_origins = {k: have_origins[k] for k in origins}
+                updated = dict(g, destinations=kept, _origins=kept_origins)
+                changed = (updated != g) if "_origins" in g else (kept != have_dests)
+                return updated, changed
         away_keys = self.away_origins(old, new)
         away = self.away(old, new)
         pid = new.get("id") or ""

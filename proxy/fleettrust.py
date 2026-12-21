@@ -239,35 +239,41 @@ class Trust:
             endpoint = _url("127.0.0.1", self.fleet.tunnels.ensure(trust["tunnel"]))
         else:
             endpoint = _url(address, port)
-        ident = self._identity(endpoint, trust) or {}
-        remote_id = _node_id(node_id) if node_id is not None else None
-        ident_id = _node_id(ident.get("id")) if ident.get("id") is not None else None
-        nid = ident_id or remote_id
-        if not nid:
-            raise TrustError("unreachable", "the node paired but did not say its id", 502)
-        self.fleet.ensure_local()
-        if nid == self.fleet._local_id:
-            self._unpin_remote(endpoint, trust)
-            raise TrustError("conflict", "this is the controller's own machine: it is read "
-                                         "through its loopback agent and needs no pairing", 409)
-        fields = {"endpoint": endpoint, "address": address, "trust": trust,
-                  "transport": "lan" if tunnel is None else "tunnel"}
-        for k, v in (("hw", ident.get("hw")), ("dmi", ident.get("dmi")),
-                     ("serial", ident.get("serial"))):
-            if v:
-                fields[k] = v
-        row = self.cfg.node(nid)
-        if row is not None:
-            old_trust = row.get("trust") or {}
-            old_controller = self._row_controller(row)
-            took_fp = took.get("fingerprint") if isinstance(took, dict) else None
-            if old_controller is not None and old_controller != self.fingerprint():
-                if took_fp != old_controller:
-                    raise TrustError("conflict", f"node id {nid} is already paired to another controller",
-                                     409)
-            elif old_trust.get("fingerprint") != fp:
-                raise TrustError("conflict", f"node id {nid} already has a different node record",
-                                 409)
+        try:
+            ident = self._identity(endpoint, trust) or {}
+            remote_id = _node_id(node_id) if node_id is not None else None
+            ident_id = _node_id(ident.get("id")) if ident.get("id") is not None else None
+            nid = ident_id or remote_id
+            if not nid:
+                raise TrustError("unreachable", "the node paired but did not say its id", 502)
+            self.fleet.ensure_local()
+            if nid == self.fleet._local_id:
+                raise TrustError("conflict", "this is the controller's own machine: it is read "
+                                             "through its loopback agent and needs no pairing", 409)
+            fields = {"endpoint": endpoint, "address": address, "trust": trust,
+                      "transport": "lan" if tunnel is None else "tunnel"}
+            for k, v in (("hw", ident.get("hw")), ("dmi", ident.get("dmi")),
+                         ("serial", ident.get("serial"))):
+                if v:
+                    fields[k] = v
+            row = self.cfg.node(nid)
+            if row is not None:
+                old_trust = row.get("trust") or {}
+                old_controller = self._row_controller(row)
+                took_fp = took.get("fingerprint") if isinstance(took, dict) else None
+                if old_controller is not None and old_controller != self.fingerprint() and \
+                        took_fp != old_controller:
+                    raise TrustError("conflict", f"node id {nid} is already paired to another "
+                                                 f"controller", 409)
+                if old_trust.get("fingerprint") != fp:
+                    raise TrustError("conflict", f"node id {nid} already has a different node "
+                                                 f"record", 409)
+        except TrustError as exc:
+            if exc.status == 409:
+                self._unpin_remote(endpoint, trust)
+            if trust.get("tunnel") is not None:
+                self.fleet.tunnels.close(trust["tunnel"])
+            raise
         if row is None:
             old = next((n for n in self.cfg.nodes() if n["address"] == address
                         and n["endpoint"] != "local" and not n["trust"]), None)

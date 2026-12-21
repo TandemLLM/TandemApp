@@ -307,11 +307,13 @@ class AccountStore:
         return row["role"] == "owner" and row["enabled"] and \
             self.owners_enabled() == [row["id"]]
 
-    def update(self, account_id: str, changes: dict, *, actor: str) -> tuple[dict, bool]:
-        """(the row, whether its sessions end: a disable or a lower role). The last-owner check
-        and the write hold the database's lock together: two at once never leave none."""
+    def update(self, account_id: str, changes: dict, *, actor: str,
+               owner: bool | None = None) -> tuple[dict, bool]:
+        """(the row, whether its sessions end: a disable or a lower role). The last-owner check,
+        the owner-role check and the write hold the database's lock together: two at once never
+        leave none and a concurrent promotion to owner is never bypassed."""
         with self.cfg._lock:
-            row, ends = self._update_locked(account_id, changes, actor)
+            row, ends = self._update_locked(account_id, changes, actor, owner=owner)
         if not row["enabled"] or row["role"] != "owner":
             self._first_owner_left(account_id)
         if not row["enabled"]:
@@ -322,7 +324,8 @@ class AccountStore:
                                 why="role" if row["enabled"] else "disabled")
         return row, bool(ends)
 
-    def _update_locked(self, account_id: str, changes: dict, actor: str):
+    def _update_locked(self, account_id: str, changes: dict, actor: str,
+                       owner: bool | None = None):
         row = self.get(account_id)
         if row is None:
             raise AccountError(404, "not_found", "no such account")
@@ -337,6 +340,9 @@ class AccountStore:
         if self._last_owner(row) and (role != "owner" or not enabled):
             raise AccountError(409, "last_owner", "this is the last enabled owner: make another "
                                                   "owner first")
+        if owner is not None and (row["role"] == "owner" or role == "owner") and not owner:
+            raise AccountError(403, "permission_denied", "only an owner changes an owner",
+                               permission="owner")
         name = changes.get("display_name", row["display_name"])
         if name is not None and not isinstance(name, str):
             raise AccountError(400, "bad_request", "display_name is a string")
@@ -355,14 +361,17 @@ class AccountStore:
         self._c.commit()
         return self.get(account_id), ends
 
-    def remove(self, account_id: str, *, actor: str) -> dict:
-        with self.cfg._lock:                 # the last-owner check and the delete: one hold
+    def remove(self, account_id: str, *, actor: str, owner: bool | None = None) -> dict:
+        with self.cfg._lock:                 # the last-owner/role checks and the delete: one hold
             row = self.get(account_id)
             if row is None:
                 raise AccountError(404, "not_found", "no such account")
             if self._last_owner(row):
                 raise AccountError(409, "last_owner", "this is the last enabled owner: make "
                                                       "another owner first")
+            if owner is not None and row["role"] == "owner" and not owner:
+                raise AccountError(403, "permission_denied", "only an owner removes an owner",
+                                   permission="owner")
             self.revoke_account(account_id, actor=actor, why="removed")
             self.tokens.revoke_owner(account_id, actor=actor, why="owner removed")
             self._c.execute("DELETE FROM sessions WHERE account_id = ?", (account_id,))

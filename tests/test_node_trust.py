@@ -834,21 +834,50 @@ def test_pairing_rejects_unsafe_node_id(tmp_path):
         assert open(kept).read().strip() == "secret"
 
 
-def test_pairing_does_not_overwrite_existing_node():
+def test_pairing_does_not_overwrite_existing_node(tmp_path):
     with Proxy() as px:
         f = tf.fleet_on(px, tf.local_node(tf.fake_root()))
         t = f.trust()
+        unpinned = []
+        closed_tunnels = []
+        t._unpin_remote = lambda endpoint, trust: (unpinned.append(endpoint), "unpinned")[1]
+        f.tunnels.ensure = lambda route: 45123
+        f.tunnels.close = lambda route: closed_tunnels.append(route)
         f.cfg.add_node({"id": "n-victim", "alias": "Victim",
                         "endpoint": "https://192.0.2.10:7700", "address": "192.0.2.10",
                         "trust": {"fingerprint": "different", "cert": t.cert}})
         t._identity = lambda endpoint, trust: {"id": "n-victim"}
         try:
             t._record(node_pem=tf_ctl_pem(), address="192.0.2.10", port=7700,
-                      node_id="n-victim", via="code", who="admin")
+                      node_id="n-victim", via="code", who="admin",
+                      tunnel={"host": "203.0.113.5", "port": 22, "user": "spark", "jumps": [],
+                              "identity_file": None})
             raise AssertionError("pairing overwrote another node's row")
         except fleettrust.TrustError as exc:
             assert exc.status == 409
         assert f.cfg.node("n-victim")["trust"]["fingerprint"] == "different"
+        assert len(unpinned) == 1 and len(closed_tunnels) == 1
+
+        # Even when old_controller != self.fingerprint() and took_fp == old_controller,
+        # a different node fingerprint must still be rejected with 409 and cleaned up.
+        other_cert = tmp_path / "other.crt"
+        other_key = tmp_path / "other.key"
+        nodetrust.make_identity(str(other_cert), str(other_key), "Other Controller")
+        other_fp = nodetrust.pem_fingerprint(other_cert.read_text())
+        assert other_fp != t.fingerprint()
+        f.cfg.add_node({"id": "n-takeover-victim", "alias": "TakeoverVictim",
+                        "endpoint": "https://192.0.2.11:7700", "address": "192.0.2.11",
+                        "trust": {"fingerprint": "different-node-fp", "cert": str(other_cert)}})
+        t._identity = lambda endpoint, trust: {"id": "n-takeover-victim"}
+        try:
+            t._record(node_pem=tf_ctl_pem(), address="192.0.2.11", port=7700,
+                      node_id="n-takeover-victim", via="ssh", who="admin",
+                      took={"fingerprint": other_fp})
+            raise AssertionError("takeover bypassed node fingerprint conflict check")
+        except fleettrust.TrustError as exc:
+            assert exc.status == 409
+        assert f.cfg.node("n-takeover-victim")["trust"]["fingerprint"] == "different-node-fp"
+        assert len(unpinned) == 2
 
 
 def test_protocol_and_reset():

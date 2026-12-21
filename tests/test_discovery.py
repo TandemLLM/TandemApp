@@ -350,6 +350,55 @@ def test_browser_rejects_off_subnet_sender():
     assert got == [], got
 
 
+def test_mdns_networks_unclamped_and_none_when_no_iface():
+    fake_ip = json.dumps([
+        {"ifname": "eth0", "addr_info": [{"family": "inet", "local": "10.10.1.5", "prefixlen": 16}]},
+        {"ifname": "eth1", "addr_info": [{"family": "inet", "local": "172.20.2.5", "prefixlen": 20}]},
+        {"ifname": "eth2", "addr_info": [{"family": "inet", "local": "192.168.4.5", "prefixlen": 22}]},
+        {"ifname": "bridge0", "addr_info": [{"family": "inet", "local": "192.168.99.1", "prefixlen": 24}]},
+        {"ifname": "en5", "addr_info": [{"family": "inet", "local": "169.254.12.3", "prefixlen": 16}]},
+        {"ifname": "wan0", "addr_info": [{"family": "inet", "local": "11.0.0.5", "prefixlen": 24}]},
+    ])
+    nets = discovery.mdns_networks(run=lambda argv: fake_ip, platform="linux")
+    want = {
+        ipaddress.IPv4Network("10.10.0.0/16"),
+        ipaddress.IPv4Network("172.20.0.0/20"),
+        ipaddress.IPv4Network("192.168.4.0/22"),
+        ipaddress.IPv4Network("192.168.99.0/24"),
+        ipaddress.IPv4Network("169.254.0.0/16"),
+        ipaddress.IPv4Network("127.0.0.0/8"),
+    }
+    assert want <= set(nets), nets
+    assert ipaddress.IPv4Network("11.0.0.0/24") not in nets
+    # Port-scan lan_interfaces still clamps to /24 and excludes bridge/link-local.
+    scan = discovery.lan_interfaces(run=lambda argv: fake_ip, platform="linux", source=lambda: None)
+    assert {r["name"]: r["subnet"] for r in scan} == {
+        "eth0": "10.10.1.0/24", "eth1": "172.20.2.0/24", "eth2": "192.168.4.0/24"}
+    # Filtering mdns_networks by one interface IP keeps its real /16 network (not /24).
+    one = discovery.mdns_networks("10.10.1.5", run=lambda argv: fake_ip, platform="linux")
+    assert ipaddress.IPv4Network("10.10.0.0/16") in one
+    assert ipaddress.IPv4Address("10.10.99.50") in one[0]
+    assert ipaddress.IPv4Network("169.254.0.0/16") in one
+    assert ipaddress.IPv4Network("127.0.0.0/8") in one
+    # Discovery._browse and check_lan pass networks=None (not []) when self.iface is None.
+    seen_nets = []
+
+    class CaptureBrowser:
+        def browse(self, types, seconds, iface=None, on_found=None, networks=None):
+            seen_nets.append((iface, networks))
+            return []
+
+    mono = Mono()
+    d = discovery.Discovery(
+        FleetStub(), browser=CaptureBrowser(), connect=Hosts(mono),
+        clock=lambda: 1_800_000_000.0, mono=mono, sleep=mono.sleep,
+        home=tempfile.mkdtemp(prefix="disc-home-"), interfaces=lambda: [],
+        platform="darwin", spawn=lambda fn: fn(), own_fp=OWN_FP)
+    d.start({}, "admin")
+    d.check_lan()
+    assert seen_nets == [(None, None), (None, None)], seen_nets
+
+
 def test_scan_asks_first():
     mono = Mono()
     hosts = Hosts(mono, {"192.0.2.63": UBUNTU_2404, "192.0.2.70": NAS,

@@ -448,14 +448,41 @@ def default_source() -> str | None:
         return None
 
 
+def _host_addrs(run=None, platform: str = sys.platform) -> dict:
+    """{interface: ["ip/prefix", ...]} of every IPv4 interface on this machine."""
+    if platform == "darwin":
+        return _ifconfig((run or linktest._run)(["ifconfig"]) or "")
+    return linktest.ip_addrs(run)
+
+
+def mdns_networks(iface: str | None = None, *, run=None,
+                  platform: str = sys.platform) -> list[ipaddress.IPv4Network]:
+    """Real un-clamped IPv4 networks trusted as mDNS senders: every non-global interface network
+    (including /16, /20, /22 and bridge* interfaces), link-local 169.254.0.0/16, and loopback."""
+    addrs = _host_addrs(run=run, platform=platform)
+    nets: list[ipaddress.IPv4Network] = []
+    seen: set[ipaddress.IPv4Network] = set()
+
+    def add(net: ipaddress.IPv4Network) -> None:
+        if net not in seen:
+            seen.add(net)
+            nets.append(net)
+
+    for _name, lst in sorted(addrs.items()):
+        for i in mdns.allowed(lst):
+            if iface is not None and str(i.ip) != iface:
+                continue
+            add(i.network)
+    add(ipaddress.IPv4Network("169.254.0.0/16"))
+    add(ipaddress.IPv4Network("127.0.0.0/8"))
+    return nets
+
+
 def lan_interfaces(run=None, platform: str = sys.platform, source=default_source) -> list[dict]:
     """The LANs this machine could scan: {name, address, subnet}, the default route's first.
     `subnet` is the interface's network when it is a /24 or smaller, else the /24 around the
     address."""
-    if platform == "darwin":
-        addrs = _ifconfig((run or linktest._run)(["ifconfig"]) or "")
-    else:
-        addrs = linktest.ip_addrs(run)
+    addrs = _host_addrs(run=run, platform=platform)
     first = source() if source else None
     out = []
     for name, lst in sorted(addrs.items()):
@@ -695,9 +722,21 @@ class Discovery:
             self.sightings.append(s)
         self.ssh_cfg = {"state": "read", "hosts": len(hosts), "note": None}
 
+    def _mdns_networks(self) -> list[ipaddress.IPv4Network] | None:
+        if self.iface is None:
+            return None
+        nets = mdns_networks(self.iface["address"], platform=self.platform)
+        try:
+            sub = ipaddress.IPv4Network(self.iface["subnet"])
+        except (KeyError, ValueError):
+            sub = None
+        if sub is not None and not any(sub.subnet_of(n) for n in nets):
+            nets.insert(0, sub)
+        return nets
+
     def _browse(self, run: int) -> None:
         iface = self.iface["address"] if self.iface else None
-        networks = [self.iface["subnet"]] if self.iface else []
+        networks = self._mdns_networks()
 
         def found(svc):
             with self._lock:
@@ -745,7 +784,7 @@ class Discovery:
             if self._ifaces is None:
                 self._choose(None)
             iface = self.iface["address"] if self.iface else None
-            networks = [self.iface["subnet"]] if self.iface else []
+            networks = self._mdns_networks()
         try:
             self.browser.browse([mdns.SERVICE], 1.0, iface=iface, networks=networks)
         except mdns.LanDenied:

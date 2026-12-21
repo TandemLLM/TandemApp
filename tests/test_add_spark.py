@@ -969,7 +969,7 @@ def test_tunnel_process():
 
 def test_tunnel_repair_restarts_on_host_key_change(tmp_path):
     known = tmp_path / "known_hosts"
-    known.write_text("old\n")
+    known.write_text(f"[{RENTED}]:2201 ssh-ed25519 AAAold\n")
     procs = []
 
     class Proc:
@@ -997,9 +997,31 @@ def test_tunnel_repair_restarts_on_host_key_change(tmp_path):
     t.ensure(changed)
     assert len(procs) == 2 and first.returncode == -15
     second = procs[1]
-    known.write_text("new\n")
+    # Pairing another host appends an unrelated line: the active tunnel stays untouched.
+    known.write_text(f"[{RENTED}]:2201 ssh-ed25519 AAAold\n198.51.100.99 ssh-ed25519 AAAother\n")
+    t.ensure(changed)
+    assert len(procs) == 2 and second.returncode is None
+    # Changing this route's own known_hosts line tears down and restarts its tunnel.
+    known.write_text(f"[{RENTED}]:2201 ssh-ed25519 AAAnew\n198.51.100.99 ssh-ed25519 AAAother\n")
     t.ensure(changed)
     assert len(procs) == 3 and second.returncode == -15
+    third = procs[2]
+    # Changing a jump host's known_hosts line restarts a route using that jump host.
+    jroute = {"host": "10.0.0.9", "port": 22, "user": "spark",
+              "jumps": [{"host": "bastion.example", "port": 2222}],
+              "identity_file": "/k/rent", "remote_port": 7700}
+    known.write_text(known.read_text() + "[bastion.example]:2222 ssh-ed25519 AAAjump1\n")
+    t.ensure(jroute)
+    assert len(procs) == 4
+    jfirst = procs[3]
+    known.write_text(known.read_text().replace("AAAjump1", "AAAjump2"))
+    t.ensure(jroute)
+    assert len(procs) == 5 and jfirst.returncode == -15
+    # close(route) pops and stops entries matching _base(route) even if known_hosts moved since.
+    known.write_text(known.read_text().replace("AAAnew", "AAAnewer"))
+    t.close(route)
+    assert third.returncode == -15
+    assert all(t._base(entry["route"]) != t._base(route) for entry in t._t.values())
     t.close_all()
 
 

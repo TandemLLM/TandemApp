@@ -273,6 +273,13 @@ def test_writes():
         st, _, raw = fx.req("POST", f"/v1/fleet/nodes/{g}/setup/jobs/j1/retry?confirm={p['confirm']}",
                             {})
         assert st == 404 and _j(raw)["error"]["type"] != "confirm_invalid"
+        # a retry plan with leading/trailing slashes normalizes route to match open()/spend()
+        p = tf.ok(_j(fx.req("GET", f"/v1/fleet/nodes/{g}/setup-confirm//jobs/j1/retry/")[2]),
+                  "setup-confirm")
+        assert p["route"] == "jobs/j1/retry" and p["confirm"]
+        st, _, raw = fx.req("POST", f"/v1/fleet/nodes/{g}/setup/jobs/j1/retry?confirm={p['confirm']}",
+                            {})
+        assert st == 404 and _j(raw)["error"]["type"] != "confirm_invalid"
         # no such write, and a node that does not answer has no plan to confirm
         st, _, raw = fx.req("GET", f"/v1/fleet/nodes/{g}/setup-confirm/estimate")
         assert st == 404 and tf.ok(_j(raw), "error")

@@ -69,7 +69,7 @@ def bound(write: str, src: dict, route: str | None = None) -> str:
     if write == "reset":
         return str(src.get("level") or "")
     if write == "retry":
-        return route or ""
+        return "/".join(x for x in (route or "").split("/") if x)
     return ""
 
 
@@ -111,7 +111,7 @@ class SetupRelay:
         p = {"contract_version": CONTRACT, "node": nid, "route": "/".join(sub), "title": "",
              "allowed": True, "blocked": None, "impact": [], "keeps": [], "confirm": None,
              "expires_at": None}
-        what = bound(w, q, route)
+        what = bound(w, q, "/".join(sub))
         st, text = src.status()
         if st == "off" or isinstance(src, nodesource.Unreachable):
             p.update(allowed=False, blocked=f"{a} does not answer: {text}")

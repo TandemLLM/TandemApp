@@ -623,11 +623,17 @@ def apply(fleet, settings, pl: Plan, who: str, *, fingerprint_ok: bool,
             if kind == "hook":
                 conf = None
                 if d.get("payload") == "full" and grant_ok:
-                    dest = hs.destination(dict(d, kind=d.get("kind", "http")))
-                    conf = hs.confirm_token(iid, dest["host"], 0)
+                    full = dict(d, kind=d.get("kind", "http"))
+                    dest = hs.destination(full)
+                    conf = hs.confirm_token(iid, dest["host"], 0,
+                                            destination=hs.destination_key(full))
                 hs.create(d, who, confirm=conf)
             else:
-                conf = ps.confirm_token(iid, away, 0) if away and grant_ok else None
+                conf = ps.confirm_token(
+                    iid, away, 0,
+                    origins=ps.away_origins(None, dict(d, id=iid,
+                                                       kind=d.get("kind", "systemone-http"))),
+                ) if away and grant_ok else None
                 ps.create(d, who, confirm=conf)
             out["created"].append(f"{kind}/{iid}")
         except Exception as exc:                                     # noqa: BLE001

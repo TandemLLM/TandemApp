@@ -1324,21 +1324,26 @@ class Deployments:
                               404 if kind == "not_found" else 409, kind, p["blocked"])
         if p["destructive"]:
             self._spend(did, action, body.get("confirm"), now)
-        rec = self.record(did)
         job = {"id": f"deploy-{did}-{int(now * 1000)}", "kind": "deploy", "deployment": did,
                "action": action, "state": "running", "by": who, "started_at": round(now, 3),
                "ended_at": None, "steps": [], "log": [], "error": None, "from": p["from"],
                "to": p["to"]}
         with self._lock:
+            rec = self.record(did)
             if did in self._running:
                 raise DeployError(409, "busy", f"a job runs on {rec['name']}")
             self._running.add(did)
-        self.cfg.put_job(job)
-        rec["options"] = dict(rec.get("options") or {}, job=job["id"])
-        self.cfg.put_deployment(rec, who=who)
-        threading.Thread(target=self._run, args=(job, dict(q, engine=p.get("engine"),
-                                                           **{"from": p["from"], "to": p["to"]})),
-                         name=f"deploy-{action}", daemon=True).start()
+        try:
+            self.cfg.put_job(job)
+            rec["options"] = dict(rec.get("options") or {}, job=job["id"])
+            self.cfg.put_deployment(rec, who=who)
+            threading.Thread(target=self._run, args=(job, dict(q, engine=p.get("engine"),
+                                                               **{"from": p["from"], "to": p["to"]})),
+                             name=f"deploy-{action}", daemon=True).start()
+        except Exception:
+            with self._lock:
+                self._running.discard(did)
+            raise
         return {"contract_version": CONTRACT, "deployment": did, "action": action,
                 "state": "running", "job": job}
 

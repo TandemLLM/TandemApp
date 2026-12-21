@@ -300,3 +300,223 @@ def test_config_export_removes_url_credentials():
     assert clean("https://example.com/repo?ref=main#token=secret") == \
         "https://example.com/repo?ref=main"
     assert clean("https://[::1]:8443/repo?token=x") == "https://[::1]:8443/repo"
+
+
+def test_configv2_apply_imports_non_lan_hook_and_provider_with_grant(tmp_path):
+    from proxy import config as config_mod
+
+    cfg = config_mod.ConfigDB(str(tmp_path / "config.sqlite3"))
+    cfg.open()
+    try:
+        hs = hookstore.HookStore(cfg)
+        ps = providerstore.ProviderStore(cfg, hook=hs.get)
+        svc = SimpleNamespace(
+            hooks=SimpleNamespace(store=hs),
+            providers=SimpleNamespace(store=ps),
+            plugins=None,
+        )
+        fleet = SimpleNamespace(svc=svc)
+        doc = {
+            "hooks": [{
+                "id": "ext-hook", "name": "Ext Hook", "kind": "http",
+                "stages": ["request.received"], "role": "observer", "payload": "full",
+                "endpoint": "https://203.0.113.7:8443/hook?token=abc",
+            }],
+            "decision_providers": [{
+                "id": "ext-prov", "name": "Ext Prov",
+                "endpoint": "https://203.0.113.9:9443/decide",
+                "questions": {"classify": {}},
+            }],
+        }
+        pl = configv2.plan(fleet, None, doc, "merge")
+        assert pl.grants == ["hooks/ext-hook:payload", "providers/ext-prov:endpoint"]
+        denied = configv2.apply(fleet, None, pl, "admin", fingerprint_ok=False, grant_ok=False)
+        assert denied["failed"] and denied["created"] == []
+        applied = configv2.apply(fleet, None, pl, "admin", fingerprint_ok=False, grant_ok=True)
+        assert applied["failed"] is None
+        assert applied["created"] == ["hook/ext-hook", "provider/ext-prov"]
+        assert hs.get("ext-hook")["grant"]["confirmed_by"] == "admin"
+        assert ps.get("ext-prov")["grant"]["confirmed_by"] == "admin"
+    finally:
+        cfg.close()
+
+
+def test_legacy_host_only_provider_grant_compat_and_backfill(tmp_path):
+    import json
+    from proxy import config as config_mod
+
+    cfg = config_mod.ConfigDB(str(tmp_path / "config.sqlite3"))
+    cfg.open()
+    try:
+        ps = providerstore.ProviderStore(cfg)
+        ps.ready()
+        legacy_grant = {
+            "by": "admin", "at": 1000,
+            "destinations": {"203.0.113.9": False},
+            "confirmed_by": "admin", "confirmed_at": 1000,
+        }
+        with cfg._lock:
+            cfg._conn.execute(
+                "INSERT INTO decision_providers(id, name, kind, endpoint, hook_id, model, "
+                "timeout_ms, questions, mode, ab_percent, sticky, enabled, created_at, "
+                "updated_at, updated_by, version, target, grant_doc) VALUES "
+                "(?, ?, ?, ?, NULL, 'auto', 400, ?, 'shadow', 0, 'session', 1, 1000, 1000, "
+                "'admin', 1, NULL, ?)",
+                ("legacy", "Legacy", "systemone-http", "https://203.0.113.9/decide",
+                 json.dumps({"classify": {}}), json.dumps(legacy_grant)),
+            )
+            cfg._conn.commit()
+        row = ps.get("legacy")
+        assert "_origins" not in row["grant"]
+        # Upgraded row works for its stored origin, still rejects mutated scheme or port.
+        assert providerstore.granted(row, "https://203.0.113.9/decide")
+        assert not providerstore.granted(row, "https://203.0.113.9:8443/decide")
+        assert not providerstore.granted(row, "http://203.0.113.9/decide")
+        # Editing unrelated fields works without confirm_needed and backfills _origins.
+        assert not ps.needs_grant(row, dict(row, enabled=False))
+        assert ps.needs_grant(row, dict(row, endpoint="https://203.0.113.9:8443/decide"))
+        # Mutating port on legacy row still requires confirmation.
+        with pytest.raises(providerstore.ProviderError) as refused:
+            ps.update("legacy", {"endpoint": "https://203.0.113.9:8443/decide"}, who="admin")
+        assert refused.value.status == 409
+        disabled = ps.update("legacy", {"enabled": False}, who="ops")
+        assert not disabled["enabled"]
+        assert disabled["grant"]["_origins"] == {"https://203.0.113.9:443": False}
+        assert disabled["grant"]["confirmed_by"] == "admin"
+        on = ps.update("legacy", {"mode": "on"}, who="ops")
+        assert on["mode"] == "on"
+        assert on["grant"]["_origins"] == {"https://203.0.113.9:443": False}
+    finally:
+        cfg.close()
+
+
+def test_owner_update_and_remove_recheck_role_inside_store_lock():
+    from proxy import authapi
+
+    class Conn:
+        def execute(self, *args):
+            raise AssertionError("SQL must not run after an owner role race")
+
+    cfg = SimpleNamespace(_lock=threading.RLock(), _conn=Conn())
+    store = accounts_mod.AccountStore.__new__(accounts_mod.AccountStore)
+    store.cfg = cfg
+    store.clock = lambda: 0.0
+    target = {"id": "a", "username": "u", "display_name": None, "role": "owner", "enabled": True}
+    store.get = lambda account_id: target
+    store.owners_enabled = lambda: ["a", "other-owner"]
+    with pytest.raises(accounts_mod.AccountError) as upd_refused:
+        store.update("a", {"display_name": "x"}, actor="non-owner", owner=False)
+    assert upd_refused.value.status == 403 and upd_refused.value.code == "permission_denied"
+    with pytest.raises(accounts_mod.AccountError) as rem_refused:
+        store.remove("a", actor="non-owner", owner=False)
+    assert rem_refused.value.status == 403 and rem_refused.value.code == "permission_denied"
+
+    # Verify authapi._users forwards owner= into update() and remove().
+    seen_calls = []
+
+    class FakeStore:
+        def get(self, aid):
+            return {"id": aid, "username": "m", "display_name": None, "role": "member",
+                    "enabled": True}
+
+        def _last_owner(self, row):
+            return False
+
+        def update(self, aid, body, *, actor, owner=None):
+            seen_calls.append(("update", owner))
+            return self.get(aid), False
+
+        def remove(self, aid, *, actor, owner=None):
+            seen_calls.append(("remove", owner))
+            return self.get(aid)
+
+        def view(self, row):
+            return row
+
+    fake_a = SimpleNamespace(
+        store=FakeStore(),
+        policy=SimpleNamespace(),
+        on_account_removed=None,
+    )
+    handler = SimpleNamespace(
+        _principal=accounts_mod.Principal(kind="account", id="admin", name="admin", role="admin"),
+        _json=lambda *args, **kwargs: None,
+        _send_empty=lambda *args, **kwargs: None,
+    )
+    authapi._users(handler, fake_a, "PATCH", ["m1"], {"display_name": "New"})
+    authapi._users(handler, fake_a, "DELETE", ["m1"], None)
+    assert seen_calls == [("update", False), ("remove", False)]
+
+
+def test_nodeclient_raw_preserves_socket_for_deadline_on_connection_close():
+    timeouts = []
+
+    class FakeSock:
+        def settimeout(self, value):
+            timeouts.append(value)
+
+    class FakeResp:
+        status = 200
+
+        def __init__(self):
+            self.chunks = [b"ab", b"cd", b""]
+
+        def read(self, n=-1):
+            return self.chunks.pop(0)
+
+    class FakeConn:
+        def __init__(self):
+            self.sock = FakeSock()
+
+        def request(self, *args, **kwargs):
+            pass
+
+        def getresponse(self):
+            # Simulate http.client detaching conn.sock on Connection: close.
+            self.sock = None
+            return FakeResp()
+
+        def close(self):
+            pass
+
+    client = nodeclient.Client("http://127.0.0.1:7700", timeout=2.0)
+    client.connection = lambda timeout=None: FakeConn()
+    status, data = client.raw("GET", "/node/identity")
+    assert status == 200 and data == b"abcd"
+    # Before getresponse (1) + before each of the 3 read() calls (3) = 4 settimeout calls.
+    assert len(timeouts) >= 4 and all(0 < t <= 2.0 for t in timeouts)
+
+
+def test_deployment_act_does_not_resurrect_deleted_record():
+    deps = deployments.Deployments.__new__(deployments.Deployments)
+    deps._running = set()
+    deps._tokens = {}
+    rec_store = {"d": {"id": "d", "name": "Demo", "type": "single", "options": {}}}
+
+    def record(did):
+        if did not in rec_store:
+            raise deployments.DeployError(404, "not_found", f"no deployment {did}")
+        return rec_store[did]
+
+    deps.record = record
+    deps._plan = lambda did, action, now, q: (
+        {"allowed": True, "destructive": False, "from": None, "to": None, "engine": None}, None)
+    deps.cfg = SimpleNamespace(
+        put_job=lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("job written")),
+        put_deployment=lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("deleted deployment resurrected")),
+    )
+    real_lock = threading.Lock()
+
+    class DeleteBeforeLock:
+        def __enter__(self):
+            rec_store.pop("d", None)
+            return real_lock.__enter__()
+
+        def __exit__(self, *args):
+            return real_lock.__exit__(*args)
+
+    deps._lock = DeleteBeforeLock()
+    with pytest.raises(deployments.DeployError) as refused:
+        deps.act("d", "start", {}, "admin", 100.0)
+    assert refused.value.status == 404 and "d" not in deps._running

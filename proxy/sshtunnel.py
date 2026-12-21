@@ -29,8 +29,11 @@ Spark (a throwaway one with its own host key and port).
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import hmac
 import json
+import re
 import socket
 import subprocess
 import threading
@@ -40,6 +43,73 @@ from proxy import sshonce
 
 OPEN_S = 10.0
 BACKOFF_MAX_S = 60.0
+
+
+def _route_host_names(route: dict) -> set[str]:
+    """Host identifiers a route (and any jump hosts) matches in known_hosts."""
+    targets: list[tuple[str, int]] = []
+    host = route.get("host")
+    if host:
+        targets.append((str(host).strip(), int(route.get("port") or 22)))
+    for j in route.get("jumps") or ():
+        if isinstance(j, dict) and j.get("host"):
+            targets.append((str(j["host"]).strip(), int(j.get("port") or 22)))
+    names: set[str] = set()
+    for h, port in targets:
+        if not h:
+            continue
+        names.add(sshonce.entry(h, port))
+        names.add(f"[{h}]:{port}")
+        if port == 22:
+            names.add(h)
+    return names
+
+
+def _pattern_matches(pattern: str, name: str) -> bool:
+    if pattern.startswith("|1|"):
+        try:
+            salt, digest = pattern[3:].split("|", 1)
+            mac = hmac.new(base64.b64decode(salt), name.encode(), hashlib.sha1).digest()
+            return hmac.compare_digest(mac, base64.b64decode(digest))
+        except (ValueError, TypeError):
+            return False
+    # OpenSSH known_hosts patterns support only * and ? wildcards; [ and ] are literal ([host]:port).
+    rx = "^" + "".join(".*" if c == "*" else "." if c == "?" else re.escape(c)
+                       for c in pattern.lower()) + "$"
+    return re.match(rx, name.lower()) is not None
+
+
+def _line_matches(patterns: list[str], names: set[str]) -> bool:
+    pos = [p for p in patterns if p and not p.startswith("!")]
+    neg = [p[1:] for p in patterns if p.startswith("!") and len(p) > 1]
+    for name in names:
+        if any(_pattern_matches(p, name) for p in pos) and \
+                not any(_pattern_matches(p, name) for p in neg):
+            return True
+    return False
+
+
+def known_hosts_for_route(path: str, route: dict) -> bytes:
+    """The known_hosts lines relevant to `route`'s host/port and jump hosts."""
+    names = _route_host_names(route)
+    if not names:
+        return b""
+    matched: list[str] = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                parts = line.split()
+                idx = 1 if parts[0].startswith("@") else 0
+                if len(parts) < idx + 3:
+                    continue
+                if _line_matches(parts[idx].split(","), names):
+                    matched.append(line)
+    except OSError:
+        return b""
+    return "\n".join(matched).encode("utf-8")
 
 
 def route_key(route: dict, known_hosts: bytes = b"") -> str:
@@ -103,12 +173,7 @@ class Tunnels:
         t["state"] = "opening"
 
     def _key(self, route: dict) -> str:
-        try:
-            with open(self.known_hosts, "rb") as f:
-                known = f.read()
-        except OSError:
-            known = b""
-        return route_key(route, known)
+        return route_key(route, known_hosts_for_route(self.known_hosts, route))
 
     @staticmethod
     def _base(route: dict) -> dict:
@@ -184,10 +249,13 @@ class Tunnels:
                     "restarts": t["restarts"], "error": t["error"]}
 
     def close(self, route: dict) -> None:
+        base = self._base(route)
         with self._lock:
-            t = self._t.pop(self._key(route), None)
-        if t is not None and t["proc"] is not None:
-            _stop(t["proc"])
+            dead = [self._t.pop(k) for k, old in list(self._t.items())
+                    if self._base(old["route"]) == base]
+        for t in dead:
+            if t["proc"] is not None:
+                _stop(t["proc"])
 
     def close_all(self) -> None:
         with self._lock:

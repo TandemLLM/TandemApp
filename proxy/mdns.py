@@ -211,14 +211,9 @@ def _browse_socket(iface: str | None) -> socket.socket:
 
 
 def _local_networks(iface: str | None, platform: str) -> list[ipaddress.IPv4Network]:
-    """The local IPv4 subnets a browser may trust, plus loopback for local test agents."""
+    """The real un-clamped local IPv4 networks a browser may trust."""
     from proxy import discovery
-    rows = discovery.lan_interfaces(platform=platform)
-    if iface is not None:
-        rows = [r for r in rows if r["address"] == iface]
-    nets = [ipaddress.IPv4Network(r["subnet"]) for r in rows]
-    nets.append(ipaddress.IPv4Network("127.0.0.0/8"))
-    return nets
+    return discovery.mdns_networks(iface, platform=platform)
 
 
 class Browser:

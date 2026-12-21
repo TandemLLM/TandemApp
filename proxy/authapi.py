@@ -417,7 +417,7 @@ def _users(handler, a, method: str, rest: list, body) -> None:
         if (target["role"] == "owner" or role == "owner") and not owner:
             return _err(handler, 403, "permission_denied", "only an owner changes an owner",
                         permission="owner")
-        row, ended = st.update(target["id"], body, actor=p.name)
+        row, ended = st.update(target["id"], body, actor=p.name, owner=owner)
         if ended and not row["enabled"] and a.on_account_removed is not None:
             a.on_account_removed(row["id"])
         return handler._json(200, {"contract_version": CONTRACT, "user": st.view(row),
@@ -429,7 +429,7 @@ def _users(handler, a, method: str, rest: list, body) -> None:
         if target["role"] == "owner" and not owner:
             return _err(handler, 403, "permission_denied", "only an owner removes an owner",
                         permission="owner")
-        st.remove(target["id"], actor=p.name)
+        st.remove(target["id"], actor=p.name, owner=owner)
         if a.on_account_removed is not None:
             a.on_account_removed(target["id"])
         return handler._send_empty(204, NOSTORE)

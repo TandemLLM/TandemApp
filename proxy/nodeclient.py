@@ -87,15 +87,20 @@ class Client:
         wait = timeout or self.timeout
         deadline = time.monotonic() + wait if wait is not None else None
         conn = self.connection(timeout=timeout)
+        r = None
         try:
             h = self.headers()
             if body is not None:
                 h["Content-Type"] = "application/json"
             conn.request(method, path, body=body, headers=h)
             _check_deadline(conn, None, deadline)
+            sock = conn.sock
             r = conn.getresponse()
+            r.sock = sock
             return r.status, read_response(r, conn, deadline=deadline)
         finally:
+            if r is not None and hasattr(r, "close"):
+                r.close()
             conn.close()
 
     def json(self, method: str, path: str, body=None, timeout: float | None = None):
