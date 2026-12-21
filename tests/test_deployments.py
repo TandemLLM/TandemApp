@@ -896,6 +896,75 @@ def test_weights_copy():
         fx.close()
 
 
+def test_weights_copy_receiver_guard_is_atomic():
+    fx = Fleet({"Gold": Node("W-A-0001", "a", ["fake-a"]),
+                "R-1": Node("W-B-0001", "b", ["fake-b"])})
+    gate = threading.Event()
+    thread = None
+    try:
+        g, r1 = fx.ids["Gold"], fx.ids["R-1"]
+        _pack(fx.nodes["Gold"].agent.weights.root, "atomic-1",
+              {"w.bin": b"weights", "config.json": b"{}"})
+        weights = fx.f.weights
+        original = weights._run
+
+        def blocked(*args):
+            gate.wait(10)
+            return original(*args)
+
+        weights._run = blocked
+        body = {"from": g, "to": r1, "profile": "atomic-1"}
+        first = {}
+
+        def start():
+            first["result"] = tf.send(fx.px, "POST", "/v1/fleet/weights/copy", body)
+
+        thread = threading.Thread(target=start)
+        thread.start()
+        assert _until(lambda: bool(weights._live), 5)
+        st, err = tf.send(fx.px, "POST", "/v1/fleet/weights/copy", body)
+        assert st == 409 and err["error"]["type"] == "busy", err
+        gate.set()
+        thread.join(10)
+        assert not thread.is_alive()
+        weights._run = original
+        j = _copy_done(fx, first["result"][1]["job"]["id"])
+        assert j["state"] == "done" and j["verified"], j
+    finally:
+        gate.set()
+        if thread is not None:
+            thread.join(10)
+        fx.close()
+
+
+def test_weights_content_mismatch_removes_pack(monkeypatch):
+    fx = Fleet({"Gold": Node("W-C-0001", "c", ["fake-a"]),
+                "R-1": Node("W-D-0001", "d", ["fake-b"])})
+    try:
+        g, r1 = fx.ids["Gold"], fx.ids["R-1"]
+        src = fx.nodes["Gold"].agent.weights.root
+        dst = fx.nodes["R-1"].agent.weights.root
+        _pack(src, "bad-content", {"w.bin": b"weights", "config.json": b"{}"})
+        installed = os.path.join(dst, "bad-content")
+        real = tna.nodeagent.content_id
+
+        def wrong_id(path):
+            cid, basis = real(path)
+            if os.path.abspath(path) == os.path.abspath(installed):
+                return "sha256:" + "0" * 64, basis
+            return cid, basis
+
+        monkeypatch.setattr(tna.nodeagent, "content_id", wrong_id)
+        st, res = tf.send(fx.px, "POST", "/v1/fleet/weights/copy",
+                          {"from": g, "to": r1, "profile": "bad-content"})
+        assert st == 200, res
+        j = _copy_done(fx, res["job"]["id"])
+        assert j["state"] == "failed" and j["error"]["type"] == "content_mismatch", j
+        assert not os.path.exists(installed)
+    finally:
+        fx.close()
+
+
 def test_weights_direct():
     """The source's agent pushes to the receiver's (two agents of one owner: a shared secret here,
     pinned mTLS between paired nodes)."""

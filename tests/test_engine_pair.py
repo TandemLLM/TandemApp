@@ -143,11 +143,18 @@ def test_exchange_fixture():
         ex = enginepair.Exchange(fx["code"], r1["public_key"], r1["key_id"], name=r1["name"],
                                  x=int(fx["x"], 16))
         try:
-            ex.check1(dict(a1, **swap))
+            ex.check1(dict(a1, **swap), expect=swap.get("fingerprint", a1["fingerprint"]))
             raise AssertionError("a swapped host key passed")
         except enginecodes.OnboardError as exc:
             assert exc.code == code, (exc.code, code)
         assert ex._tt is None and ex.host_key is None
+    ex = enginepair.Exchange(fx["code"], r1["public_key"], r1["key_id"], name=r1["name"],
+                             x=int(fx["x"], 16))
+    try:
+        ex.check1(a1)
+        raise AssertionError("pairing without a confirmed fingerprint passed")
+    except enginecodes.OnboardError as exc:
+        assert exc.code == "host_key_mismatch"
     return "requests, answers and plaintext byte-equal both ways; the swap refused"
 
 
@@ -294,13 +301,11 @@ def test_swapped_host_key(tmp_path, monkeypatch):
         r.engine.swap = {"host_key": other, "fingerprint": other_fp}
         st, doc = r.post("/v1/fleet/engines/pair/code", {"pairing": p["pairing"], "code": code})
         assert st == 409 and doc["error"]["code"] == "host_key_mismatch", doc
-        # ... and with no fingerprint seen before (a window read that was swapped too): the code's
-        # confirmation fails, as a wrong code does
+        # ... and with no fingerprint seen before: pairing is refused before the code is trusted
         pid = r.start()["pairing"]
         r.fleet.engines()._get(pid, "pair")["expect"] = None
         st, doc = r.post("/v1/fleet/engines/pair/code", {"pairing": pid, "code": code})
-        assert st == 403 and doc["error"]["code"] == "wrong_code", doc
-        assert r.engine.status()["tries_left"] == 2
+        assert st == 409 and doc["error"]["code"] == "host_key_mismatch", doc
         r.engine.swap = {}
         _nothing_stored(r)
         # an advertisement that disagrees with the window
@@ -321,6 +326,26 @@ def test_swapped_host_key(tmp_path, monkeypatch):
         assert r.engine.status()["state"] == "open" and r.engine.status()["tries_left"] == 4
         _nothing_stored(r)
     return "swapped alone, swapped consistently, advertised another, a type not pinned: nothing stored"
+
+
+def test_start_requires_a_host_key_fingerprint(tmp_path, monkeypatch):
+    with rig(tmp_path, monkeypatch) as r:
+        onb = r.fleet.engines()
+        original = onb.window
+
+        class Window:
+            def status(self):
+                return {"pair": enginepair.PAIR, "open": True, "state": "open",
+                        "fingerprint": None}
+
+        onb.window = lambda address, port: Window()
+        try:
+            st, doc = r.post("/v1/fleet/engines/pair/start",
+                             {"address": "127.0.0.1", "port": r.engine.port})
+            assert st == 409 and doc["error"]["code"] == "host_key_mismatch", doc
+            assert not onb._pending
+        finally:
+            onb.window = original
 
 
 # ---------------------------------------------------------------------------- 6 again, abandon, old

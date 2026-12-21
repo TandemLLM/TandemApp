@@ -896,6 +896,9 @@ class Onboarding:
         if advertised and fp and advertised != fp:
             raise ERR("host_key_mismatch", "the advertisement and the pairing window disagree",
                       expected=advertised, offered=fp, address=address, port=port)
+        if not fp and not advertised:
+            raise ERR("host_key_mismatch", "the pairing window did not name a host-key fingerprint",
+                      expected="none", offered="none", address=address, port=port)
         pem, pub = hostkeys.generate()
         kid = hostkeys.key_id_of(pub)
         pid = self._put("pair", PAIR_TTL_S, address=address, port=port, expect=fp or advertised,

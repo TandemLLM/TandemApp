@@ -59,6 +59,7 @@ import test_node_agent as tna  # noqa: E402
 from ports import free_port  # noqa: E402
 from proxy import config as config_mod  # noqa: E402
 from proxy import fleet as fleet_mod  # noqa: E402
+from proxy import fleettrust  # noqa: E402
 from proxy import nodeagent, nodeclient, nodesource, nodetrust, pairing, sshonce  # noqa: E402
 from proxy import app as proxy_app  # noqa: E402
 from proxy_util import OWNER_PW, Proxy, run  # noqa: E402
@@ -815,6 +816,39 @@ def test_one_peer_migration():
             assert len(tf.get(px, "/v1/fleet/nodes")[1]["nodes"]) == 2
     finally:
         n.close()
+
+
+def test_pairing_rejects_unsafe_node_id(tmp_path):
+    with Proxy() as px:
+        f = tf.fleet_on(px, tf.local_node(tf.fake_root()))
+        t = f.trust()
+        t.root = str(tmp_path)
+        try:
+            t._kept_key("secret", "../escape")
+            raise AssertionError("a node id escaped the keys directory")
+        except fleettrust.TrustError:
+            pass
+        assert not (tmp_path / "escape.key").exists()
+        kept = t._kept_key("secret", "n-good")
+        assert os.path.dirname(kept) == os.path.join(str(tmp_path), "keys")
+        assert open(kept).read().strip() == "secret"
+
+
+def test_pairing_does_not_overwrite_existing_node():
+    with Proxy() as px:
+        f = tf.fleet_on(px, tf.local_node(tf.fake_root()))
+        t = f.trust()
+        f.cfg.add_node({"id": "n-victim", "alias": "Victim",
+                        "endpoint": "https://192.0.2.10:7700", "address": "192.0.2.10",
+                        "trust": {"fingerprint": "different", "cert": t.cert}})
+        t._identity = lambda endpoint, trust: {"id": "n-victim"}
+        try:
+            t._record(node_pem=tf_ctl_pem(), address="192.0.2.10", port=7700,
+                      node_id="n-victim", via="code", who="admin")
+            raise AssertionError("pairing overwrote another node's row")
+        except fleettrust.TrustError as exc:
+            assert exc.status == 409
+        assert f.cfg.node("n-victim")["trust"]["fingerprint"] == "different"
 
 
 def test_protocol_and_reset():

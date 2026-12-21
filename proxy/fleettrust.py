@@ -50,6 +50,7 @@ import collections
 import hashlib
 import json
 import os
+import re
 import shlex
 import socket
 import ssl
@@ -63,6 +64,7 @@ PAIR_PORT_OFFSET = 1
 TRIES_PER_MIN = 10
 IDENTITY_WAIT_S = 8.0
 ACTIONS = ("pair", "takeover", "release", "forget")
+NODE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 REMOTE = r"""set -u
 dmi=${TANDEM_DMI_DIR:-/sys/devices/virtual/dmi/id}
 r() { head -n 1 "$dmi/$1" 2>/dev/null | tr -d '|\r'; }
@@ -136,6 +138,12 @@ def _machine_id(path: str = "/etc/machine-id") -> str:
 def _login(user) -> bool:
     return isinstance(user, str) and 0 < len(user) <= 64 and not user.startswith("-") and \
         all(c.isalnum() or c in "._-" for c in user)
+
+
+def _node_id(v) -> str:
+    if not isinstance(v, str) or not NODE_ID_RE.fullmatch(v):
+        raise TrustError("bad_request", "the node answered with an invalid node id", 502)
+    return v
 
 
 def _url(address: str, port: int) -> str:
@@ -227,12 +235,14 @@ class Trust:
         if host_key:
             trust["host_key"] = host_key
         if tunnel is not None:
-            trust["tunnel"] = dict(tunnel, remote_port=port)
+            trust["tunnel"] = dict(tunnel, remote_port=port, host_key=host_key)
             endpoint = _url("127.0.0.1", self.fleet.tunnels.ensure(trust["tunnel"]))
         else:
             endpoint = _url(address, port)
         ident = self._identity(endpoint, trust) or {}
-        nid = ident.get("id") or node_id
+        remote_id = _node_id(node_id) if node_id is not None else None
+        ident_id = _node_id(ident.get("id")) if ident.get("id") is not None else None
+        nid = ident_id or remote_id
         if not nid:
             raise TrustError("unreachable", "the node paired but did not say its id", 502)
         self.fleet.ensure_local()
@@ -247,6 +257,17 @@ class Trust:
             if v:
                 fields[k] = v
         row = self.cfg.node(nid)
+        if row is not None:
+            old_trust = row.get("trust") or {}
+            old_controller = self._row_controller(row)
+            took_fp = took.get("fingerprint") if isinstance(took, dict) else None
+            if old_controller is not None and old_controller != self.fingerprint():
+                if took_fp != old_controller:
+                    raise TrustError("conflict", f"node id {nid} is already paired to another controller",
+                                     409)
+            elif old_trust.get("fingerprint") != fp:
+                raise TrustError("conflict", f"node id {nid} already has a different node record",
+                                 409)
         if row is None:
             old = next((n for n in self.cfg.nodes() if n["address"] == address
                         and n["endpoint"] != "local" and not n["trust"]), None)
@@ -276,6 +297,17 @@ class Trust:
         self.fleet.store.add_event("node", nid, f"{row['alias']} {what} by {via}",
                                    f"{text}; certificate sha256 {fp[:16]} pinned")
         return row
+
+    def _row_controller(self, row: dict) -> str | None:
+        """The controller certificate a registry row was paired with, when it is readable."""
+        cert = (row.get("trust") or {}).get("cert")
+        if not cert:
+            return None
+        try:
+            with open(cert) as f:
+                return nodetrust.pem_fingerprint(f.read())
+        except (OSError, ValueError, nodetrust.TrustError):
+            return None
 
     def _unpair_ssh(self, row: dict) -> tuple[str, str]:
         """SRV-839: an engine host over SSH removes this controller's key line (`tandem remote
@@ -470,8 +502,9 @@ class Trust:
             return None
         d = os.path.join(self.root, "keys")
         os.makedirs(d, mode=0o700, exist_ok=True)
-        path = os.path.join(d, (node_id or hashlib.sha256(key.encode()).hexdigest()[:12])
-                            + ".key")
+        name = (_node_id(node_id) if node_id is not None
+                else hashlib.sha256(key.encode()).hexdigest()[:12])
+        path = os.path.join(d, name + ".key")
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write(key.strip() + "\n")

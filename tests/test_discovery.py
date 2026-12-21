@@ -322,7 +322,8 @@ def test_browser():
                   hosts=[ssh_host("nas-box", "192.0.2.70")])
     told = []
     got = mdns.Browser(sock=lan, clock=mono).browse(list(discovery.TYPES), 3.0,
-                                                    on_found=told.append)
+                                                    on_found=told.append,
+                                                    networks=["192.0.2.0/24"])
     assert len(got) == 3 and len(told) == 3, got
     by = {g["instance"]: g for g in got}
     assert by["lab-node"]["txt"]["id"] == "n-aaaaaaaaaaa1" and by["lab-node"]["port"] == 7700
@@ -339,6 +340,14 @@ def test_browser():
             raise AssertionError("no error")
         except OSError as exc:
             assert type(exc) is want, (platform, type(exc))
+
+
+def test_browser_rejects_off_subnet_sender():
+    mono = Mono()
+    lan = FakeLan(mono, hosts=[ssh_host("spoof", "198.51.100.99")])
+    got = mdns.Browser(sock=lan, clock=mono).browse(["_ssh._tcp.local"], 0.2,
+                                                    networks=["192.0.2.0/24"])
+    assert got == [], got
 
 
 def test_scan_asks_first():

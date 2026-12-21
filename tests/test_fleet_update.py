@@ -128,6 +128,13 @@ def test_order():
     assert not any("r1" in s["nodes"] for s in got["steps"]), "a blocked Split's member has no step"
     got = fleetupdate.order(nodes, deps, TARGET, only=["r1", "r2"])
     assert got["blocked"] is None and [s["nodes"] for s in got["steps"]] == [["r1", "r2"]]
+    # a Split with one member already on the target still updates both members together
+    mixed = [dict(n, version=TARGET) if n["id"] == "r2" else n for n in nodes]
+    got = fleetupdate.order(mixed, deps, TARGET)
+    split = next(s for s in got["steps"] if s["kind"] == "split")
+    assert split["nodes"] == ["r1", "r2"] and "R-2" not in got["current"]
+    got = fleetupdate.order(mixed, deps, TARGET, only=["r1"])
+    assert got["blocked"] and "R-2 must be in the update too" in got["blocked"]
     assert fleetupdate.order(nodes, deps, TARGET, only=["nope"])["blocked"].startswith("no node")
     # every node on the target: nothing to do
     same = [dict(n, version=TARGET) for n in nodes]
@@ -331,6 +338,24 @@ def test_rolling_update():
         p = tf.get(px, "/v1/fleet/update/plan")[1]
         assert not p["allowed"] and p["blocked"] == f"every node runs {TARGET} already", p
         print(f"    rolling update: {counts[200]} requests, all 200")
+    finally:
+        fx.close()
+
+
+def test_confirm_binds_reviewed_plan():
+    fx = Fleet2()
+    try:
+        px = fx.px
+        p = tf.ok(tf.get(px, "/v1/fleet/update/plan")[1], "update-plan")
+        original = fx.f.deployments
+        try:
+            fx.f.deployments = lambda: []
+            st, err = tf.send(px, "POST", "/v1/fleet/update", {"confirm": p["confirm"]})
+            assert st == 409 and tf.ok(err, "error")["error"]["type"] == "confirm_invalid", err
+        finally:
+            fx.f.deployments = original
+        p = tf.ok(tf.get(px, "/v1/fleet/update/plan")[1], "update-plan")
+        assert p["allowed"] and p["confirm"]
     finally:
         fx.close()
 

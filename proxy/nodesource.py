@@ -93,7 +93,13 @@ def _checks(avail_gib, fs, throttle) -> dict:
 
 
 def _num(v) -> float | None:
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return None
+    try:
+        n = float(v)
+    except (OverflowError, ValueError):
+        return None
+    return n if math.isfinite(n) else None
 
 
 def _epoch(ts) -> float | None:
@@ -724,7 +730,7 @@ class AgentNode:
             try:
                 for ev, data in self.client.events("/node/metrics", timeout=15.0,
                                                    on_open=self._opened):
-                    if ev == "sample" and isinstance(data, dict) and _num(data.get("t")):
+                    if ev == "sample" and isinstance(data, dict) and _num(data.get("t")) is not None:
                         with self._lock:
                             self._buf.append(data)
                             del self._buf[:-900]
@@ -902,7 +908,11 @@ class AgentNode:
         self._ensure_stream()
         with self._lock:
             got, self._buf = self._buf, []
-        pts = [(s["t"], self._keys(s)) for s in got]
+        pts = []
+        for s in got:
+            t = _num(s.get("t"))
+            if t is not None:
+                pts.append((t, self._keys(s)))
         return {"node": pts[-1][1] if pts else {}, "node_points": pts,
                 "backends": {p.id: p.points(now, watched) for p in self.engines()}}
 

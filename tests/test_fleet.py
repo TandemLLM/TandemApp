@@ -864,6 +864,58 @@ def test_node_action_plans():
         assert f.ops.drain_of("eng") is None
 
 
+def test_restart_confirm_binds_engine():
+    with Proxy() as px:
+        f = fleet_on(px, local_node(fake_root()))
+        px.svc.cfg.add_node({"id": "n-r2", "alias": "R-2",
+                             "endpoint": "http://127.0.0.1:1", "address": "127.0.0.1"})
+
+        class Client:
+            def json(self, method, path, body=None, timeout=None):
+                if path == "/node/engines":
+                    return 200, {"engines": [
+                        {"id": "e1", "kind": "tandemllm", "port": 1, "managed": True,
+                         "state": "up", "job": None},
+                        {"id": "e2", "kind": "tandemllm", "port": 2, "managed": True,
+                         "state": "up", "job": None}]}
+                if path == "/node/identity":
+                    return 200, {"id": "n-r2"}
+                return 404, {}
+
+        src = nodesource.AgentNode("http://127.0.0.1:1", client=Client())
+        src._thread = threading.current_thread()       # do not start the metrics pump
+        src._ident, src._ident_at, src._seen = {"id": "n-r2"}, time.time(), time.time()
+        original = f.source
+        f.source = lambda row: src
+        try:
+            p = f.ops.plan("n-r2", "restart-engine", time.time(), engine="e1")
+            assert p["allowed"] and p["confirm"]
+            try:
+                f.ops.act("n-r2", "restart-engine",
+                          {"confirm": p["confirm"], "engine": "e2"}, "admin", time.time())
+                raise AssertionError("a restart confirm crossed engines")
+            except fleet_mod.FleetError as exc:
+                assert exc.kind == "confirm_invalid"
+        finally:
+            f.source = original
+            src.close()
+
+
+def test_non_finite_agent_metrics_are_ignored():
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        assert nodesource._num(bad) is None
+    an = nodesource.AgentNode("http://127.0.0.1:1", client=object())
+    an._thread = threading.current_thread()       # do not start the metrics pump
+    an._buf = [{"t": float("nan"), "node": {"gpu": float("nan")}},
+               {"t": float("inf"), "node": {"gpu": 1}},
+               {"t": 1.0, "node": {"gpu": float("nan"), "power": 2}}]
+    got = an.sample(2.0)
+    assert [t for t, _ in got["node_points"]] == [1.0]
+    assert got["node_points"][0][1]["gpu"] is None
+    assert got["node_points"][0][1]["power"] == 2.0
+    an.close()
+
+
 def test_system_poll_throttles_when_unwatched():
     calls = []
 

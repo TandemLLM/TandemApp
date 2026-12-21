@@ -57,7 +57,7 @@ def write_of(method: str, sub: list[str], body) -> str | None:
     return w
 
 
-def bound(write: str, src: dict) -> str:
+def bound(write: str, src: dict, route: str | None = None) -> str:
     """What a confirm is for besides the node and the route: from the plan's query, or the body."""
     if write == "apply":
         sel = src.get("selection") if isinstance(src.get("selection"), dict) else src
@@ -68,6 +68,8 @@ def bound(write: str, src: dict) -> str:
         return ",".join(sorted(str(x) for x in p if x))
     if write == "reset":
         return str(src.get("level") or "")
+    if write == "retry":
+        return route or ""
     return ""
 
 
@@ -109,7 +111,7 @@ class SetupRelay:
         p = {"contract_version": CONTRACT, "node": nid, "route": "/".join(sub), "title": "",
              "allowed": True, "blocked": None, "impact": [], "keeps": [], "confirm": None,
              "expires_at": None}
-        what = bound(w, q)
+        what = bound(w, q, route)
         st, text = src.status()
         if st == "off" or isinstance(src, nodesource.Unreachable):
             p.update(allowed=False, blocked=f"{a} does not answer: {text}")
@@ -183,7 +185,7 @@ class SetupRelay:
             p["impact"].append(f"{_plural(n, 'request')} in flight on {a}: the engine refuses "
                                f"the restart while requests run (drain {a} first)")
 
-    def spend(self, nid: str, write: str, token, body, now: float) -> None:
+    def spend(self, nid: str, write: str, token, body, now: float, route: str | None = None) -> None:
         from proxy.fleet import FleetError
         if not token:
             raise FleetError(428, f"{write} on a node needs its plan's confirm: GET "
@@ -191,7 +193,7 @@ class SetupRelay:
                                   f"`confirm` as ?confirm=", "confirm_required")
         with self._lock:
             got = self._tokens.pop(token, None) if isinstance(token, str) else None
-        what = bound(write, body if isinstance(body, dict) else {})
+        what = bound(write, body if isinstance(body, dict) else {}, route)
         if got is None or got[:3] != (nid, write, what) or got[3] <= now:
             raise FleetError(409, "that confirm is spent, too old, another node's or for another "
                                   "choice: read the plan again", "confirm_invalid")
@@ -212,7 +214,7 @@ class SetupRelay:
                 raise FleetError(400, f"bad json: {exc}")
         w = write_of(method, sub, body)
         if w is not None:
-            self.spend(nid, w, confirm, body, f.clock())
+            self.spend(nid, w, confirm, body, f.clock(), "/".join(sub))
         src = f.source(row)
         path = "/".join(urllib.parse.quote(x, safe="") for x in sub)
         if isinstance(src, nodesource.AgentNode):
@@ -239,7 +241,7 @@ class SetupRelay:
                                   f"{type(exc).__name__}: {exc}"[:200], "unreachable")
         if w is not None:
             a = row["alias"]
-            what = bound(w, body or {})
+            what = bound(w, body or {}, "/".join(sub))
             f.log(f"[fleet] {who} setup {w} on {a} -> {r.status}")
             if r.status < 400:
                 f.store.add_event("engine", nid, f"Setup Guide on {a}: {w.replace('/', ' ')}"

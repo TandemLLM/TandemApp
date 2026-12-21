@@ -697,6 +697,7 @@ class Discovery:
 
     def _browse(self, run: int) -> None:
         iface = self.iface["address"] if self.iface else None
+        networks = [self.iface["subnet"]] if self.iface else []
 
         def found(svc):
             with self._lock:
@@ -705,7 +706,8 @@ class Discovery:
                 self.mdns["found"] += 1
             self._add(mdns_sighting(svc, run))
         try:
-            self.browser.browse(list(TYPES), BROWSE_S, iface=iface, on_found=found)
+            self.browser.browse(list(TYPES), BROWSE_S, iface=iface, on_found=found,
+                                networks=networks)
         except mdns.LanDenied:
             with self._lock:
                 if self.run == run:
@@ -743,8 +745,9 @@ class Discovery:
             if self._ifaces is None:
                 self._choose(None)
             iface = self.iface["address"] if self.iface else None
+            networks = [self.iface["subnet"]] if self.iface else []
         try:
-            self.browser.browse([mdns.SERVICE], 1.0, iface=iface)
+            self.browser.browse([mdns.SERVICE], 1.0, iface=iface, networks=networks)
         except mdns.LanDenied:
             with self._lock:
                 self.lan = "denied"

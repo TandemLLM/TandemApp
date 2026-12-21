@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
 import secrets as _secrets
 import threading
@@ -105,11 +106,16 @@ def order(nodes: list[dict], deployments: list[dict], target: str,
             return {"steps": [], "skipped": [], "refused": [], "current": [],
                     "blocked": f"no node {unknown[0]} in this fleet"}
     picked = set(only) if only is not None else set(by)
+    splits = [d for d in deployments if d["type"] == "split"]
+    # A Split is one update unit: if any member needs a release, every member is in the step,
+    # including a member that already runs the target.
+    for d in splits:
+        if any(m in want for m in d["members"]):
+            want.update(m for m in d["members"] if m in by)
     skipped, refused, blocked = [], [], None
     current = sorted((by[i]["alias"] for i in by if i not in want), key=str.lower)
     serving = {d["id"]: [m for m in d["members"] if m in by and by[m]["status"] in
                          ("up", "alert")] for d in deployments}
-    splits = [d for d in deployments if d["type"] == "split"]
     in_split: dict[str, dict] = {}
     for d in splits:
         need = [m for m in d["members"] if m in want]
@@ -171,6 +177,13 @@ def order(nodes: list[dict], deployments: list[dict], target: str,
         s["n"] = i + 1
     return {"steps": steps, "skipped": skipped, "refused": refused, "blocked": blocked,
             "current": current}
+
+
+def _plan_binding(p: dict) -> str:
+    """A digest of the reviewed plan, excluding its single-use token and expiry."""
+    reviewed = {k: v for k, v in p.items() if k not in ("confirm", "expires_at")}
+    raw = json.dumps(reviewed, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(raw).hexdigest()
 
 
 class Updater:
@@ -294,8 +307,9 @@ class Updater:
         if p["allowed"] and mint:
             token = _secrets.token_urlsafe(18)
             with self._lock:
-                self._tokens = {k: v for k, v in self._tokens.items() if v[2] > now}
-                self._tokens[token] = (target, ",".join(only or []), now + CONFIRM_S)
+                self._tokens = {k: v for k, v in self._tokens.items() if v[3] > now}
+                self._tokens[token] = (target, ",".join(only or []), _plan_binding(p),
+                                       now + CONFIRM_S)
             p["confirm"], p["expires_at"] = token, round(now + CONFIRM_S, 3)
         return p, nodes, kind
 
@@ -316,7 +330,8 @@ class Updater:
                                                        "confirm: GET /v1/fleet/update/plan first")
         with self._lock:
             got = self._tokens.pop(tok, None) if isinstance(tok, str) else None
-        if got is None or got[:2] != (p["target"], ",".join(only or [])) or got[2] <= now:
+        if got is None or got[:3] != (p["target"], ",".join(only or []), _plan_binding(p)) or \
+                got[3] <= now:
             raise UpdateError(409, "confirm_invalid", "that confirm is spent, too old or another "
                                                       "plan's: read the plan again")
         by = {n["id"]: n for n in nodes}

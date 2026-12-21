@@ -69,7 +69,7 @@ def _plural(n: int, word: str) -> str:
 class Ops:
     def __init__(self, fleet):
         self.fleet = fleet
-        self._tokens: dict[str, tuple[str, str, float]] = {}
+        self._tokens: dict[str, tuple[str, str, str, float]] = {}
         self._lock = threading.Lock()
         self._drained: dict[str, str] | None = None   # backend id -> its drained node's alias
         self._said: set[str] = set()             # drained nodes whose `drained` event is out
@@ -151,8 +151,9 @@ class Ops:
         if p["allowed"] and p["destructive"]:
             token = secrets.token_urlsafe(18)
             with self._lock:
-                self._tokens = {k: v for k, v in self._tokens.items() if v[2] > now}
-                self._tokens[token] = (nid, action, now + CONFIRM_S)
+                self._tokens = {k: v for k, v in self._tokens.items() if v[3] > now}
+                binding = p["engines"][0]["id"] if action == "restart-engine" else ""
+                self._tokens[token] = (nid, action, binding, now + CONFIRM_S)
             p["confirm"], p["expires_at"] = token, round(now + CONFIRM_S, 3)
         return p, kind or "conflict"
 
@@ -341,7 +342,7 @@ class Ops:
         return "not_built"
 
     # ------------------------------------------------------------------ actions
-    def _spend(self, nid: str, action: str, token, now: float) -> None:
+    def _spend(self, nid: str, action: str, token, now: float, binding: str = "") -> None:
         from proxy.fleet import FleetError
         if not token:
             raise FleetError(428, f"{action} needs its plan's confirm: GET the plan "
@@ -349,7 +350,7 @@ class Ops:
                                   f"`confirm`", "confirm_required")
         with self._lock:
             got = self._tokens.pop(token, None) if isinstance(token, str) else None
-        if got is None or got[:2] != (nid, action) or got[2] <= now:
+        if got is None or got[:3] != (nid, action, binding) or got[3] <= now:
             raise FleetError(409, "that confirm is spent, too old or another action's: read the "
                                   "plan again", "confirm_invalid")
 
@@ -367,7 +368,8 @@ class Ops:
         if not p["allowed"]:
             raise FleetError(501 if kind == "not_built" else 409, p["blocked"], kind)
         if action in DESTRUCTIVE:
-            self._spend(nid, action, body.get("confirm"), now)
+            binding = p["engines"][0]["id"] if action == "restart-engine" else ""
+            self._spend(nid, action, body.get("confirm"), now, binding)
         row = f._node_row(nid)
         a = row["alias"]
         out = {"contract_version": CONTRACT, "node": nid, "action": action, "state": "done",

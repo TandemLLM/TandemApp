@@ -190,9 +190,6 @@ class Weights:
                                                     f"TandemNode agent: a copy goes agent to agent")
             if src.status()[0] == "off":
                 raise WeightsError(409, "unreachable", f"{row['alias']} does not answer")
-        for j in self._jobs():
-            if j["state"] == "running" and j["to"] == body["to"]:
-                raise WeightsError(409, "busy", f"a copy to {trow['alias']} runs: {j['profile']}")
         via, why = self._via(frow, trow)
         job = {"id": f"weights-{int(now * 1000)}-{secrets.token_hex(3)}", "kind": "weights",
                "state": "running", "from": frow["id"], "to": trow["id"],
@@ -204,9 +201,17 @@ class Weights:
                "verified": False, "log": [], "error": None}
         stop = threading.Event()
         with self._lock:
+            # Check and reserve while holding the same lock as job registration.  The persistent
+            # write is inside the lock too, so a second caller cannot slip between the check and
+            # the first job becoming visible.
+            running = list(self._jobs()) + list(self._live.values())
+            busy = next((j for j in running if j["state"] == "running" and j["to"] == body["to"]),
+                        None)
+            if busy is not None:
+                raise WeightsError(409, "busy", f"a copy to {trow['alias']} runs: {busy['profile']}")
             self._stops[job["id"]] = stop
             self._live[job["id"]] = job
-        self.cfg.put_job(job)
+            self.cfg.put_job(job)
         threading.Thread(target=self._run, args=(job, fsrc, tsrc, frow, trow, stop),
                          name="weights-copy", daemon=True).start()
         return {"contract_version": CONTRACT, "job": job}
@@ -232,6 +237,7 @@ class Weights:
     def _run(self, job, fsrc, tsrc, frow, trow, stop) -> None:
         copy = job["id"]
         opened = False
+        committed = False
         try:
             name = job["profile"]
             st, man = fsrc.client.json("GET", f"/node/weights/{urllib.parse.quote(name)}/manifest",
@@ -264,7 +270,7 @@ class Weights:
                 err = (done.get("error") or {})
                 raise WeightsError(502, err.get("type") or "commit_failed",
                                    f"{trow['alias']}: {err.get('message') or f'HTTP {st}'}")
-            opened = False
+            committed = True
             src_id = man.get("content_id") if man.get("content_basis") == "hub_manifest" else \
                 None
             expected = src_id or nodeweights.content_id_of({r: tuple(v) for r, v in
@@ -277,6 +283,8 @@ class Weights:
                 raise WeightsError(502, "content_mismatch", f"{trow['alias']}'s copy has the "
                                                             f"content id {done.get('content_id')}"
                                                             f", not {expected}")
+            opened = False
+            committed = False
             job.update(state="done", ended_at=round(self.clock(), 3))
             self._say(job, f"verified: {expected}")
             self.fleet.store.add_event(
@@ -289,6 +297,14 @@ class Weights:
                        ended_at=round(self.clock(), 3),
                        error={"type": err.kind if err else "error",
                               "message": err.message if err else f"{type(exc).__name__}: {exc}"})
+            if committed:
+                # commit moved the staging folder into place; aborting the receive alone cannot
+                # remove an unverified pack.  Remove that pack as well as the receive record.
+                try:
+                    profile = urllib.parse.quote(job["profile"], safe="")
+                    tsrc.client.json("DELETE", f"/node/weights/{profile}?confirm=1", timeout=30.0)
+                except Exception:                                # noqa: BLE001
+                    pass
             if opened:
                 try:
                     tsrc.client.json("DELETE", f"/node/weights/receive/{copy}", timeout=30.0)

@@ -42,11 +42,14 @@ OPEN_S = 10.0
 BACKOFF_MAX_S = 60.0
 
 
-def route_key(route: dict) -> str:
-    """One tunnel per route: the node's login and the agent's port."""
+def route_key(route: dict, known_hosts: bytes = b"") -> str:
+    """One tunnel per route, its confirmed host key and the known_hosts state."""
     keep = {k: route.get(k) for k in ("host", "port", "user", "jumps", "identity_file",
-                                      "remote_port")}
-    return hashlib.sha256(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:16]
+                                      "remote_port", "host_key")}
+    if isinstance(known_hosts, str):
+        known_hosts = known_hosts.encode()
+    raw = json.dumps(keep, sort_keys=True).encode() + b"\0" + known_hosts
+    return hashlib.sha256(raw).hexdigest()[:16]
 
 
 def free_port() -> int:
@@ -99,11 +102,31 @@ class Tunnels:
         t["started"] = self.clock()
         t["state"] = "opening"
 
+    def _key(self, route: dict) -> str:
+        try:
+            with open(self.known_hosts, "rb") as f:
+                known = f.read()
+        except OSError:
+            known = b""
+        return route_key(route, known)
+
+    @staticmethod
+    def _base(route: dict) -> dict:
+        return {k: route.get(k) for k in ("host", "port", "user", "jumps", "identity_file",
+                                          "remote_port")}
+
+    def _stale(self, route: dict, k: str) -> list[dict]:
+        """Tunnels for the same node whose host-key state changed (call with the lock held)."""
+        base = self._base(route)
+        return [self._t.pop(old_k) for old_k, old in list(self._t.items())
+                if old_k != k and self._base(old["route"]) == base]
+
     def ensure(self, route: dict) -> int:
         """The local port of the route's tunnel; its process started (again) when it is not
         running and its back-off has passed. Waits until the port accepts, OPEN_S at most."""
-        k = route_key(route)
+        k = self._key(route)
         with self._lock:
+            stale = self._stale(route, k)
             t = self._t.get(k)
             if t is None:
                 t = self._t[k] = {"route": dict(route), "port": self.pick(), "proc": None,
@@ -124,6 +147,9 @@ class Tunnels:
                 self.log(f"[fleet] tunnel to {route['host']}:{route.get('port') or 22} "
                          f"opening on 127.0.0.1:{t['port']}")
             port, opening = t["port"], t["state"] == "opening"
+        for old in stale:
+            if old["proc"] is not None:
+                _stop(old["proc"])
         if opening:
             end = self.clock() + OPEN_S
             while self.clock() < end:
@@ -149,7 +175,7 @@ class Tunnels:
 
     def view(self, route: dict) -> dict:
         with self._lock:
-            t = self._t.get(route_key(route))
+            t = self._t.get(self._key(route))
             if t is None:
                 return {"state": "down", "port": None, "pid": None, "since": None,
                         "restarts": 0, "error": None}
@@ -159,7 +185,7 @@ class Tunnels:
 
     def close(self, route: dict) -> None:
         with self._lock:
-            t = self._t.pop(route_key(route), None)
+            t = self._t.pop(self._key(route), None)
         if t is not None and t["proc"] is not None:
             _stop(t["proc"])
 

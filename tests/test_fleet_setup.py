@@ -261,6 +261,18 @@ def test_writes():
         st, _, raw = fx.req("POST", f"/v1/fleet/nodes/{g}/setup/remove?confirm={p['confirm']}",
                             {"profiles": ["p-old"], "confirm": True})
         assert st == 200 and _j(raw)["removed"] == ["p-old"], raw
+        # a retry confirm is bound to the exact job route, not just to the node and 'retry'
+        p = tf.ok(_j(fx.req("GET", f"/v1/fleet/nodes/{g}/setup-confirm/jobs/j1/retry")[2]),
+                  "setup-confirm")
+        assert p["allowed"] and p["confirm"]
+        st, _, raw = fx.req("POST", f"/v1/fleet/nodes/{g}/setup/jobs/j2/retry?confirm={p['confirm']}",
+                            {})
+        assert st == 409 and _j(raw)["error"]["type"] == "confirm_invalid"
+        p = tf.ok(_j(fx.req("GET", f"/v1/fleet/nodes/{g}/setup-confirm/jobs/j1/retry")[2]),
+                  "setup-confirm")
+        st, _, raw = fx.req("POST", f"/v1/fleet/nodes/{g}/setup/jobs/j1/retry?confirm={p['confirm']}",
+                            {})
+        assert st == 404 and _j(raw)["error"]["type"] != "confirm_invalid"
         # no such write, and a node that does not answer has no plan to confirm
         st, _, raw = fx.req("GET", f"/v1/fleet/nodes/{g}/setup-confirm/estimate")
         assert st == 404 and tf.ok(_j(raw), "error")

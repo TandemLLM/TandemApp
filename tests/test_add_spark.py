@@ -967,6 +967,42 @@ def test_tunnel_process():
     assert procs[2].returncode == -15 and t.view(route)["state"] == "down"
 
 
+def test_tunnel_repair_restarts_on_host_key_change(tmp_path):
+    known = tmp_path / "known_hosts"
+    known.write_text("old\n")
+    procs = []
+
+    class Proc:
+        def __init__(self, argv):
+            self.argv, self.returncode, self.pid = argv, None, 1000 + len(procs)
+            self.stderr = None
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.returncode = -15
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+    t = sshtunnel.Tunnels(str(known), spawn=lambda a: (procs.append(Proc(a)), procs[-1])[1],
+                          pick=lambda: 45000 + len(procs), probe=lambda p: True,
+                          clock=tf.Clock(100.0), sleep=lambda s: None, log=lambda m: None)
+    route = {"host": RENTED, "port": 2201, "user": "spark", "identity_file": "/k/rent",
+             "remote_port": 7700, "host_key": "SHA256:one"}
+    t.ensure(route)
+    first = procs[0]
+    changed = dict(route, host_key="SHA256:two")
+    t.ensure(changed)
+    assert len(procs) == 2 and first.returncode == -15
+    second = procs[1]
+    known.write_text("new\n")
+    t.ensure(changed)
+    assert len(procs) == 3 and second.returncode == -15
+    t.close_all()
+
+
 class Login:
     """A box's SSH login as a local shell: HOME a temporary folder, the command and its input as
     ssh hands them over (no host key to confirm, no secret)."""

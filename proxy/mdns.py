@@ -210,6 +210,17 @@ def _browse_socket(iface: str | None) -> socket.socket:
     return s
 
 
+def _local_networks(iface: str | None, platform: str) -> list[ipaddress.IPv4Network]:
+    """The local IPv4 subnets a browser may trust, plus loopback for local test agents."""
+    from proxy import discovery
+    rows = discovery.lan_interfaces(platform=platform)
+    if iface is not None:
+        rows = [r for r in rows if r["address"] == iface]
+    nets = [ipaddress.IPv4Network(r["subnet"]) for r in rows]
+    nets.append(ipaddress.IPv4Network("127.0.0.0/8"))
+    return nets
+
+
 class Browser:
     """One browse: `sock(iface)` makes the socket (a fake in the tests), `clock` is monotonic."""
 
@@ -229,10 +240,15 @@ class Browser:
             raise
 
     def browse(self, types: list[str], seconds: float = 3.0, iface: str | None = None,
-               on_found=None) -> list[dict]:
+               on_found=None, networks=None) -> list[dict]:
         """Every instance of `types` that answered: {type, instance, host, port, txt, addresses,
         src}. `on_found(service)` is called as each one is complete. LanDenied (macOS), OSError
-        (no network) before anything is found."""
+        (no network) before anything is found. `networks` limits accepted senders to local subnets."""
+        if networks is None:
+            networks = _local_networks(iface, self.platform)
+        if isinstance(networks, (str, ipaddress.IPv4Network)):
+            networks = [networks]
+        nets = tuple(ipaddress.IPv4Network(str(n)) for n in networks)
         s = self.sock(iface)
         ptr: dict[str, str] = {}                 # instance -> its type
         srv: dict[str, tuple] = {}
@@ -264,6 +280,12 @@ class Browser:
                 try:
                     data, (ip, _) = s.recvfrom(9000)
                 except (socket.timeout, BlockingIOError):
+                    continue
+                try:
+                    sender = ipaddress.IPv4Address(str(ip))
+                except ValueError:
+                    continue
+                if not any(sender in n for n in nets):
                     continue
                 try:
                     m = unpack(data)

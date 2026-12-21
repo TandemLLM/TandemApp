@@ -151,7 +151,11 @@ class Exchange:
         if offered is None or offered != answer["fingerprint"]:
             raise _abandoned("host_key_mismatch", "the host key does not have the fingerprint "
                              "it came with", expected=answer["fingerprint"], offered=offered or "none")
-        if expect is not None and expect != offered:
+        if not isinstance(expect, str) or not FP_RE.fullmatch(expect):
+            raise _abandoned("host_key_mismatch", "no host-key fingerprint was confirmed",
+                             expected=expect if isinstance(expect, str) and expect else "none",
+                             offered=offered)
+        if expect != offered:
             raise _abandoned("host_key_mismatch", None, expected=expect, offered=offered)
         if key[0] not in sshonce.PREFER:
             raise _abandoned("engine_failed", f"the host key's type {key[0][:40]} is not one an "
