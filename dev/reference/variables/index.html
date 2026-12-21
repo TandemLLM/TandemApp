@@ -1032,9 +1032,9 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#the-qwen38_-knobs-the-conductor-reads-inside-an-engine-engine-ext-v1-knobsjson" class="md-nav__link">
+  <a href="#the-tandem_engine_-knobs-the-conductor-reads-inside-an-engine-legacy-qwen38_-accepted-as-fallback-engine-ext-v1-knobsjson" class="md-nav__link">
     <span class="md-ellipsis">
-      The QWEN38_* knobs the conductor reads inside an engine (engine-ext-v1 knobs.json)
+      The TANDEM_ENGINE_* knobs the conductor reads inside an engine (legacy QWEN38_* accepted as fallback; engine-ext-v1 knobs.json)
     </span>
   </a>
   
@@ -1248,9 +1248,9 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#the-qwen38_-knobs-the-conductor-reads-inside-an-engine-engine-ext-v1-knobsjson" class="md-nav__link">
+  <a href="#the-tandem_engine_-knobs-the-conductor-reads-inside-an-engine-legacy-qwen38_-accepted-as-fallback-engine-ext-v1-knobsjson" class="md-nav__link">
     <span class="md-ellipsis">
-      The QWEN38_* knobs the conductor reads inside an engine (engine-ext-v1 knobs.json)
+      The TANDEM_ENGINE_* knobs the conductor reads inside an engine (legacy QWEN38_* accepted as fallback; engine-ext-v1 knobs.json)
     </span>
   </a>
   
@@ -1275,7 +1275,7 @@
 
 
 <h1 id="reference-variables-and-knobs">Reference: variables and knobs<a class="headerlink" href="#reference-variables-and-knobs" title="Permanent link">&para;</a></h1>
-<p>The proxy, the collector and the plugins read <code>TANDEM_*</code> variables. TandemApp's code reads some of the engine's <code>QSE_*</code> variables too, where it starts chatd, runs TandemNode or reads the engine's files. Inside an engine the conductor reads the <code>QWEN38_*</code> knobs the engine contract names (<code>contracts/engine-ext-v1/knobs.json</code>), with the defaults of <code>tandemapp/knobs.py</code>. <code>tools/gen_reference.py</code> builds every table here from the code. The old sign-in's variables, which the first start imports once, are in <a href="../../auth/#moving-from-the-old-sign-in">auth.md</a>.</p>
+<p>The proxy, the collector and the plugins read <code>TANDEM_*</code> variables. TandemApp's code reads some of the engine's <code>QSE_*</code> variables too, where it starts chatd, runs TandemNode or reads the engine's files. Inside an engine the conductor reads the <code>TANDEM_ENGINE_*</code> knobs the engine contract names (<code>contracts/engine-ext-v1/knobs.json</code>, with legacy <code>QWEN38_*</code> accepted as fallback), with the defaults of <code>tandemapp/knobs.py</code>. <code>tools/gen_reference.py</code> builds every table here from the code. The old sign-in's variables, which the first start imports once, are in <a href="../../auth/#moving-from-the-old-sign-in">auth.md</a>.</p>
 <!-- generated: tandem-vars by tools/gen_reference.py; do not edit by hand -->
 
 <h3 id="tandem_-variables-the-proxy-the-collector-and-the-plugins">TANDEM_* variables: the proxy, the collector and the plugins<a class="headerlink" href="#tandem_-variables-the-proxy-the-collector-and-the-plugins" title="Permanent link">&para;</a></h3>
@@ -2029,7 +2029,7 @@
 
 <!-- generated: ext-knobs by tools/gen_reference.py; do not edit by hand -->
 
-<h3 id="the-qwen38_-knobs-the-conductor-reads-inside-an-engine-engine-ext-v1-knobsjson">The QWEN38_* knobs the conductor reads inside an engine (engine-ext-v1 knobs.json)<a class="headerlink" href="#the-qwen38_-knobs-the-conductor-reads-inside-an-engine-engine-ext-v1-knobsjson" title="Permanent link">&para;</a></h3>
+<h3 id="the-tandem_engine_-knobs-the-conductor-reads-inside-an-engine-legacy-qwen38_-accepted-as-fallback-engine-ext-v1-knobsjson">The TANDEM_ENGINE_* knobs the conductor reads inside an engine (legacy QWEN38_* accepted as fallback; engine-ext-v1 knobs.json)<a class="headerlink" href="#the-tandem_engine_-knobs-the-conductor-reads-inside-an-engine-legacy-qwen38_-accepted-as-fallback-engine-ext-v1-knobsjson" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
 <tr>
@@ -2040,97 +2040,97 @@
 </thead>
 <tbody>
 <tr>
-<td><code>QWEN38_CLIENT_CWD</code></td>
+<td><code>TANDEM_ENGINE_CLIENT_CWD</code></td>
 <td><code>note</code></td>
 <td><code>tandemapp/conductor/router.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_CONDUCTOR_FIT</code></td>
+<td><code>TANDEM_ENGINE_CONDUCTOR_FIT</code></td>
 <td><code>model</code></td>
 <td><code>tandemapp/conductor/modelfit.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_FAIL_OPEN</code></td>
+<td><code>TANDEM_ENGINE_FAIL_OPEN</code></td>
 <td><code>general</code></td>
 <td><code>tandemapp/conductor/router.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_LIBRARY_HOLD</code></td>
+<td><code>TANDEM_ENGINE_LIBRARY_HOLD</code></td>
 <td><code>message</code></td>
 <td><code>tandemapp/conductor/libsearch.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_MEMORY_ROUTES</code></td>
+<td><code>TANDEM_ENGINE_MEMORY_ROUTES</code></td>
 <td><code>auto</code></td>
 <td><code>tandemapp/conductor/memory.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_MODEL_NAME</code></td>
+<td><code>TANDEM_ENGINE_MODEL_NAME</code></td>
 <td><code>none</code></td>
 <td><code>tandemapp/conductor/schema.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_NARRATOR_MODEL</code></td>
+<td><code>TANDEM_ENGINE_NARRATOR_MODEL</code></td>
 <td><code>none</code></td>
 <td><code>tandemapp/conductor/narrator.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_NOTES_HEAD</code></td>
+<td><code>TANDEM_ENGINE_NOTES_HEAD</code></td>
 <td><code>off</code></td>
 <td><code>tandemapp/conductor/router.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_NOTES_HEAD_ORDER</code></td>
+<td><code>TANDEM_ENGINE_NOTES_HEAD_ORDER</code></td>
 <td><code>memory</code></td>
 <td><code>tandemapp/conductor/router.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_NOTE_ANCHOR</code></td>
+<td><code>TANDEM_ENGINE_NOTE_ANCHOR</code></td>
 <td><code>on</code></td>
 <td><code>tandemapp/conductor/router.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_NOTE_DEDUP</code></td>
+<td><code>TANDEM_ENGINE_NOTE_DEDUP</code></td>
 <td><code>parts</code></td>
 <td><code>tandemapp/conductor/router.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_PACKAGE_HOLD</code></td>
+<td><code>TANDEM_ENGINE_PACKAGE_HOLD</code></td>
 <td><code>pick</code></td>
 <td><code>tandemapp/conductor/router.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_SESSION_GENERATIONS</code></td>
+<td><code>TANDEM_ENGINE_SESSION_GENERATIONS</code></td>
 <td><code>on</code></td>
 <td><code>tandemapp/conductor/router.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_SHADOW_ASK</code></td>
+<td><code>TANDEM_ENGINE_SHADOW_ASK</code></td>
 <td><code>idle</code></td>
 <td><code>tandemapp/conductor/deferred.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_SHADOW_ASK_IDLE_S</code></td>
+<td><code>TANDEM_ENGINE_SHADOW_ASK_IDLE_S</code></td>
 <td><code>5</code></td>
 <td><code>tandemapp/conductor/deferred.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_STATUS_CLIENTS</code></td>
+<td><code>TANDEM_ENGINE_STATUS_CLIENTS</code></td>
 <td><code>open-webui</code></td>
 <td><code>tandemapp/conductor/states.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_TANDEM_SCRATCH</code></td>
+<td><code>TANDEM_ENGINE_TANDEM_SCRATCH</code></td>
 <td><code>none</code></td>
 <td><code>tandemapp/conductor/packages.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_TANDEM_URL</code></td>
+<td><code>TANDEM_ENGINE_TANDEM_URL</code></td>
 <td><code>none</code></td>
 <td><code>tandemapp/conductor/packages.py</code></td>
 </tr>
 <tr>
-<td><code>QWEN38_TOOL_FIT</code></td>
+<td><code>TANDEM_ENGINE_TOOL_FIT</code></td>
 <td><code>on</code></td>
 <td><code>tandemapp/conductor/router.py</code></td>
 </tr>
