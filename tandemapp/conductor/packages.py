@@ -68,11 +68,11 @@ SCRATCH_TOKEN = "{tandem_scratch}"
 SCRATCH_DEFAULT = ".tandem"
 #: FX15: the default, one folder per conversation under `.tandem`
 SCRATCH_SESSION = ".tandem/{token}"
-SCRATCH_ENV = "QWEN38_TANDEM_SCRATCH"
+SCRATCH_ENV = "TANDEM_ENGINE_TANDEM_SCRATCH"
 # where a request without a Host header (a test, a tool on the box) reaches the server
 URL_DEFAULT = "http://127.0.0.1:8000"
 # SRV-163: the address `{tandem_url}` becomes, when the operator sets one (else the request's own)
-URL_ENV = "QWEN38_TANDEM_URL"
+URL_ENV = "TANDEM_ENGINE_TANDEM_URL"
 # SRV-163: TandemLLM's own routes, which a package names through `{tandem_url}` only
 _OWN_ROUTE = re.compile(r"\bhttps?://[^\s\"'`<>(){}]+?"
                         r"(?=\}?[\"']?\s*\)?\s*\+?\s*[\"']?/(?:s/[A-Za-z0-9_-]+/)?v1/(?:laya|library|memory)\b)")

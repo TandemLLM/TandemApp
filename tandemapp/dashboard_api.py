@@ -968,11 +968,14 @@ SECRET = re.compile(r"(^|_)(TOKEN|SECRET|KEY|PASSWORD|PASS|APIKEY)(_|$)", re.I)
 
 
 def redact_env(env: dict, home: str | None = None) -> dict:
-    """`QWEN38_*` / `QSE_*` variables, secrets as `<redacted>`, the home directory as `~`."""
+    """`TANDEM_ENGINE_*` / `QWEN38_*` / `QSE_*` variables, secrets as `<redacted>`, the home directory as `~`."""
+    from tandemapp.knobs import NON_KNOB_ENV
     home = home or os.path.expanduser("~")
     out = {}
     for k in sorted(env):
-        if not (k.startswith("QWEN38_") or k.startswith("QSE_")):
+        if k in NON_KNOB_ENV:
+            continue
+        if not (k.startswith("TANDEM_ENGINE_") or k.startswith("QWEN38_") or k.startswith("QSE_")):
             continue
         v = env[k]
         out[k] = "<redacted>" if SECRET.search(k) else _tilde(v, home)

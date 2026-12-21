@@ -173,7 +173,7 @@ export class QseCondDeciders extends LightElement {
               : nothing}`;
         })}</tbody>
       </table></div>
-      ${s.unserved?.length ? html`<p class="muted small">In the document but not served by this engine: ${s.unserved.join(', ')} (<code>QWEN38_DECIDER_MODELS</code> names what it serves).</p>` : nothing}
+      ${s.unserved?.length ? html`<p class="muted small">In the document but not served by this engine: ${s.unserved.join(', ')} (<code>TANDEM_ENGINE_DECIDER_MODELS</code> names what it serves).</p>` : nothing}
       <p class="muted small">"On start": loaded after the engine is healthy and its page cache is dropped, one at a time through the planner; "on demand": when a question first needs it; "off": only by Load here. Saved with the question mapping below.</p>`,
       { id: 'deciders-models', sub: 'the engine’s own decision models: own CUDA stream and memory pool, nothing shared with Qwen' },
     );

@@ -238,11 +238,11 @@
    ],
    "conflicts": [],
    "knobs": {
-    "QWEN38_NARRATOR_MODEL": {
+    "TANDEM_ENGINE_NARRATOR_MODEL": {
      "on": "qwen3.5-2b",
      "off": ""
     },
-    "QWEN38_NARRATOR_DIR": {
+    "TANDEM_ENGINE_NARRATOR_DIR": {
      "on": "${HOME}/.qwen38-spark-engine/models/qwen3.5-2b",
      "off": ""
     }
@@ -270,7 +270,7 @@
    ],
    "conflicts": [],
    "knobs": {
-    "QWEN38_DECIDER_MODELS": {
+    "TANDEM_ENGINE_DECIDER_MODELS": {
      "on": "laya-english,laya-multilingual,laya-typed-decisions",
      "off": ""
     }
@@ -403,7 +403,9 @@
   "slots": {
    "min": 1,
    "max": 8,
-   "default": 8
+   "default": 8,
+   "engine_max": 64,
+   "engine_max_reason": null
   },
   "window": {
    "min": 8192,
@@ -613,6 +615,228 @@
    "recommended": "keep",
    "knob": null,
    "docs": "docs/operations.md"
+  }
+ ],
+ "contract_version": "1.0",
+ "wizard_fields": [
+  {
+   "index": 0,
+   "id": "models",
+   "label": "Models",
+   "fields": []
+  },
+  {
+   "index": 1,
+   "id": "overview",
+   "label": "Model",
+   "fields": []
+  },
+  {
+   "index": 2,
+   "id": "weights",
+   "label": "Weights",
+   "fields": [
+    {
+     "field": "profile",
+     "label": "Weight profile",
+     "type": "enum",
+     "options": [
+      "cascade3-exl3-k6mix-h8",
+      "cascade3-exl3"
+     ]
+    }
+   ]
+  },
+  {
+   "index": 3,
+   "id": "components",
+   "label": "Tools",
+   "fields": [
+    {
+     "field": "conductor",
+     "label": "Chat (beta)",
+     "type": "bool"
+    },
+    {
+     "field": "narrator",
+     "label": "Narrator",
+     "type": "bool"
+    },
+    {
+     "field": "laya",
+     "label": "Laya decision models",
+     "type": "bool"
+    },
+    {
+     "field": "prompt_cache",
+     "label": "Conversation cache",
+     "type": "bool"
+    },
+    {
+     "field": "state_store",
+     "label": "State store",
+     "type": "bool"
+    },
+    {
+     "field": "response_cache",
+     "label": "Response cache",
+     "type": "bool"
+    },
+    {
+     "field": "disk_tier",
+     "label": "Disk cache",
+     "type": "bool"
+    },
+    {
+     "field": "nvme_spill",
+     "label": "Session spill",
+     "type": "bool"
+    }
+   ]
+  },
+  {
+   "index": 4,
+   "id": "parallelism",
+   "label": "Parallelism and memory",
+   "fields": [
+    {
+     "field": "slots",
+     "label": "Parallel lanes",
+     "type": "int",
+     "min": 1,
+     "max": 64
+    },
+    {
+     "field": "window",
+     "label": "Context window, every lane",
+     "type": "int",
+     "min": 8192,
+     "max": 1048576
+    },
+    {
+     "field": "kv_pool",
+     "label": "Shared KV pool",
+     "type": "bool"
+    },
+    {
+     "field": "floor_gb",
+     "label": "Memory kept free (GiB)",
+     "type": "number",
+     "min": 4,
+     "max": 40
+    }
+   ]
+  },
+  {
+   "index": 5,
+   "id": "methods",
+   "label": "Methods and advanced",
+   "fields": [
+    {
+     "field": "temperature",
+     "label": "Temperature",
+     "type": "number",
+     "min": 0,
+     "max": 2
+    },
+    {
+     "field": "top_p",
+     "label": "Top-p",
+     "type": "number",
+     "min": 0,
+     "max": 1
+    },
+    {
+     "field": "reasoning_effort",
+     "label": "Thinking effort",
+     "type": "enum",
+     "options": [
+      "low",
+      "medium",
+      "xhigh"
+     ]
+    },
+    {
+     "field": "default_max_tokens",
+     "label": "Default answer length",
+     "type": "int",
+     "min": 256,
+     "max": 262144
+    },
+    {
+     "field": "request_timeout",
+     "label": "Request time limit",
+     "type": "int",
+     "min": 60,
+     "max": 14400
+    },
+    {
+     "field": "max_queue",
+     "label": "Queue length",
+     "type": "int",
+     "min": 1,
+     "max": 64
+    },
+    {
+     "field": "queue_timeout",
+     "label": "Queue wait",
+     "type": "int",
+     "min": 10,
+     "max": 3600
+    },
+    {
+     "field": "port",
+     "label": "Port",
+     "type": "int",
+     "min": 1024,
+     "max": 65535
+    },
+    {
+     "field": "host",
+     "label": "Listen on",
+     "type": "enum",
+     "options": [
+      "0.0.0.0",
+      "127.0.0.1"
+     ]
+    },
+    {
+     "field": "served_model",
+     "label": "Raw engine name",
+     "type": "string",
+     "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    {
+     "field": "dashboard_login",
+     "label": "Dashboard login",
+     "type": "enum",
+     "options": [
+      "off",
+      "on"
+     ]
+    },
+    {
+     "field": "admin_password",
+     "label": "Admin password",
+     "type": "enum",
+     "options": [
+      "keep",
+      "generate"
+     ]
+    }
+   ]
+  },
+  {
+   "index": 6,
+   "id": "review",
+   "label": "Review",
+   "fields": []
+  },
+  {
+   "index": 7,
+   "id": "install",
+   "label": "Install",
+   "fields": []
   }
  ]
 }

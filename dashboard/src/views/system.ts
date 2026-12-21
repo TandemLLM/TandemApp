@@ -105,7 +105,9 @@ export class QseSystem extends LightElement {
     const store = ((d.caches ?? {}) as { state_store?: Record<string, number> }).state_store;
     const rc = ((d.caches ?? {}) as { response_cache?: Record<string, number> | null }).response_cache;
     const suffix = ((d.caches ?? {}) as { suffix_store?: Record<string, number | string | boolean> | null }).suffix_store;
-    const flagCount = Object.keys(d.flags.env).filter((k) => k.startsWith('QWEN38_')).length;
+    const flagCount = Object.keys(d.flags.env).filter(
+      (k) => k !== 'TANDEM_ENGINE_INSTALL_SH' && k !== 'TANDEM_ENGINE_REF' && (k.startsWith('TANDEM_ENGINE_') || k.startsWith('QWEN38_')),
+    ).length;
     const g = d.gpu;
     const gpuNA = g.name == null && g.temperature_c == null;
 
@@ -125,7 +127,7 @@ export class QseSystem extends LightElement {
             <div><dt>max_len</dt><dd class="num" data-max-len>${windowWords(d.engine.max_len, d.engine.weights?.max_window)}</dd></div>
             ${tableWords(((d.caches ?? {}) as { resident_files?: ResidentFile[] }).resident_files) ? html`<div><dt>table</dt><dd class="small" data-table>${tableWords(((d.caches ?? {}) as { resident_files?: ResidentFile[] }).resident_files)}</dd></div>` : nothing}
             <div><dt>drafter</dt><dd>${d.engine.drafter ?? 'none'}${d.engine.tree ? ', tree' : ''}</dd></div>
-            <div><dt>flags</dt><dd><span class="num">${flagCount}</span> QWEN38_* set · <a href="#/dev">see the Dev tab</a></dd></div>
+            <div><dt>flags</dt><dd><span class="num">${flagCount}</span> TANDEM_ENGINE_* set · <a href="#/dev">see the Dev tab</a></dd></div>
           </dl>`,
           { cls: d.engine.status === 'draining' ? 'is-warn' : '', id: 'card-engine' },
         )}

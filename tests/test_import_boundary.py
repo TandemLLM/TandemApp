@@ -472,7 +472,7 @@ for line in bad + [f"started {w}" for w in started] + [f"loaded {k}" for k in lo
 
 
 def import_alone(app: str = APP) -> tuple[int, list[str]]:
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH" and not k.startswith("QWEN38_")}
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH" and not k.startswith(("TANDEM_ENGINE_", "QWEN38_"))}
     with tempfile.TemporaryDirectory(prefix="tandemapp-imports-") as cwd:
         p = subprocess.run([sys.executable, "-I", "-B", "-c", CHILD, app], capture_output=True,
                            text=True, timeout=600, env=env, cwd=cwd)

@@ -179,7 +179,7 @@ def render_default(node, ctx: dict) -> str:
             name = first.value if isinstance(first, ast.Constant) else render_default(first, ctx)
             if fn in ("_S.get", "SETTINGS.get"):
                 d = ctx.get("knobs", {}).get(name, (None,))[0]
-                return f"{d if d not in (None, '') else 'none'} (QWEN38_{name})"
+                return f"{d if d not in (None, '') else 'none'} (TANDEM_ENGINE_{name})"
             if len(node.args) > 1:
                 return f"{render_default(node.args[1], ctx)} ({name})"
             return f"none ({name})"
@@ -360,7 +360,7 @@ TANDEM_DIRS = ("proxy", "plugins", "tandemapp", "ops", "packaging")
 
 
 def gen_ext_knobs(root: str) -> str:
-    """The QWEN38_* knobs the conductor reads inside an engine: the names and defaults of the engine
+    """The TANDEM_ENGINE_* knobs the conductor reads inside an engine: the names and defaults of the engine
     contract's engine-ext-v1/knobs.json (tandemapp/knobs.py DEFAULTS is held equal to it by the
     tests), and the module of tandemapp/ that reads each one (not the kit the model copies)."""
     with open(os.path.join(root, "contracts", "engine-ext-v1", "knobs.json"), encoding="utf-8") as fh:
@@ -382,8 +382,8 @@ def gen_ext_knobs(root: str) -> str:
     for name in names:
         d = defaults.get(name, "")
         d = "none" if d in (None, "") else str(d)
-        rows.append([code("QWEN38_" + name), code(d), code(", ".join(sorted(readers.get(name, []))[:2]))])
-    return table("The QWEN38_* knobs the conductor reads inside an engine (engine-ext-v1 knobs.json)",
+        rows.append([code("TANDEM_ENGINE_" + name), code(d), code(", ".join(sorted(readers.get(name, []))[:2]))])
+    return table("The TANDEM_ENGINE_* knobs the conductor reads inside an engine (legacy QWEN38_* accepted as fallback; engine-ext-v1 knobs.json)",
                  ["Variable", "Code default", "Read in"], rows)
 
 
@@ -453,6 +453,8 @@ def gen_tandem_vars(root: str) -> str:
         rows.append([code(name), code(ex.strip('"')), esc(clean(desc, 200).lstrip(": "))])
     for name in sorted(found):
         if name in seen or "<" in name or LEGACY.match(name):
+            continue
+        if name.startswith("TANDEM_ENGINE_") and name not in ("TANDEM_ENGINE_INSTALL_SH", "TANDEM_ENGINE_REF"):
             continue
         files = sorted(found[name])
         rows.append([code(name), "", "read in " + code(", ".join(files[:2]))])

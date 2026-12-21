@@ -1,6 +1,6 @@
 # Reference: variables and knobs
 
-The proxy, the collector and the plugins read `TANDEM_*` variables. TandemApp's code reads some of the engine's `QSE_*` variables too, where it starts chatd, runs TandemNode or reads the engine's files. Inside an engine the conductor reads the `QWEN38_*` knobs the engine contract names (`contracts/engine-ext-v1/knobs.json`), with the defaults of `tandemapp/knobs.py`. `tools/gen_reference.py` builds every table here from the code. The old sign-in's variables, which the first start imports once, are in [auth.md](../auth.md#moving-from-the-old-sign-in).
+The proxy, the collector and the plugins read `TANDEM_*` variables. TandemApp's code reads some of the engine's `QSE_*` variables too, where it starts chatd, runs TandemNode or reads the engine's files. Inside an engine the conductor reads the `TANDEM_ENGINE_*` knobs the engine contract names (`contracts/engine-ext-v1/knobs.json`, with legacy `QWEN38_*` accepted as fallback), with the defaults of `tandemapp/knobs.py`. `tools/gen_reference.py` builds every table here from the code. The old sign-in's variables, which the first start imports once, are in [auth.md](../auth.md#moving-from-the-old-sign-in).
 
 <!-- generated: tandem-vars by tools/gen_reference.py; do not edit by hand -->
 
@@ -174,28 +174,28 @@ The proxy, the collector and the plugins read `TANDEM_*` variables. TandemApp's 
 
 <!-- generated: ext-knobs by tools/gen_reference.py; do not edit by hand -->
 
-### The QWEN38_* knobs the conductor reads inside an engine (engine-ext-v1 knobs.json)
+### The TANDEM_ENGINE_* knobs the conductor reads inside an engine (legacy QWEN38_* accepted as fallback; engine-ext-v1 knobs.json)
 
 | Variable | Code default | Read in |
 |-|-|-|
-| `QWEN38_CLIENT_CWD` | `note` | `tandemapp/conductor/router.py` |
-| `QWEN38_CONDUCTOR_FIT` | `model` | `tandemapp/conductor/modelfit.py` |
-| `QWEN38_FAIL_OPEN` | `general` | `tandemapp/conductor/router.py` |
-| `QWEN38_LIBRARY_HOLD` | `message` | `tandemapp/conductor/libsearch.py` |
-| `QWEN38_MEMORY_ROUTES` | `auto` | `tandemapp/conductor/memory.py` |
-| `QWEN38_MODEL_NAME` | `none` | `tandemapp/conductor/schema.py` |
-| `QWEN38_NARRATOR_MODEL` | `none` | `tandemapp/conductor/narrator.py` |
-| `QWEN38_NOTES_HEAD` | `off` | `tandemapp/conductor/router.py` |
-| `QWEN38_NOTES_HEAD_ORDER` | `memory` | `tandemapp/conductor/router.py` |
-| `QWEN38_NOTE_ANCHOR` | `on` | `tandemapp/conductor/router.py` |
-| `QWEN38_NOTE_DEDUP` | `parts` | `tandemapp/conductor/router.py` |
-| `QWEN38_PACKAGE_HOLD` | `pick` | `tandemapp/conductor/router.py` |
-| `QWEN38_SESSION_GENERATIONS` | `on` | `tandemapp/conductor/router.py` |
-| `QWEN38_SHADOW_ASK` | `idle` | `tandemapp/conductor/deferred.py` |
-| `QWEN38_SHADOW_ASK_IDLE_S` | `5` | `tandemapp/conductor/deferred.py` |
-| `QWEN38_STATUS_CLIENTS` | `open-webui` | `tandemapp/conductor/states.py` |
-| `QWEN38_TANDEM_SCRATCH` | `none` | `tandemapp/conductor/packages.py` |
-| `QWEN38_TANDEM_URL` | `none` | `tandemapp/conductor/packages.py` |
-| `QWEN38_TOOL_FIT` | `on` | `tandemapp/conductor/router.py` |
+| `TANDEM_ENGINE_CLIENT_CWD` | `note` | `tandemapp/conductor/router.py` |
+| `TANDEM_ENGINE_CONDUCTOR_FIT` | `model` | `tandemapp/conductor/modelfit.py` |
+| `TANDEM_ENGINE_FAIL_OPEN` | `general` | `tandemapp/conductor/router.py` |
+| `TANDEM_ENGINE_LIBRARY_HOLD` | `message` | `tandemapp/conductor/libsearch.py` |
+| `TANDEM_ENGINE_MEMORY_ROUTES` | `auto` | `tandemapp/conductor/memory.py` |
+| `TANDEM_ENGINE_MODEL_NAME` | `none` | `tandemapp/conductor/schema.py` |
+| `TANDEM_ENGINE_NARRATOR_MODEL` | `none` | `tandemapp/conductor/narrator.py` |
+| `TANDEM_ENGINE_NOTES_HEAD` | `off` | `tandemapp/conductor/router.py` |
+| `TANDEM_ENGINE_NOTES_HEAD_ORDER` | `memory` | `tandemapp/conductor/router.py` |
+| `TANDEM_ENGINE_NOTE_ANCHOR` | `on` | `tandemapp/conductor/router.py` |
+| `TANDEM_ENGINE_NOTE_DEDUP` | `parts` | `tandemapp/conductor/router.py` |
+| `TANDEM_ENGINE_PACKAGE_HOLD` | `pick` | `tandemapp/conductor/router.py` |
+| `TANDEM_ENGINE_SESSION_GENERATIONS` | `on` | `tandemapp/conductor/router.py` |
+| `TANDEM_ENGINE_SHADOW_ASK` | `idle` | `tandemapp/conductor/deferred.py` |
+| `TANDEM_ENGINE_SHADOW_ASK_IDLE_S` | `5` | `tandemapp/conductor/deferred.py` |
+| `TANDEM_ENGINE_STATUS_CLIENTS` | `open-webui` | `tandemapp/conductor/states.py` |
+| `TANDEM_ENGINE_TANDEM_SCRATCH` | `none` | `tandemapp/conductor/packages.py` |
+| `TANDEM_ENGINE_TANDEM_URL` | `none` | `tandemapp/conductor/packages.py` |
+| `TANDEM_ENGINE_TOOL_FIT` | `on` | `tandemapp/conductor/router.py` |
 
 <!-- /generated -->

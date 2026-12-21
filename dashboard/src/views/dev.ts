@@ -665,7 +665,8 @@ export class QseDev extends LightElement {
         groups[g].rows.push([k, typeof v === 'string' ? v : JSON.stringify(v)]);
       }
       for (const [k, v] of Object.entries(sys.flags.env)) {
-        const g = /^QWEN38_(TREE|DEEP|DRAFT|VERIFY|DF2|LEN)/.test(k) ? 2 : k.startsWith('QWEN38_') ? 3 : 4;
+        const isNonKnob = k === 'TANDEM_ENGINE_INSTALL_SH' || k === 'TANDEM_ENGINE_REF';
+        const g = isNonKnob ? 4 : /^(?:TANDEM_ENGINE|QWEN38)_(TREE|DEEP|DRAFT|VERIFY|DF2|LEN)/.test(k) ? 2 : (k.startsWith('TANDEM_ENGINE_') || k.startsWith('QWEN38_')) ? 3 : 4;
         groups[g].rows.push([k, v]);
       }
       const filtered = groups.map((g) => ({ ...g, rows: g.rows.filter(([k, v]) => !q || k.toLowerCase().includes(q) || v.toLowerCase().includes(q)) })).filter((g) => g.rows.length);

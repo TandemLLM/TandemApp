@@ -225,7 +225,7 @@ class Conductor:
                     why = ("no endpoint" if r.get("contract") != "rerank"
                            else "no client for this contract yet")
                     if r.get("endpoint") == "self" and r.get("contract") == "jev":
-                        why = "this engine serves no decision model (QWEN38_DECIDER_MODELS is empty)"
+                        why = "this engine serves no decision model (TANDEM_ENGINE_DECIDER_MODELS is empty)"
                     out[name] = {"up": False, "mode": r.get("mode"), "ms": None, "error": why}
                     return
                 h = c.health()
@@ -245,7 +245,7 @@ class Conductor:
         n = self.state.get("narrator")
         if n is None:
             return {"up": False, "mode": r.get("mode"), "ms": None,
-                    "error": "this engine serves no narrator (QWEN38_NARRATOR_MODEL is empty)"}
+                    "error": "this engine serves no narrator (TANDEM_ENGINE_NARRATOR_MODEL is empty)"}
         st = n.slot.status()
         out = {"up": st["state"] != "failed", "mode": r.get("mode"), "ms": st["ms_p50"],
                "detail": f"{st['name']}: {st['state']}"}

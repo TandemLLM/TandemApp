@@ -396,7 +396,7 @@ export class QseBackends extends LightElement {
         : html`<b>one request at a time</b>`;
     const dec = e.roles?.deciders?.length ? e.roles.deciders.join(', ') : 'none loaded';
     const nar = e.roles?.narrator ? `${e.roles.narrator.model ?? '?'} (${e.roles.narrator.state})` : 'off';
-    return html`<p class="panel-foot" data-engine-own data-parallel=${p.n}>${e.model} (this engine): ${par}; decision models: ${dec}; narrator: ${nar}. Set in ops/serve.env (<code>QSE_PARALLEL</code>, <code>QWEN38_DECIDER_MODELS</code>, <code>QWEN38_NARRATOR_MODEL</code>). The backends below get no in-flight limit from us unless you set one.</p>`;
+    return html`<p class="panel-foot" data-engine-own data-parallel=${p.n}>${e.model} (this engine): ${par}; decision models: ${dec}; narrator: ${nar}. Set in ops/serve.env (<code>QSE_PARALLEL</code>, <code>TANDEM_ENGINE_DECIDER_MODELS</code>, <code>TANDEM_ENGINE_NARRATOR_MODEL</code>). The backends below get no in-flight limit from us unless you set one.</p>`;
   }
 
   // ---- setup ----------------------------------------------------------------------------

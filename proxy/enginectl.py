@@ -183,7 +183,7 @@ ERRORS: dict = {
                                  "key_unknown", "key_ambiguous", "hash_mismatch", "too_large",
                                  "not_a_wheel", "no_extension", "not_an_install", "not_installed",
                                  "ext_in_use", "bad_archive", "target_unsupported", "local_changes",
-                                 "fetch_failed", "unknown_ref", "not_planned")},
+                                 "fetch_failed", "unknown_ref", "not_planned", "token_drop_failed")},
     "busy": EXIT_BUSY,
     "internal": EXIT_INTERNAL,
     **{c: EXIT_NOT_OK for c in ("install_failed", "remove_failed")},

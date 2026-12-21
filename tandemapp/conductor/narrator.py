@@ -76,7 +76,7 @@ TRY_MAX_BUDGET_MS = 10_000
 TRY_MAX_TOKENS = 64
 TRY_MAX_EVENTS = 64
 SENTINEL = "\u2060"
-OFF_WHY = ("this engine serves no narrator: QWEN38_NARRATOR_MODEL is empty (set it in "
+OFF_WHY = ("this engine serves no narrator: TANDEM_ENGINE_NARRATOR_MODEL is empty (set it in "
            "ops/serve.env, e.g. qwen3.5-0.8b, and restart)")
 
 # The prompt (2026-10-02, read on the box CPU against 12 sample events): without examples and with

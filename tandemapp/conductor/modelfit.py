@@ -79,7 +79,7 @@ def resolve(adapter_fit: dict | None, setting: str | None = None) -> tuple[dict,
             k, sep, v = item.partition("=")
             k = k.strip()
             if not sep or k not in DEFAULTS:
-                raise ValueError(f"QWEN38_CONDUCTOR_FIT: {item!r} is not key=value of "
+                raise ValueError(f"TANDEM_ENGINE_CONDUCTOR_FIT: {item!r} is not key=value of "
                                  f"{', '.join(DEFAULTS)}")
             fit[k] = _value(k, v.strip())
         source = f"{source}+{setting}"
