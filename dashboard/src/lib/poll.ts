@@ -48,6 +48,7 @@ export function poll(fn: PollFn, intervalMs: number): Poller {
     },
     stop() {
       running = false;
+      gen += 1; // an in-flight fn must see itself as stale after stop
       if (timer) clearTimeout(timer);
       timer = null;
       document.removeEventListener('visibilitychange', onVis);

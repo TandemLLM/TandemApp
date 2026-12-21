@@ -76,13 +76,21 @@ export class QseOcrCompose extends LightElement {
   @state() private sevFilter: string = 'all';
 
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private mount = 0;
+  private mounted = false;
+  private composeSeq = 0;
 
   connectedCallback(): void {
     super.connectedCallback();
+    this.mounted = true;
+    this.mount += 1;
     void this.loadProfiles();
   }
 
   disconnectedCallback(): void {
+    this.mounted = false;
+    this.mount += 1;
+    this.composeSeq += 1;
     super.disconnectedCallback();
     this.stopPoll();
     if (this.fileUrl) {
@@ -92,8 +100,10 @@ export class QseOcrCompose extends LightElement {
   }
 
   private async loadProfiles(): Promise<void> {
+    const mount = this.mount;
     try {
       const p = await ocrApi.profiles();
+      if (mount !== this.mount || !this.mounted) return;
       this.profiles = p;
       if (p.composer?.model) this.composerModel = p.composer.model;
     } catch {
@@ -153,12 +163,15 @@ export class QseOcrCompose extends LightElement {
 
   private async startCompose(e: Event, overridePages?: string): Promise<void> {
     e.preventDefault();
+    if (!this.mounted) return;
     if (!this.file) return;
     const mods = this.selectedModels();
     if (!mods.length) {
       this.err = 'Select at least one OCR model.';
       return;
     }
+    const mount = this.mount;
+    const seq = ++this.composeSeq;
     this.stopPoll();
     this.err = null;
     this.result = null;
@@ -194,20 +207,26 @@ export class QseOcrCompose extends LightElement {
         existing_markdown: this.existingMd,
         merge_strategy: this.mergeStrategy,
       });
+      if (mount !== this.mount || seq !== this.composeSeq || !this.mounted) return;
+      this.stopPoll();
       this.job = job;
-      this.pollTimer = setInterval(() => void this.pollJob(job.id), 1500);
+      this.pollTimer = setInterval(() => void this.pollJob(job.id, mount, seq), 1500);
     } catch (ex) {
+      if (mount !== this.mount || seq !== this.composeSeq || !this.mounted) return;
       this.err = describeError(ex).message;
     }
   }
 
-  private async pollJob(jobId: string): Promise<void> {
+  private async pollJob(jobId: string, mount = this.mount, seq = this.composeSeq): Promise<void> {
+    const current = () => mount === this.mount && seq === this.composeSeq && this.mounted && this.job?.id === jobId;
     try {
       const st = await ocrApi.composeStatus(jobId);
+      if (!current()) return;
       this.job = st;
       if (st.stage === 'COMPLETED' || st.stage === 'COMPLETED_WITH_WARNINGS') {
         this.stopPoll();
         const res = await ocrApi.composeResult(jobId);
+        if (!current()) return;
         this.result = res;
         this.editedMd = res.markdown;
         this.selectedPageIdx = res.document.processed_pages[0] ?? 0;
@@ -217,6 +236,7 @@ export class QseOcrCompose extends LightElement {
         this.err = st.error?.message || `Job ${st.status}`;
       }
     } catch (ex) {
+      if (!current()) return;
       this.stopPoll();
       this.err = describeError(ex).message;
     }

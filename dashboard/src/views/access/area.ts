@@ -14,6 +14,7 @@ import { auth, type AuthApi, type Role } from '../../api/auth';
 import { pageOf, type TokenForm } from '../../lib/access';
 import { AccessFlow } from '../../lib/access-flow';
 import { setCsrf } from '../../lib/csrf';
+import { clearAccountDrafts } from '../../lib/account-drafts';
 import { setParams } from '../../lib/router';
 import { LightElement } from '../../ui/base';
 import { accessView, dialogView, type On } from './view';
@@ -97,6 +98,7 @@ export class QseAccess extends LightElement {
     signOut: () =>
       void this.flow?.signOut().then(() => {
         setCsrf(null);
+        clearAccountDrafts();
         again();
       }),
     filter: (id) => setParams({ [this.flow?.page === 'tokens' ? 'owner' : 'user']: id }),

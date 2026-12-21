@@ -59,6 +59,7 @@ import { nodeColour, isHollow } from './ui/node-chip';
 import './ui/scope-bar';
 import { S } from './setup/strings';
 import { setCsrf } from './lib/csrf';
+import { clearAccountDrafts } from './lib/account-drafts';
 
 /** the Chat tab is in beta in 0.8.0 (docs/chat.md "known limitations"): a small pill beside it */
 const BETA = html`<span class="beta-pill" title="The Chat tab is in beta">Beta</span>`;
@@ -135,6 +136,7 @@ export class QseApp extends LightElement {
   private accounts = false;
   @state() private auth: 'signin' | 'setup' | 'password' | null = null;
   @state() private authWho = '';
+  private authAccount: string | null = null;
   @state() private authLocal = false;
   @state() private route: Route = (fixHash(), parseHash());
   @state() private theme: Theme = currentTheme();
@@ -607,6 +609,11 @@ export class QseApp extends LightElement {
   private async checkAuth(): Promise<void> {
     const m = await loadAuth();
     const s = await m.readSession();
+    if (s) {
+      const account = s.authenticated ? s.account?.username ?? s.principal?.name ?? '' : null;
+      if (!s.authenticated || (this.authAccount !== null && account !== this.authAccount)) clearAccountDrafts();
+      this.authAccount = account;
+    }
     setCsrf(s?.csrf);
     this.authLocal = !!s?.local_mode;
     this.authWho = s?.account?.username ?? s?.principal?.name ?? '';

@@ -219,7 +219,7 @@ export class QseChat extends LightElement {
         this.paneEls.delete(id);
         continue;
       }
-      Object.assign(p.el, { pane: { ...pane, inline: this.inline.get(pane.id) ?? null }, backend: this.backend, convId: c?.id ?? null, conv: c, sheet });
+      Object.assign(p.el, { pane: { ...pane, inline: this.inlineFor(pane) }, backend: this.backend, convId: c?.id ?? null, conv: c, sheet });
     }
     const shown = JSON.stringify([c?.id, this.section, c?.ui.active, panes.map((p) => [p.id, p.kind, p.title])]);
     if (shown !== this.shownPanes) {
@@ -253,7 +253,7 @@ export class QseChat extends LightElement {
         this.paneEls.set(pid, p);
       }
       const pane = this.openPanes.find((x) => x.id === pid);
-      Object.assign(p.el, { pane: pane ? { ...pane, inline: this.inline.get(pid) ?? null } : null, backend: this.backend, convId: this.conv?.id ?? null, conv: this.conv, sheet });
+      Object.assign(p.el, { pane: pane ? { ...pane, inline: this.inlineFor(pane) } : null, backend: this.backend, convId: this.conv?.id ?? null, conv: this.conv, sheet });
       return p.host;
     },
     dock: () => (lsGet(LS.dock) === 'right' ? 'right' : 'bottom'),
@@ -339,8 +339,12 @@ export class QseChat extends LightElement {
   }
 
   private async loadCaps(run: number): Promise<void> {
+    const backend = this.backend!;
+    const live = () => this.boots.live(run);
     try {
-      this.caps = await this.backend!.capabilities();
+      const caps = await backend.capabilities();
+      if (!live()) return;
+      this.caps = caps;
       this.needSignIn = !!this.caps.session && this.caps.session.password_set && !this.caps.session.signed_in;
     } catch (e) {
       if (!this.boots.live(run)) return;   // left mid-call: no reprobe, no toast
@@ -354,11 +358,19 @@ export class QseChat extends LightElement {
   private async afterSignIn(run: number): Promise<void> {
     if (!this.boots.live(run)) return;
     const b = this.backend!;
-    void b.tools().then((t) => (this.tools = t)).catch(() => undefined);
-    void b.packages().then((p) => (this.packages = p)).catch(() => undefined);
-    void b.mcpServers().then((l) => (this.resources = l.flatMap((m) => (m.resources ?? []).map((r) => ({ server: m.id, serverName: m.name, uri: r.uri, name: r.name }))))).catch(() => undefined);
-    void b.prompts().then((p) => (this.prompts = p)).catch(() => undefined);
-    this.listPoll = poll(() => this.loadList(), 10_000);
+    void b.tools().then((t) => {
+      if (this.boots.live(run)) this.tools = t;
+    }).catch(() => undefined);
+    void b.packages().then((p) => {
+      if (this.boots.live(run)) this.packages = p;
+    }).catch(() => undefined);
+    void b.mcpServers().then((l) => {
+      if (this.boots.live(run)) this.resources = l.flatMap((m) => (m.resources ?? []).map((r) => ({ server: m.id, serverName: m.name, uri: r.uri, name: r.name })));
+    }).catch(() => undefined);
+    void b.prompts().then((p) => {
+      if (this.boots.live(run)) this.prompts = p;
+    }).catch(() => undefined);
+    this.listPoll = poll(() => this.loadList(run), 10_000);
     this.listPoll.start();
     this.globalSub?.close();
     this.globalSub = b.subscribeGlobal((ev) => void this.onGlobal(ev));
@@ -374,17 +386,21 @@ export class QseChat extends LightElement {
    *  message, so a reload sends nothing again. */
   private async sendFirst(text: string): Promise<void> {
     if (this.section) return;
+    this.useInlineConv(null);
     this.detach();
     this.conv = null;
     await this.send(text, []);
   }
 
-  private async loadList(): Promise<void> {
+  private async loadList(run = this.boots.current()): Promise<void> {
+    const backend = this.backend!;
     try {
-      const r = await this.backend!.listConversations();
+      const r = await backend.listConversations();
+      if (!this.boots.live(run)) return;
       this.list = r.conversations;
       this.folders = r.folders;
     } catch (e) {
+      if (!this.boots.live(run)) return;
       if (isChatDown(e)) this.onLost();
       else if (!this.lost) this.say('warn', `Could not load the chats: ${(e as Error).message}`);
     }
@@ -436,6 +452,7 @@ export class QseChat extends LightElement {
     if (this.section) return;
     const id = this.path[0] ?? lsGet(LS.last) ?? null;
     if (!id) {
+      this.useInlineConv(null);
       this.detach();
       this.conv = null;
       return;
@@ -454,6 +471,7 @@ export class QseChat extends LightElement {
       const c = await this.backend!.getConversation(id);
       if (!this.boots.live(run) || this.wantId !== id) return;   // left mid-load: no navigate, no stream
       this.conv = c;
+      this.useInlineConv(c.id);
       this.agentsNote = null;
       lsSet(LS.last, id);
       if (this.path[0] !== id && !this.section) navigate('chat' as never, this.params);
@@ -598,6 +616,7 @@ export class QseChat extends LightElement {
   private async newChat(settings?: Partial<ChatSettings>): Promise<Conversation | undefined> {
     const c = await this.guard(() => this.backend!.createConversation(settings), 'New chat');
     if (!c) return undefined;
+    this.useInlineConv(c.id);
     this.list = [{ ...c }, ...this.list];
     this.conv = c;
     this.detach();
@@ -652,6 +671,7 @@ export class QseChat extends LightElement {
     if (!ok) return;
     this.list = this.list.filter((x) => x.id !== id);
     if (this.conv?.id === id) {
+      this.useInlineConv(null);
       this.detach();
       this.conv = null;
       lsSet(LS.last, null);
@@ -779,18 +799,33 @@ export class QseChat extends LightElement {
   }
 
   private async openPane(pane: PaneRef, inline?: { content: string; lang: string } | null): Promise<void> {
-    if (!this.conv) return;
-    const ui = this.conv.ui;
+    const c = this.conv;
+    if (!c) return;
+    this.useInlineConv(c.id);
+    const ui = c.ui;
     const key = `${pane.kind}:${pane.ref}`;
     const existing = ui.panes.find((p) => p.id === key || (p.kind === pane.kind && p.ref === pane.ref));
-    if (inline) this.inline.set(key, inline);
     const id = existing?.id ?? key;
+    if (inline) this.inline.set(`${c.id}:${id}`, inline);
     const panes = existing ? ui.panes : [...ui.panes, { ...pane, id }];
     await this.saveUi({ ...ui, panes, active: id });
     showInTray(null);
     if (currentPage().device === 'phone') setTray(true);
   }
   private inline = new Map<string, { content: string; lang: string }>();
+  private inlineConv: string | null = null;
+
+  private useInlineConv(id: string | null): void {
+    if (this.inlineConv === id) return;
+    this.inline.clear();
+    this.inlineConv = id;
+  }
+
+  private inlineFor(pane: OpenPane): { content: string; lang: string } | null {
+    const c = this.conv;
+    this.useInlineConv(c?.id ?? null);
+    return c ? this.inline.get(`${c.id}:${pane.id}`) ?? null : null;
+  }
 
   private async closePane(id: string): Promise<void> {
     if (!this.conv) return;

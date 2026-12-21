@@ -14,6 +14,7 @@
 import { html, nothing, type TemplateResult } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { setCsrf } from '../lib/csrf';
+import { clearAccountDrafts } from '../lib/account-drafts';
 import { LightElement } from '../ui/base';
 import '../styles/auth.css';
 import { T, errorOf, send, type AuthNeed } from './logic';
@@ -60,6 +61,7 @@ export class QseAuth extends LightElement {
   private async signOut(): Promise<void> {
     await send('DELETE', '/v1/auth/session');
     setCsrf(null);
+    clearAccountDrafts();
     location.hash = '#/overview';
     window.dispatchEvent(new CustomEvent('qse-signed-in'));
   }

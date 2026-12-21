@@ -111,6 +111,7 @@ export class HooksFlow {
   one: OneHook | null = null;
   trace: TraceState = { request: '', loading: false, refused: null, recent: null, trace: null, replay: false };
   private journals: Record<string, HookCall[]> = {};
+  private traceSeq = 0;
 
   constructor(
     private api: HooksApi,
@@ -518,24 +519,30 @@ export class HooksFlow {
   // ---- a request's trace ----------------------------------------------------------------------------
   /** Every hook's journal, read again: the requests they still hold, and the one that is open. */
   async readTrace(request?: string): Promise<void> {
+    const my = ++this.traceSeq;
     const t = this.trace;
     if (request !== undefined && request !== t.request) Object.assign(t, { request, trace: null, replay: false });
+    const wanted = t.request;
+    const current = () => my === this.traceSeq && wanted === t.request;
     t.loading = true;
     this.changed();
     try {
       // the hooks as they are now: their names, what each sees, and the order they run in
       await this.load();
+      if (!current()) return;
       if (this.refused) throw this.refused;
       const hooks = this.list ?? [];
-      const [got, one] = await Promise.all([Promise.all(hooks.map((h) => this.api.calls(h.id, 500))), t.request ? this.api.trace(t.request) : Promise.resolve(null)]);
+      const [got, one] = await Promise.all([Promise.all(hooks.map((h) => this.api.calls(h.id, 500))), wanted ? this.api.trace(wanted) : Promise.resolve(null)]);
+      if (!current()) return;
       this.journals = Object.fromEntries(got.map((r) => [r.hook, r.calls]));
       t.recent = recentRequests(this.journals);
       // the open request from the controller's own trace, which also holds the calls of a hook gone since
       const mine: Record<string, HookCall[]> = {};
       for (const c of one?.calls ?? []) (mine[c.hook] ??= []).push(c);
-      t.trace = t.request ? traceOf(t.request, mine, hooks, this.table!) : null;
+      t.trace = wanted ? traceOf(wanted, mine, hooks, this.table!) : null;
       t.refused = null;
     } catch (e) {
+      if (!current()) return;
       t.refused = asHookError(e);
     }
     t.loading = false;

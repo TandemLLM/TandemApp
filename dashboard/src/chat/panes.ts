@@ -410,15 +410,6 @@ export class QseChatPane extends LightElement {
           ${(['fit', 'phone', 'desktop'] as const).map((k) => html`<button type="button" class="seg-btn ${this.previewWidth === k ? 'is-on' : ''}" role="radio" aria-checked=${this.previewWidth === k} @click=${() => (this.previewWidth = k)}>${k === 'fit' ? 'fit' : k === 'phone' ? '390' : '1200'}</button>`)}
         </div>
         ${reload}
-        <button type="button" class="btn btn-ghost btn-sm" title="Open in a new tab" aria-label="Open in a new tab" @click=${() => {
-          if (url) {
-            window.open(url, '_blank', 'noopener');
-            return;
-          }
-          const blob = URL.createObjectURL(new Blob([doc], { type: 'text/html' }));
-          window.open(blob, '_blank', 'noopener');
-          setTimeout(() => URL.revokeObjectURL(blob), 10_000);
-        }}>${icon('external')}</button>
       </div>
       ${a.note ? html`<div class="ch-pane-bar ch-preview-note"><span class="muted small">${a.note}</span></div>` : nothing}
       <div class="ch-preview-frame ${size ? 'is-sized' : ''}">${keyed(`${this.reloads}:${url ?? ''}`, url

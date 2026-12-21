@@ -55,6 +55,15 @@ export function viewPath(view: View): string {
   return b ? b.join('/') : view;
 }
 
+/** Decode one route segment without letting a malformed hash break the shell. */
+function decodeSegment(x: string): string {
+  try {
+    return decodeURIComponent(x);
+  } catch {
+    return x;
+  }
+}
+
 /** The route of a hash; an old hash reads as the one it is rewritten to. */
 export function parseHash(hash = location.hash): Route {
   const h = (redirectHash(hash) ?? hash).replace(/^#\/?/, '');
@@ -71,7 +80,7 @@ export function parseHash(hash = location.hash): Route {
       path = rest.slice(1);
     }
   }
-  return { view, params: new URLSearchParams(query), path: path.filter(Boolean).map((x) => decodeURIComponent(x)) };
+  return { view, params: new URLSearchParams(query), path: path.filter(Boolean).map(decodeSegment) };
 }
 
 /** The hash a bookmark from before TandemApp now has, or null when it is current: #/system ->

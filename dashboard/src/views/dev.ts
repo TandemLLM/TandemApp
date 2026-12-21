@@ -161,6 +161,10 @@ export class QseDev extends LightElement {
       for (const x of r.lines) {
         const key = `${x.t}|${x.node}|${x.source}|${x.msg}`;
         if (this.fleetSeen.has(key)) continue;
+        if (this.fleetSeen.size >= MAX_LINES) {
+          const oldest = this.fleetSeen.values().next().value;
+          if (oldest !== undefined) this.fleetSeen.delete(oldest);
+        }
         this.fleetSeen.add(key);
         this.maxSeq += 1;
         this.push({ seq: this.maxSeq, ts: new Date(x.t * 1000).toISOString(), level: FROM_FLEET[x.level], source: x.source, msg: x.msg, request_id: null, node: x.node });
@@ -413,6 +417,7 @@ export class QseDev extends LightElement {
 
   // ---- requests -----------------------------------------------------------------------------
   private reqSeq = 0;
+  private moreSeq = 0;
 
   private async loadRequests(): Promise<void> {
     // reachable both from the poll and from the 'show internal' toggle calling loadRequests()
@@ -443,15 +448,23 @@ export class QseDev extends LightElement {
 
   private async loadMore(): Promise<void> {
     if (this.requests.state !== 'ready' || this.nextBefore == null) return;
+    const my = ++this.moreSeq;
+    const requestGen = this.reqSeq;
+    const source = this.source;
+    const from = this.ledgerQuery();
+    const fromKey = JSON.stringify(from);
+    const before = this.nextBefore;
+    const internal = this.showInternal;
     this.loadingMore = true;
     try {
-      const r = await api.requests({ limit: 25, before: this.nextBefore, internal: this.showInternal, ...this.ledgerQuery() });
+      const r = await api.requests({ limit: 25, before, internal, ...from });
+      if (my !== this.moreSeq || requestGen !== this.reqSeq || source !== this.source || fromKey !== JSON.stringify(this.ledgerQuery()) || this.requests.state !== 'ready') return;
       this.requests = { state: 'ready', data: [...this.requests.data, ...r.requests] };
       this.nextBefore = r.next_before;
     } catch {
       /* the next poll shows the error state */
     } finally {
-      this.loadingMore = false;
+      if (my === this.moreSeq) this.loadingMore = false;
     }
   }
 
