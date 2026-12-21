@@ -17,6 +17,8 @@ import type { FleetDeployment, Placement, PlacementNode, SetupConfirm, WeightsCo
 import { basisWord, capabilityWords, copyWords, countWords, depActions, depCounts, linkWords, managedWords, MEMBER_WORD, membersFor, memberTone, newDeployment, phaseWords, pickType, placeBar, scoped, setSimpleMode, shortId, simpleMode, sizeWords, SPLIT_MOVE, SPLIT_NO_PLAN, stageBar, tileFigures, weightsCell } from '../src/lib/models.ts';
 import { ApiError } from '../src/api/client.ts';
 import { isCancelled, isMissingSetupError, setConfirmer, setSetupNode, setupApi, setupBase } from '../src/setup/api.ts';
+import { fleetNow, resetFleet } from '../src/lib/fleet-state.ts';
+import { pickSetupSpark, QseSetup } from '../src/setup/view.ts';
 
 const FDIR = join(__dirname, '..', '..', 'contracts', 'fleet-v1');
 // allowUnionTypes: one fleet schema says a field as a string or a list (engine-connect-key-body `from`)
@@ -426,5 +428,218 @@ describe('the Setup Guide of another Spark (setup/api.ts)', () => {
     expect(isMissingSetupError(new ApiError('/v1/setup/models', 403, 'denied', 'forbidden',
       { error: { code: 'permission_denied' } }))).toBe(false);
     expect(isMissingSetupError(new Error('offline'))).toBe(false);
+  });
+});
+
+describe('cold-load Setup Guide fleet redirect (setup/view.ts)', () => {
+  const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const unmapped = () => reply(403, { error: { code: 'unmapped_route', message: 'unmapped_route' } });
+  const spark = (id: string, status: 'up' | 'off', state: 'local' | 'paired' = 'paired') => ({
+    id,
+    alias: id.toUpperCase(),
+    class: 'spark' as const,
+    status,
+    pairing: { state },
+  });
+  const backend = (id: string) => ({ id, alias: id, class: 'backend' as const, status: 'up' as const, pairing: { state: 'paired' as const } });
+
+  afterEach(() => {
+    resetFleet();
+    setSetupNode(null);
+    setConfirmer(null);
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  type SetupViewHarness = {
+    path: string[];
+    node: string | null;
+    fleet: unknown;
+    list: { state: string; endpoint?: string; message?: string };
+    model: { state: string; endpoint?: string; message?: string } | null;
+    wiz: unknown;
+    storageProblem: unknown;
+    offFleet: (() => void) | null;
+    devPoll: { stop: () => void } | null;
+    estTimer: null;
+    planTimer: null;
+    estCtrl: null;
+    planCtrl: null;
+    commCtrl: null;
+    loadingModel: string | null;
+    listSeq: number;
+    listFlight: Promise<void> | null;
+    modelSeq: number;
+    awaitingFleetRedirect: boolean;
+    missingSetupFallback: { endpoint: string; message: string } | null;
+    redirected: boolean;
+    onReset: () => void;
+    onUnauthorized: () => void;
+    onSignedIn: () => void;
+    connectedCallback: () => void;
+    disconnectedCallback: () => void;
+    loadList: () => Promise<void>;
+    loadModel: (id: string) => Promise<void>;
+  };
+
+  function setupHarness(hash: string, path: string[]) {
+    resetFleet();
+    const replace = vi.fn();
+    vi.stubGlobal('location', { hash, replace });
+    vi.stubGlobal('window', {
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() { return true; },
+    });
+    vi.stubGlobal('document', {
+      visibilityState: 'visible',
+      addEventListener() {},
+      removeEventListener() {},
+    });
+    const el = Object.create(QseSetup.prototype) as SetupViewHarness;
+    for (const [k, v] of Object.entries({
+      path,
+      node: null,
+      fleet: null,
+      list: { state: 'loading' },
+      model: null,
+      wiz: { step: 'models', model: null, selection: null, visited: ['models'], chat: [], job: null, job_model: null, notice: null },
+      storageProblem: null,
+      offFleet: null,
+      devPoll: null,
+      estTimer: null,
+      planTimer: null,
+      estCtrl: null,
+      planCtrl: null,
+      commCtrl: null,
+      loadingModel: null,
+      listSeq: 0,
+      listFlight: null,
+      modelSeq: 0,
+      awaitingFleetRedirect: false,
+      missingSetupFallback: null,
+      redirected: false,
+      onReset: () => {},
+      onUnauthorized: () => {},
+      onSignedIn: () => {},
+    })) Object.defineProperty(el, k, { value: v, writable: true });
+    return { el, replace };
+  }
+
+  it('prefers an online local Spark, then the first online Spark, ignoring backends and offline Sparks', () => {
+    expect(pickSetupSpark(null)).toBeNull();
+    expect(pickSetupSpark({ nodes: [backend('b1'), spark('r1', 'up', 'paired'), spark('desk', 'up', 'local')], deployments: [], alerts: [], tps: {}, gateway: true } as never)?.id).toBe('desk');
+    expect(pickSetupSpark({ nodes: [backend('b1'), spark('desk', 'off', 'local'), spark('r1', 'up', 'paired')], deployments: [], alerts: [], tps: {}, gateway: true } as never)?.id).toBe('r1');
+    expect(pickSetupSpark({ nodes: [backend('b1'), spark('desk', 'off', 'local'), spark('r1', 'off', 'paired')], deployments: [], alerts: [], tps: {}, gateway: true } as never)).toBeNull();
+  });
+
+  it('keeps a deep link pending while fleetNow() is null and redirects on the first FleetState', async () => {
+    let releaseFleet!: () => void;
+    const fleetGate = new Promise<void>((r) => { releaseFleet = r; });
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.startsWith('/v1/setup/')) return unmapped();
+      if (url === '/v1/fleet/nodes') {
+        await fleetGate;
+        return reply(200, { nodes: [spark('r1', 'up', 'paired'), spark('desk', 'up', 'local')], backends: [backend('cloud')] });
+      }
+      if (url === '/v1/fleet/deployments') return reply(200, { deployments: [] });
+      if (url === '/v1/fleet/alerts') return reply(200, { alerts: [] });
+      if (url === '/v1/fleet/metrics?source=all&metric=tps&range=5m') return reply(200, { series: [] });
+      return reply(200, {});
+    });
+
+    const { el, replace } = setupHarness('#/models/serve/qwen3.8-27b/weights', ['qwen3.8-27b', 'weights']);
+    expect(fleetNow()).toBeNull();
+    el.connectedCallback();
+    const modelFlight = el.loadModel('qwen3.8-27b');
+    await Promise.all([el.listFlight, modelFlight]);
+
+    // Still waiting for the first FleetState: neither tiles nor deep-link model shows raw unmapped_route.
+    expect(el.list.state).toBe('loading');
+    expect(el.model?.state).toBe('loading');
+    expect(replace).not.toHaveBeenCalled();
+
+    releaseFleet();
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+    expect(replace).toHaveBeenCalledWith('#/models/serve/qwen3.8-27b/weights?node=desk');
+    el.disconnectedCallback();
+    expect(el.offFleet).toBeNull();
+  });
+
+  it('redirects a root bookmark to the first online Spark when no local Spark is online', async () => {
+    let releaseFleet!: () => void;
+    const fleetGate = new Promise<void>((r) => { releaseFleet = r; });
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.startsWith('/v1/setup/')) return unmapped();
+      if (url === '/v1/fleet/nodes') {
+        await fleetGate;
+        return reply(200, { nodes: [spark('desk', 'off', 'local'), spark('r1', 'up', 'paired')], backends: [] });
+      }
+      if (url === '/v1/fleet/deployments') return reply(200, { deployments: [] });
+      if (url === '/v1/fleet/alerts') return reply(200, { alerts: [] });
+      if (url === '/v1/fleet/metrics?source=all&metric=tps&range=5m') return reply(200, { series: [] });
+      return reply(200, {});
+    });
+
+    const { el, replace } = setupHarness('#/models/serve', []);
+    el.connectedCallback();
+    await el.listFlight;
+    expect(el.list.state).toBe('loading');
+    expect(replace).not.toHaveBeenCalled();
+
+    releaseFleet();
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+    expect(replace).toHaveBeenCalledWith('#/models/serve?node=r1');
+    el.disconnectedCallback();
+  });
+
+  it('shows clear no-online-Spark copy instead of raw unmapped_route when FleetState has zero online Sparks', async () => {
+    let releaseFleet!: () => void;
+    const fleetGate = new Promise<void>((r) => { releaseFleet = r; });
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.startsWith('/v1/setup/')) return unmapped();
+      if (url === '/v1/fleet/nodes') {
+        await fleetGate;
+        return reply(200, { nodes: [spark('desk', 'off', 'local'), spark('r1', 'off', 'paired')], backends: [backend('cloud')] });
+      }
+      if (url === '/v1/fleet/deployments') return reply(200, { deployments: [] });
+      if (url === '/v1/fleet/alerts') return reply(200, { alerts: [] });
+      if (url === '/v1/fleet/metrics?source=all&metric=tps&range=5m') return reply(200, { series: [] });
+      return reply(200, {});
+    });
+
+    const { el, replace } = setupHarness('#/models/serve/qwen3.8-27b/weights', ['qwen3.8-27b', 'weights']);
+    el.connectedCallback();
+    const modelFlight = el.loadModel('qwen3.8-27b');
+    await Promise.all([el.listFlight, modelFlight]);
+    expect(el.list.state).toBe('loading');
+    expect(el.model?.state).toBe('loading');
+
+    releaseFleet();
+    await vi.waitFor(() => expect(el.list.state).toBe('error'));
+    expect(replace).not.toHaveBeenCalled();
+    expect(el.list.message).toBe('No Spark is online to provide the Setup Guide.');
+    expect(el.model?.state).toBe('error');
+    expect(el.model?.message).toBe('No Spark is online to provide the Setup Guide.');
+
+    // Subsequent retry while FleetState is already known also shows the clear copy (never unmapped_route).
+    await el.loadList();
+    expect(el.list.state).toBe('error');
+    expect(el.list.message).toBe('No Spark is online to provide the Setup Guide.');
+    el.disconnectedCallback();
+  });
+
+  it('falls back cleanly instead of hanging if the server has no fleet API', async () => {
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.startsWith('/v1/setup/')) return reply(404, { error: { message: 'missing setup' } });
+      if (url.startsWith('/v1/fleet/')) return reply(404, { error: { message: 'no fleet' } });
+      return reply(200, {});
+    });
+
+    const { el, replace } = setupHarness('#/models/serve', []);
+    el.connectedCallback();
+    await vi.waitFor(() => expect(el.list.state).toBe('error'));
+    expect(replace).not.toHaveBeenCalled();
+    el.disconnectedCallback();
   });
 });

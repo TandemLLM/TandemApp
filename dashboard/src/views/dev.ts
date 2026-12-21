@@ -112,6 +112,9 @@ export class QseDev extends LightElement {
     this.stream?.close();
     this.fleetLog?.stop();
     this.reqPoll?.stop();
+    this.reqSeq += 1;
+    this.resetSeq += 1;
+    this.loadingMore = false;
     this.testCtrl?.abort();
     this.offFleet?.();
     super.disconnectedCallback();
@@ -129,6 +132,8 @@ export class QseDev extends LightElement {
   }
   private switchSource(): void {
     this.source = isFleet(this.fleet) ? this.pickedSource() : 'here';
+    this.resetSeq += 1;
+    this.loadingMore = false;
     this.requests = { state: 'loading' };
     this.nextBefore = null;
     this.expanded = null;
@@ -418,13 +423,24 @@ export class QseDev extends LightElement {
   // ---- requests -----------------------------------------------------------------------------
   private reqSeq = 0;
   private moreSeq = 0;
+  private resetSeq = 0;
+
+  private setShowInternal(checked: boolean): void {
+    this.showInternal = checked;
+    this.resetSeq += 1;
+    this.loadingMore = false;
+    this.requests = { state: 'loading' };
+    this.nextBefore = null;
+    void this.loadRequests();
+  }
 
   private async loadRequests(): Promise<void> {
     // reachable both from the poll and from the 'show internal' toggle calling loadRequests()
     // directly: the newest call owns the table, a response whose internal flag was since toggled is discarded.
     const my = ++this.reqSeq;
-    const mine = () => my === this.reqSeq;
+    const resetGen = this.resetSeq;
     const internal = this.showInternal; // captured before the await
+    const mine = () => my === this.reqSeq && resetGen === this.resetSeq && internal === this.showInternal;
     const from = this.ledgerQuery();
     try {
       const r = await api.requests({ limit: 25, internal, ...from });
@@ -449,7 +465,7 @@ export class QseDev extends LightElement {
   private async loadMore(): Promise<void> {
     if (this.requests.state !== 'ready' || this.nextBefore == null) return;
     const my = ++this.moreSeq;
-    const requestGen = this.reqSeq;
+    const resetGen = this.resetSeq;
     const source = this.source;
     const from = this.ledgerQuery();
     const fromKey = JSON.stringify(from);
@@ -458,13 +474,21 @@ export class QseDev extends LightElement {
     this.loadingMore = true;
     try {
       const r = await api.requests({ limit: 25, before, internal, ...from });
-      if (my !== this.moreSeq || requestGen !== this.reqSeq || source !== this.source || fromKey !== JSON.stringify(this.ledgerQuery()) || this.requests.state !== 'ready') return;
-      this.requests = { state: 'ready', data: [...this.requests.data, ...r.requests] };
+      if (
+        my !== this.moreSeq ||
+        resetGen !== this.resetSeq ||
+        internal !== this.showInternal ||
+        source !== this.source ||
+        fromKey !== JSON.stringify(this.ledgerQuery()) ||
+        this.requests.state !== 'ready'
+      ) return;
+      const seen = new Set(this.requests.data.map((x) => x.id));
+      this.requests = { state: 'ready', data: [...this.requests.data, ...r.requests.filter((x) => !seen.has(x.id))] };
       this.nextBefore = r.next_before;
     } catch {
       /* the next poll shows the error state */
     } finally {
-      if (my === this.moreSeq) this.loadingMore = false;
+      if (my === this.moreSeq && resetGen === this.resetSeq) this.loadingMore = false;
     }
   }
 
@@ -561,7 +585,7 @@ export class QseDev extends LightElement {
         </div>
         ${this.nextBefore != null ? html`<button class="btn btn-ghost" ?disabled=${this.loadingMore} @click=${() => this.loadMore()}>${this.loadingMore ? 'Loading…' : 'Load older'}</button>` : nothing}`;
     })();
-    const tools = html`<label class="switch" data-filter="internal" title="TandemLLM's own calls to itself (the router's question to the engine)"><input type="checkbox" .checked=${this.showInternal} @change=${(e: Event) => { this.showInternal = (e.target as HTMLInputElement).checked; this.requests = { state: 'loading' }; this.nextBefore = null; void this.loadRequests(); }} /><span>show internal</span></label>`;
+    const tools = html`<label class="switch" data-filter="internal" title="TandemLLM's own calls to itself (the router's question to the engine)"><input type="checkbox" .checked=${this.showInternal} @change=${(e: Event) => this.setShowInternal((e.target as HTMLInputElement).checked)} /><span>show internal</span></label>`;
     const where = !this.fleetSource ? "this server's ledger" : this.source === 'all' ? "the controller's ledger, every Spark" : `the controller's ledger, ${this.chipAlias(this.source)}'s rows`;
     return panel('Recent requests', body, { sub: `newest first, refreshed every 10 s; click a row for its timing${fleet ? ` · ${where}` : ''}`, id: 'requests', tools });
   }

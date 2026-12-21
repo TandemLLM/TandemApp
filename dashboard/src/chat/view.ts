@@ -47,7 +47,10 @@ import type { SettingsSection } from './settings';
 import { SECTIONS } from './settings';
 import { clientMsgId, localId, type Attachment, type Capabilities, type ChatSettings, type Conversation, type ConversationSummary, type ConversationUi, type Folder, type PaneKind, type PaneRef, type Preset, type PackageInfo, type Prompt, type SandboxFile, type StampedEvent, type ToolInfo, type WebSearchProvider } from './types';
 import { RunToken } from '../lib/run-token';
+import { onAccountDraftsCleared } from '../lib/account-drafts';
 import { firstMessage } from '../lib/router';
+
+const MAX_INLINE = 64;
 
 const LS = {
   /** where the panes docked before they were windows: a new pane goes there */
@@ -151,6 +154,7 @@ export class QseChat extends LightElement {
       registerContext('chat', () => ({ title: 'Context', body: this.ctxHost! })),
       registerWindows('chat', this.source),
       onSidebars(() => this.sidesTick++),
+      onAccountDraftsCleared(() => this.inline.clear()),
     );
     this.portTimer = setInterval(() => void this.watchPorts(), PORT_POLL_MS);
     window.addEventListener('keydown', this.onKey);
@@ -160,6 +164,7 @@ export class QseChat extends LightElement {
   }
   disconnectedCallback(): void {
     this.boots.stop();
+    this.inline.clear();
     this.unhook.forEach((u) => u());
     this.unhook = [];
     if (this.portTimer) clearInterval(this.portTimer);
@@ -346,6 +351,7 @@ export class QseChat extends LightElement {
       if (!live()) return;
       this.caps = caps;
       this.needSignIn = !!this.caps.session && this.caps.session.password_set && !this.caps.session.signed_in;
+      if (this.needSignIn) this.inline.clear();
     } catch (e) {
       if (!this.boots.live(run)) return;   // left mid-call: no reprobe, no toast
       if (isChatDown(e)) this.onLost();
@@ -386,7 +392,6 @@ export class QseChat extends LightElement {
    *  message, so a reload sends nothing again. */
   private async sendFirst(text: string): Promise<void> {
     if (this.section) return;
-    this.useInlineConv(null);
     this.detach();
     this.conv = null;
     await this.send(text, []);
@@ -452,7 +457,6 @@ export class QseChat extends LightElement {
     if (this.section) return;
     const id = this.path[0] ?? lsGet(LS.last) ?? null;
     if (!id) {
-      this.useInlineConv(null);
       this.detach();
       this.conv = null;
       return;
@@ -471,7 +475,6 @@ export class QseChat extends LightElement {
       const c = await this.backend!.getConversation(id);
       if (!this.boots.live(run) || this.wantId !== id) return;   // left mid-load: no navigate, no stream
       this.conv = c;
-      this.useInlineConv(c.id);
       this.agentsNote = null;
       lsSet(LS.last, id);
       if (this.path[0] !== id && !this.section) navigate('chat' as never, this.params);
@@ -616,7 +619,6 @@ export class QseChat extends LightElement {
   private async newChat(settings?: Partial<ChatSettings>): Promise<Conversation | undefined> {
     const c = await this.guard(() => this.backend!.createConversation(settings), 'New chat');
     if (!c) return undefined;
-    this.useInlineConv(c.id);
     this.list = [{ ...c }, ...this.list];
     this.conv = c;
     this.detach();
@@ -669,9 +671,9 @@ export class QseChat extends LightElement {
   private async removeChat(id: string): Promise<void> {
     const ok = await this.guard(() => this.backend!.deleteConversation(id).then(() => true), 'Delete');
     if (!ok) return;
+    this.dropInlineFor(id);
     this.list = this.list.filter((x) => x.id !== id);
     if (this.conv?.id === id) {
-      this.useInlineConv(null);
       this.detach();
       this.conv = null;
       lsSet(LS.last, null);
@@ -801,34 +803,40 @@ export class QseChat extends LightElement {
   private async openPane(pane: PaneRef, inline?: { content: string; lang: string } | null): Promise<void> {
     const c = this.conv;
     if (!c) return;
-    this.useInlineConv(c.id);
     const ui = c.ui;
     const key = `${pane.kind}:${pane.ref}`;
     const existing = ui.panes.find((p) => p.id === key || (p.kind === pane.kind && p.ref === pane.ref));
     const id = existing?.id ?? key;
-    if (inline) this.inline.set(`${c.id}:${id}`, inline);
+    if (inline) {
+      const inlineKey = `${c.id}:${id}`;
+      this.inline.delete(inlineKey);
+      while (this.inline.size >= MAX_INLINE) {
+        const oldest = this.inline.keys().next().value;
+        if (oldest === undefined) break;
+        this.inline.delete(oldest);
+      }
+      this.inline.set(`${c.id}:${id}`, inline);
+    }
     const panes = existing ? ui.panes : [...ui.panes, { ...pane, id }];
     await this.saveUi({ ...ui, panes, active: id });
     showInTray(null);
     if (currentPage().device === 'phone') setTray(true);
   }
   private inline = new Map<string, { content: string; lang: string }>();
-  private inlineConv: string | null = null;
 
-  private useInlineConv(id: string | null): void {
-    if (this.inlineConv === id) return;
-    this.inline.clear();
-    this.inlineConv = id;
+  private dropInlineFor(convId: string): void {
+    const prefix = `${convId}:`;
+    for (const key of this.inline.keys()) if (key.startsWith(prefix)) this.inline.delete(key);
   }
 
   private inlineFor(pane: OpenPane): { content: string; lang: string } | null {
     const c = this.conv;
-    this.useInlineConv(c?.id ?? null);
     return c ? this.inline.get(`${c.id}:${pane.id}`) ?? null : null;
   }
 
   private async closePane(id: string): Promise<void> {
     if (!this.conv) return;
+    this.inline.delete(`${this.conv.id}:${id}`);
     const ui = this.conv.ui;
     const panes = ui.panes.filter((p) => (p.id ?? `${p.kind}:${p.ref}`) !== id);
     const active = ui.active === id ? (panes[panes.length - 1]?.id ?? null) : ui.active;

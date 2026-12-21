@@ -243,12 +243,17 @@ export class QseOcrCompose extends LightElement {
   }
 
   private async cancelJob(): Promise<void> {
-    if (!this.job) return;
+    if (!this.mounted || !this.job) return;
+    const jobId = this.job.id;
+    const mount = this.mount;
+    const seq = ++this.composeSeq;
+    this.stopPoll();
     try {
-      await ocrApi.composeCancel(this.job.id);
-      this.stopPoll();
+      await ocrApi.composeCancel(jobId);
+      if (mount !== this.mount || seq !== this.composeSeq || !this.mounted || this.job?.id !== jobId) return;
       this.job = { ...this.job, stage: 'CANCELLED', status: 'cancelled' };
     } catch (ex) {
+      if (mount !== this.mount || seq !== this.composeSeq || !this.mounted || this.job?.id !== jobId) return;
       this.err = describeError(ex).message;
     }
   }

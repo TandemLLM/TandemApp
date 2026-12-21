@@ -24,6 +24,7 @@ export interface FleetState {
 /** null until the first answer, and for good on a server without the fleet API */
 let state: FleetState | null = null;
 let absent = false;
+let epoch = 0;
 const listeners = new Set<(s: FleetState | null) => void>();
 let slow: Poller | null = null;
 let fast: Poller | null = null;
@@ -31,14 +32,17 @@ let fast: Poller | null = null;
 const emit = () => listeners.forEach((f) => f(state));
 
 async function loadFleet(): Promise<void> {
+  const my = epoch;
   try {
     const [n, d, a, gw] = await Promise.all([fleet.nodes(), fleet.deployments(), fleet.alerts(), state ? state.gateway : gatewayHere()]);
+    if (my !== epoch) return;
     const first = !state;
     state = { nodes: [...n.nodes, ...(n.backends ?? [])], deployments: d.deployments, alerts: a.alerts, tps: state?.tps ?? {}, gateway: gw };
     emit();
     // the rates wait for the Sparks they belong to
     if (first) void fast?.refresh();
   } catch (e) {
+    if (my !== epoch) return;
     if (describeError(e).status === 404) stop(true);
   }
 }
@@ -92,6 +96,21 @@ export function refreshFleet(): void {
 
 export function fleetNow(): FleetState | null {
   return state;
+}
+
+export function fleetAbsent(): boolean {
+  return absent;
+}
+
+/** Reset module-level fleet state (used in tests). */
+export function resetFleet(): void {
+  epoch += 1;
+  slow?.stop();
+  fast?.stop();
+  slow = fast = null;
+  listeners.clear();
+  state = null;
+  absent = false;
 }
 
 export const activeAlerts = (s: Pick<FleetState, 'alerts'>) => s.alerts.filter((a) => !a.acked);

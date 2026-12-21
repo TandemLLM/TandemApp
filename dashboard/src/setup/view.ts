@@ -27,8 +27,8 @@ import { rememberJob } from '../lib/restart';
 import { LightElement, type Loadable } from '../ui/base';
 import { emptyState as emptyPanel, errorState, icon, skeleton } from '../ui/bits';
 import { isCancelled, isMissingSetupError, setConfirmer, setSetupNode, setupApi } from './api';
-import { fleetNow } from '../lib/fleet-state';
-import { sparksOf } from '../api/fleet';
+import { fleetAbsent, fleetNow, onFleet, type FleetState } from '../lib/fleet-state';
+import { sparksOf, type FleetNode } from '../api/fleet';
 import { nodeChip } from '../ui/node-chip';
 import './node-confirm';
 import type { QseSetupConfirm } from './node-confirm';
@@ -62,6 +62,13 @@ import type { QseWren, ToolOutcome, WrenHost } from './wren';
 
 /** the guide's own hash (Models, Serve a model) */
 const SERVE = hashFor('setup');
+const NO_ONLINE_SPARK = 'No Spark is online to provide the Setup Guide.';
+
+/** Pick the Spark whose Setup Guide answers: this controller's local Spark if online, else the first online Spark. */
+export function pickSetupSpark(fleet: FleetState | null): FleetNode | null {
+  const ns = sparksOf(fleet?.nodes);
+  return ns.find((n) => n.pairing?.state === 'local' && n.status !== 'off') ?? ns.find((n) => n.status !== 'off') ?? null;
+}
 
 type SecChoice = 'keep' | 'generate';
 
@@ -111,9 +118,11 @@ export class QseSetup extends LightElement {
   /** Next was pressed while the count stops it: the reason shows beside Next until it is fixed */
   @state() private nextRefused = false;
   /** the community list's sync with GitHub (CONTRACT.md addition 3: on the weights step's open and on Refresh) */
+  @state() private fleet: FleetState | null = null;
   @state() private communitySyncing = false;
 
   private store: Storage | null = null;
+  private offFleet: (() => void) | null = null;
   private devPoll: Poller | null = null;
   private estTimer: ReturnType<typeof setTimeout> | null = null;
   private estCtrl: AbortController | null = null;
@@ -123,16 +132,25 @@ export class QseSetup extends LightElement {
   private warnedDiff = false;
   private touchedAt = new Map<string, number>();
   private loadingModel: string | null = null;
+  private listSeq = 0;
+  private listFlight: Promise<void> | null = null;
   private modelSeq = 0;
+  private awaitingFleetRedirect = false;
+  private missingSetupFallback: { endpoint: string; message: string } | null = null;
+  private redirected = false;
 
   connectedCallback(): void {
     super.connectedCallback();
+    this.redirected = false;
+    this.awaitingFleetRedirect = false;
+    this.missingSetupFallback = null;
     // the chunk may load after the shell made the element: its bound properties come at the first
     // update, after this; the Spark is the route's
     this.node ??= parseHash().params.get('node');
     const n = this.node ? fleetNow()?.nodes.find((x) => x.id === this.node) : null;
     setSetupNode(this.node ? { id: this.node, alias: n?.alias ?? this.node } : null);
     setConfirmer(this.node ? (plan) => this.querySelector<QseSetupConfirm>('qse-setup-confirm')!.ask(plan) : null);
+    this.offFleet = onFleet((f) => this.onFleetChange(f));
     this.store = safeStorage();
     const r = readSaved(this.store, this.key);
     this.wiz = r.state;
@@ -146,6 +164,13 @@ export class QseSetup extends LightElement {
     window.addEventListener('qse-signed-in', this.onSignedIn);
   }
   disconnectedCallback(): void {
+    this.offFleet?.();
+    this.offFleet = null;
+    this.awaitingFleetRedirect = false;
+    this.missingSetupFallback = null;
+    this.redirected = false;
+    this.listSeq += 1;
+    this.modelSeq += 1;
     this.devPoll?.stop();
     if (this.estTimer) clearTimeout(this.estTimer);
     if (this.planTimer) clearTimeout(this.planTimer);
@@ -196,22 +221,101 @@ export class QseSetup extends LightElement {
 
   // ---- data ---------------------------------------------------------------------------------
 
-  private async loadList(): Promise<void> {
+  private redirectPath(): string[] {
+    if (this.path.length) return this.path;
+    try {
+      const r = parseHash();
+      return r.view === 'setup' ? r.path : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private redirectToNode(id: string): void {
+    if (this.redirected) return;
+    this.redirected = true;
+    const p = this.redirectPath();
+    location.replace(`${SERVE}${p.length ? `/${p.map(encodeURIComponent).join('/')}` : ''}?node=${encodeURIComponent(id)}`);
+  }
+
+  private onFleetChange(f: FleetState | null): void {
+    this.fleet = f;
+    if (this.node) {
+      const n = f?.nodes.find((x) => x.id === this.node);
+      if (n) setSetupNode({ id: this.node, alias: n.alias });
+      return;
+    }
+    if (!this.awaitingFleetRedirect) return;
+    if (f) {
+      this.awaitingFleetRedirect = false;
+      const target = pickSetupSpark(f);
+      if (target) {
+        this.redirectToNode(target.id);
+        return;
+      }
+      const ep = this.missingSetupFallback?.endpoint ?? '/v1/setup/models';
+      if (this.list.state === 'loading') this.list = { state: 'error', endpoint: ep, message: NO_ONLINE_SPARK };
+      if (this.path.length > 0 && this.model?.state === 'loading') this.model = { state: 'error', endpoint: ep, message: NO_ONLINE_SPARK };
+      return;
+    }
+    if (fleetAbsent()) {
+      this.awaitingFleetRedirect = false;
+      const fb = this.missingSetupFallback;
+      if (fb) {
+        if (this.list.state === 'loading') this.list = { state: 'error', endpoint: fb.endpoint, message: fb.message };
+        if (this.path.length > 0 && this.model?.state === 'loading') {
+          this.model = { state: 'error', endpoint: fb.endpoint, message: fb.message };
+        }
+      }
+    }
+  }
+
+  private handleMissingSetup(d: { endpoint: string; message: string }, kind: 'list' | 'model'): boolean {
+    const f = this.fleet ?? fleetNow();
+    if (f) {
+      const target = pickSetupSpark(f);
+      if (target) {
+        this.redirectToNode(target.id);
+        return true;
+      }
+      if (kind === 'list') this.list = { state: 'error', endpoint: d.endpoint, message: NO_ONLINE_SPARK };
+      else this.model = { state: 'error', endpoint: d.endpoint, message: NO_ONLINE_SPARK };
+      return true;
+    }
+    if (fleetAbsent()) return false;
+    this.awaitingFleetRedirect = true;
+    this.missingSetupFallback ??= { endpoint: d.endpoint, message: d.message };
+    if (kind === 'list') this.list = { state: 'loading' };
+    else this.model = { state: 'loading' };
+    return true;
+  }
+
+  private loadList(): Promise<void> {
+    const seq = ++this.listSeq;
+    const p = this.runLoadList(seq);
+    this.listFlight = p;
+    void p.finally(() => {
+      if (this.listFlight === p) this.listFlight = null;
+    });
+    return p;
+  }
+
+  private async runLoadList(seq: number): Promise<void> {
     this.list = { state: 'loading' };
     try {
       const l = await setupApi.models();
+      if (seq !== this.listSeq) return;
+      this.awaitingFleetRedirect = false;
+      this.missingSetupFallback = null;
       this.list = l.models.length || l.errors.length ? { state: 'ready', data: l } : { state: 'empty', note: S.modelsEmpty };
     } catch (e) {
+      if (seq !== this.listSeq) return;
       const d = describeError(e);
       // VIS-252: a controller without an engine of its own (TandemApp on a Mac) has no /v1/setup:
-      // the guide is its first Spark's, through the controller. The accounts gate calls that
-      // direct route unmapped_route (403), while the other controller answers 404; both mean
-      // "no local guide", not a permission failure.
-      const n = !this.node && isMissingSetupError(e) ? sparksOf(fleetNow()?.nodes).find((x) => x.status !== 'off') : null;
-      if (n) {
-        location.replace(`${SERVE}${this.path.length ? `/${this.path.map(encodeURIComponent).join('/')}` : ''}?node=${encodeURIComponent(n.id)}`);
-        return;
-      }
+      // the guide is a Spark's, through the controller. The accounts gate calls that direct route
+      // unmapped_route (403), while the other controller answers 404; both mean "no local guide",
+      // not a permission failure.
+      if (!this.node && isMissingSetupError(e) && this.handleMissingSetup(d, 'list')) return;
       this.list = { state: 'error', endpoint: d.endpoint, message: d.status === 401 ? S.unauthorized : d.message };
     }
   }
@@ -231,6 +335,13 @@ export class QseSetup extends LightElement {
     } catch (e) {
       if (seq !== this.modelSeq) return;
       const d = describeError(e);
+      if (!this.node && isMissingSetupError(e)) {
+        if (this.listFlight) {
+          await this.listFlight;
+          if (seq !== this.modelSeq) return;
+        }
+        if (this.list.state !== 'ready' && this.list.state !== 'empty' && this.handleMissingSetup(d, 'model')) return;
+      }
       this.model = { state: 'error', endpoint: d.endpoint, message: d.status === 404 ? `${S.modelsError} (${id})` : d.message };
     } finally {
       if (seq === this.modelSeq) this.loadingModel = null;
@@ -641,7 +752,7 @@ export class QseSetup extends LightElement {
 
   /** VIS-252: which Spark this guide sets up, another to switch to, and the way back to placement */
   private renderNodeBar(): TemplateResult {
-    const f = fleetNow();
+    const f = this.fleet ?? fleetNow();
     const n = f?.nodes.find((x) => x.id === this.node) ?? null;
     const go = (id: string) => (location.hash = `${SERVE}${this.path.length ? `/${this.path.map(encodeURIComponent).join('/')}` : ''}?node=${encodeURIComponent(id)}`);
     return html`<div class="setup-node-bar" data-setup-node=${this.node!}>
@@ -678,7 +789,7 @@ export class QseSetup extends LightElement {
         ${dev?.mem_total_gb != null ? html`<p class="setup-device muted num" data-device-line>${S.deviceLine(dev.mem_total_gb, dev.mem_available_gb)}</p>` : nothing}
       </header>
       ${l.state === 'loading' ? skeleton(4) : nothing}
-      ${l.state === 'error' ? errorState(l.endpoint, `${S.modelsError} ${l.message}`, () => void this.loadList()) : nothing}
+      ${l.state === 'error' ? errorState(l.endpoint, l.message === NO_ONLINE_SPARK ? l.message : `${S.modelsError} ${l.message}`, () => void this.loadList()) : nothing}
       ${l.state === 'empty' ? emptyPanel(S.modelsEmpty) : nothing}
       ${l.state === 'ready'
         ? html`<div class="mtiles">
