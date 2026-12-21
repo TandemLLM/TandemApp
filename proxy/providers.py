@@ -825,7 +825,10 @@ class Providers:
                                  "timeout_ms", "mode", "ab_percent", "sticky", "enabled",
                                  "created_at", "updated_at", "updated_by", "version")}
         out["target"] = p.get("target")
-        out["grant"] = p.get("grant")
+        grant = p.get("grant")
+        if grant and "_origins" in grant:
+            grant = {k: v for k, v in grant.items() if k != "_origins"}
+        out["grant"] = grant
         out["questions"] = qs
         out["key"] = hints.get(DEFAULT_SCOPE) or no_key() if p["kind"] == "systemone-http" \
             else None

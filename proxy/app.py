@@ -125,6 +125,27 @@ from tandemapp import http_body  # noqa: E402
 BodyError = http_body.BodyError
 
 
+class _CappedBodyReader:
+    """Let http_body parse framing, but refuse a route's cap before a body read."""
+
+    def __init__(self, raw, cap: int, chunked: bool):
+        self.raw, self.cap, self.chunked = raw, cap, chunked
+        self.body_bytes = 0
+
+    def readline(self, *args):
+        return self.raw.readline(*args)
+
+    def read(self, n: int = -1) -> bytes:
+        if n is None or n < 0:
+            raise BodyError(413, "too_large", "a request body has no bounded length")
+        amount = n if not self.chunked else max(0, n - 2)  # chunk data excludes its CRLF
+        if self.body_bytes + amount > self.cap:
+            raise BodyError(413, "too_large",
+                            f"a fleet request's body is at most {self.cap} bytes")
+        self.body_bytes += amount
+        return self.raw.read(n)
+
+
 def messages_wants_models(headers) -> bool:
     from proxy import messages as messages_mod
     return messages_mod.wants_models(headers)
@@ -310,12 +331,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def _read_raw(self) -> bytes:
         """The request's body, consumed whole or not at all -- tandemapp/http_body.py owns
-        the framing, the same module the standalone server calls. An answer written with
-        the body still unread is a desync one request away: every path out of here has
+        the framing, the same module the standalone server calls. An answer written with the
+        body still unread is a desync one request away: every path out of here has
         read to the end of the framing, and BodyError (or handle_one_request) closes the
         connection."""
         try:
-            raw = http_body.read_body(self.rfile, self.headers)
+            path = self.path.split("?")[0].rstrip("/")
+            cap = self._fleet_body_cap(path)
+            if cap is None:
+                raw = http_body.read_body(self.rfile, self.headers)
+            else:
+                chunked = "chunked" in (self.headers.get("Transfer-Encoding") or "").lower()
+                raw = http_body.read_body(_CappedBodyReader(self.rfile, cap, chunked),
+                                          self.headers)
         except BodyError:
             self.close_connection = True     # the promised bytes, if they ever come,
             raise                            # would be read as the next request
@@ -327,23 +355,29 @@ class Handler(BaseHTTPRequestHandler):
         closes afterwards: the unread body would be the next request."""
         self._json(exc.code, {"error": {"type": exc.type, "message": exc.message}})
 
-    def _fleet_too_big(self, path: str) -> bool:
-        """A /v1/fleet/* body over FLEET_BODY_MAX: 413, unread, and the connection closed."""
+    def _fleet_body_cap(self, path: str) -> int | None:
         if not path.startswith("/v1/fleet/") or path == GATEWAY:
+            return None
+        cap = FLEET_BODY_MAX
+        if path == "/v1/fleet/plugins/upload":
+            from proxy import pluginapi          # SRV-857: a wheel's bytes, their own cap
+            cap = pluginapi.UPLOAD_MAX
+        return cap
+
+    def _fleet_too_big(self, path: str) -> bool:
+        """A /v1/fleet/* body over its route cap: 413, unread, and the connection closed."""
+        cap = self._fleet_body_cap(path)
+        if cap is None:
             return False
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = -1
-        cap = FLEET_BODY_MAX
-        if path == "/v1/fleet/plugins/upload":
-            from proxy import pluginapi          # SRV-857: a wheel's bytes, their own cap
-            cap = pluginapi.UPLOAD_MAX
         if 0 <= n <= cap:
             return False
         self.close_connection = True
         self._json(413, {"error": {"type": "too_large", "message": f"a fleet request's body is "
-                                   f"at most {FLEET_BODY_MAX // (1024 * 1024)} MiB"}})
+                                   f"at most {cap // (1024 * 1024)} MiB"}})
         return True
 
     def _peer(self) -> str:
@@ -987,7 +1021,12 @@ class Handler(BaseHTTPRequestHandler):
         from proxy.relay import client_gone
         try:
             if "text/event-stream" not in ctype:
-                data = r.read()
+                try:
+                    data = nodeclient.read_response(r, conn)
+                except ValueError as exc:
+                    return self._json(502, {"error": {"type": "upstream_error",
+                                                      "message": str(exc)}},
+                                     extra_headers=(("Cache-Control", "no-store"),))
                 conn.close()
                 self.send_response(st)
                 self.send_header("Content-Type", ctype)

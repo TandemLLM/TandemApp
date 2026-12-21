@@ -386,16 +386,22 @@ class AccountStore:
         self._password_changed(account_id, doc)
 
     # ------------------------------------------------------------------ one-time codes (SEC-26)
-    def set_code(self, account_id: str, *, actor: str, action: str = "reset") -> str:
+    def set_code(self, account_id: str, *, actor: str, action: str = "reset",
+                 owner: bool | None = None) -> str:
         """A one-time code in place of the password (valid CODE_TTL_MS): the old password stops
-        at once and every session ends. The code is returned once; only its hash is kept."""
+        at once and every session ends. The code is returned once; only its hash is kept.
+        `owner` makes the role check and the write one critical section."""
         from proxy import authlocal
         code = authlocal.new_code()
         doc = adminpw.make_doc(code, self.clock())
         doc["expires_at"] = self.now_ms() + authlocal.CODE_TTL_MS
         with self.cfg._lock:
-            if self.get(account_id) is None:
+            row = self.get(account_id)
+            if row is None:
                 raise AccountError(404, "not_found", "no such account")
+            if owner is not None and row["role"] == "owner" and not owner:
+                raise AccountError(403, "permission_denied", "only an owner resets an owner",
+                                   permission="owner")
             self._c.execute("UPDATE accounts SET pw = ?, must_change = 1 WHERE id = ?",
                             (json.dumps(doc), account_id))
             self.cfg._audit(actor, action, "account", account_id,

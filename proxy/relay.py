@@ -98,6 +98,7 @@ from tandemapp.parallel import _fetch_json
 
 RETRYABLE = (429, 502, 503)      # the default; an adapter may add its own (`retryable`)
 WATCH_FRAMES = 8                         # SRV-873: a watched stream's check, every N frames
+MAX_EVENT_BYTES = 16 * 1024 * 1024       # an upstream SSE event, including its delimiter
 MESSAGES_PATHS = (anthropic_adapter.MESSAGES,)  # SRV-881: a stream that passes through
 MAX_RETRIES = 2
 RETRY_AFTER_CAP = 30.0
@@ -599,6 +600,7 @@ class Relay:
             if trs is not None:
                 buf = _translate(trs, buf, st, False)
             while True:
+                _check_event_size(buf)
                 end, sep = _event_end(buf)
                 if end < 0:
                     break
@@ -640,6 +642,7 @@ class Relay:
             buf = _translate(trs, buf, st, True)
             out = bytearray()
             while True:
+                _check_event_size(buf)
                 end, sep = _event_end(buf)
                 if end < 0:
                     break
@@ -949,6 +952,7 @@ def _translate(trs, buf: bytearray, st, last: bool) -> bytearray:
     `trs.rest` (with `last`, it is translated as it is)."""
     out = bytearray()
     while True:
+        _check_event_size(buf)
         end, sep = _event_end(buf)
         if end < 0:
             break
@@ -992,6 +996,13 @@ def _event_end(buf: bytearray) -> tuple[int, int]:
     if b >= 0 and (a < 0 or b < a):
         return b, 4
     return a, 2
+
+
+def _check_event_size(buf: bytearray) -> None:
+    """Refuse an event that would grow the relay's buffer without bound."""
+    end, sep = _event_end(buf)
+    if (end >= 0 and end + sep > MAX_EVENT_BYTES) or (end < 0 and len(buf) > MAX_EVENT_BYTES):
+        raise http1.UpstreamError("SSE event over the limit")
 
 
 def endpoint_of(path: str) -> str:

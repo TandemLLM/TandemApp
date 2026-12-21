@@ -17,9 +17,42 @@ import http.client
 import json
 import socket
 import threading
+import time
 import urllib.parse
 
 TIMEOUT_S = 5.0
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+
+
+def _check_deadline(conn, r, deadline: float | None, *, set_socket: bool = True) -> None:
+    if deadline is None:
+        return
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise socket.timeout("agent response deadline exceeded")
+    if set_socket:
+        sock = getattr(r, "sock", None) or getattr(conn, "sock", None)
+        if sock is not None:
+            sock.settimeout(remaining)
+
+
+def read_response(r, conn=None, *, limit: int | None = None,
+                  deadline: float | None = None) -> bytes:
+    """Read a bounded response, optionally enforcing a total deadline across all reads."""
+    limit = MAX_RESPONSE_BYTES if limit is None else limit
+    out = bytearray()
+    while True:
+        _check_deadline(conn, r, deadline)
+        left = limit + 1 - len(out)
+        if left <= 0:
+            raise ValueError("response body over the limit")
+        piece = r.read(min(65536, left))
+        _check_deadline(conn, r, deadline, set_socket=False)
+        if not piece:
+            return bytes(out)
+        out += piece
+        if len(out) > limit:
+            raise ValueError("response body over the limit")
 
 
 class Client:
@@ -51,14 +84,17 @@ class Client:
 
     def raw(self, method: str, path: str, body: bytes | None = None,
             timeout: float | None = None) -> tuple[int, bytes]:
+        wait = timeout or self.timeout
+        deadline = time.monotonic() + wait if wait is not None else None
         conn = self.connection(timeout=timeout)
         try:
             h = self.headers()
             if body is not None:
                 h["Content-Type"] = "application/json"
             conn.request(method, path, body=body, headers=h)
+            _check_deadline(conn, None, deadline)
             r = conn.getresponse()
-            return r.status, r.read()
+            return r.status, read_response(r, conn, deadline=deadline)
         finally:
             conn.close()
 

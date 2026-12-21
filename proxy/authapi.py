@@ -458,7 +458,7 @@ def _reset(handler, a, target: dict, owner: bool) -> None:
     if target["role"] == "owner" and not owner:
         return _err(handler, 403, "permission_denied", "only an owner resets an owner",
                     permission="owner")
-    code = a.store.set_code(target["id"], actor=p.name)
+    code = a.store.set_code(target["id"], actor=p.name, owner=owner)
     return handler._json(200, _with_code(a.store, target["id"], code), extra_headers=NOSTORE)
 
 

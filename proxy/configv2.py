@@ -47,7 +47,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 VERSION = 2
 SECTIONS = ("hooks", "decision_providers", "plugins", "engines", "conductor")
@@ -99,19 +99,23 @@ def trusted():
 
 
 def _clean_url(u):
-    """A git URL without a user or password in it."""
+    """A source URL without userinfo, credential query fields, or a fragment."""
     if not isinstance(u, str):
         return u
     try:
         p = urlsplit(u)
+        # Keep the host/port spelling (including IPv6 brackets), but drop any userinfo.
+        netloc = p.netloc.rsplit("@", 1)[-1]
+        try:
+            pairs = parse_qsl(p.query, keep_blank_values=True)
+            query = urlencode([(k, v) for k, v in pairs
+                               if not SECRETISH.search(k) and k.lower() not in
+                               ("key", "auth", "authorization")])
+        except ValueError:
+            query = ""                       # a malformed query is not safe to export
+        return urlunsplit((p.scheme, netloc, p.path, query, ""))
     except ValueError:
-        return u
-    if p.username is None and p.password is None:
-        return u
-    host = p.hostname or ""
-    if p.port:
-        host = f"{host}:{p.port}"
-    return urlunsplit((p.scheme, host, p.path, p.query, p.fragment))
+        return ""                            # fail closed on a URL that cannot be parsed
 
 
 # ---------------------------------------------------------------------------------- the export

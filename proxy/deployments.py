@@ -136,6 +136,7 @@ POLL_S = 1.0
 CTX_TTL_S = 1.0
 WARM_TIMEOUT_S = 60.0
 WARM_UA = "tandem-controller/warm"
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 LOG_MAX = 200
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 FIELDS = ("id", "name", "model", "pack", "type", "members", "stages", "api_id", "ctx", "role",
@@ -174,6 +175,22 @@ class Refused(Exception):
     def body(self) -> dict:
         return {"error": {"message": self.message, "type": "server_busy" if self.status == 503
                           else "invalid_request_error", "code": self.code}}
+
+
+def _read_limited(r, limit: int | None = None) -> bytes:
+    """Read at most `limit` bytes, plus one byte to detect an oversized response."""
+    limit = MAX_RESPONSE_BYTES if limit is None else limit
+    out = bytearray()
+    while True:
+        left = limit + 1 - len(out)
+        if left <= 0:
+            raise ValueError("response body over the limit")
+        piece = r.read(min(65536, left))
+        if not piece:
+            return bytes(out)
+        out += piece
+        if len(out) > limit:
+            raise ValueError("response body over the limit")
 
 
 def _header(headers, name: str) -> str:
@@ -724,10 +741,11 @@ class Deployments:
         req = urllib.request.Request(canary_mod.engine_url(b["url"], path),
                                      data=json.dumps(body).encode(), headers=h, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                st, raw = r.status, r.read()
-        except urllib.error.HTTPError as exc:
-            st, raw = exc.code, exc.read()
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    st, raw = r.status, _read_limited(r)
+            except urllib.error.HTTPError as exc:
+                st, raw = exc.code, _read_limited(exc)
         except Exception as exc:                                     # noqa: BLE001
             return 502, {"error": {"type": "upstream_error",
                                    "message": f"{type(exc).__name__}: {exc}"[:200]}}
@@ -1116,7 +1134,11 @@ class Deployments:
             raise DeployError(400, "bad_request", "the body is an object with what changes")
         doc = self.check(body, who, old)
         doc["options"] = dict(old.get("options") or {}, **doc["options"])
-        rec = self.cfg.put_deployment(doc, who=who)
+        with self._lock:
+            # act() adds a job under this same lock; recheck after the expensive check.
+            if did in self._running:
+                raise DeployError(409, "busy", f"a job runs on {old['name']}")
+            rec = self.cfg.put_deployment(doc, who=who)
         if "members" in body:
             self._event(rec, f"{rec['name']} now on {self._aliases(rec)}",
                         f"{rec['type'].title()} · {len(rec['members'])} "
@@ -1133,8 +1155,11 @@ class Deployments:
             # link key would stay on both nodes
             raise DeployError(409, "conflict", f"{rec['name']} runs: stop it first (a Split's "
                                                f"stages and its link key do not stay behind)")
-        self.cfg.delete_deployment(did, who=who)
         with self._lock:
+            # Do not delete a record while a job starts between the first check and this write.
+            if did in self._running:
+                raise DeployError(409, "busy", f"a job runs on {rec['name']}")
+            self.cfg.delete_deployment(did, who=who)
             self._sticky.pop(did, None)
         self._event(rec, f"{rec['name']}'s record removed", "its engines keep running; what they "
                                                             "serve shows as Singles")
@@ -1407,6 +1432,10 @@ class Deployments:
             self._up(job, rec, m)
         except DeployError as exc:
             self._step(job, m["node"], m["alias"], "failed", exc.message)
+        except Exception as exc:                                     # noqa: BLE001
+            # A failed member must fail the job, not vanish in a daemon thread.
+            self._step(job, m["node"], m["alias"], "failed",
+                       f"{type(exc).__name__}: {exc}"[:500])
 
     def _up(self, job: dict, rec: dict, m: dict) -> None:
         """One member up: its engine started (when TandemNode manages it and it is down), its
@@ -1508,7 +1537,7 @@ class Deployments:
                                      headers=h, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                doc = json.loads(r.read() or b"null")
+                doc = json.loads(_read_limited(r) or b"null")
         except urllib.error.HTTPError as exc:
             return False, f"HTTP {exc.code}"
         except Exception as exc:                                     # noqa: BLE001

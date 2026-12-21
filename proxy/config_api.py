@@ -342,7 +342,10 @@ def _test_unsaved(svc, body: dict) -> dict:
     key = body.get("key")
     if not key and body.get("id"):
         try:
-            key = svc.cfg.key_for(body["id"])
+            saved = svc.cfg.backend(body["id"])
+            # A saved bearer belongs to its saved URL, not to an arbitrary URL in this request.
+            if saved is not None and config_mod.norm_url(saved["url"]) == config_mod.norm_url(str(url)):
+                key = svc.cfg.key_for(body["id"])
         except Exception:                                          # noqa: BLE001
             key = None
     cloud = config_mod.KINDS[kind]["cloud"] if body.get("cloud") is None else bool(body["cloud"])

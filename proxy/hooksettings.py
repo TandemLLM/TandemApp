@@ -294,14 +294,19 @@ class RegistryHooks(HooksAdapter):
 
     def grants(self, sets) -> list:
         out = self._provider_grants(sets)
-        for hid, patch in self._patches({k: v for k, v in sets.items()
-                                         if k.endswith(".payload")}, []).items():
-            if patch.get("payload") != "full":
-                continue
+        relevant = {k: v for k, v in sets.items()
+                    if k.endswith((".payload", ".endpoint"))}
+        for hid, patch in self._patches(relevant, []).items():
             old, new = self._new(hid, patch)
+            if new["payload"] != "full":
+                continue
             dest = self.hooks.destination(new)
             g = old.get("grant") or {}
-            if old["payload"] == "full" and g and g.get("destination") == dest["host"]:
+            key = self.hooks.destination_key(new)
+            same = old["payload"] == "full" and g and g.get("destination") == dest["host"] and (
+                g.get("_destination") == key if "_destination" in g
+                else self.hooks.destination_key(old) == key)
+            if same:
                 continue                      # granted already, to the same destination
             out.append({"key": f"hooks.{hid}.payload", "hook": hid,
                         "destination": dest["host"], "lan": bool(dest["lan"]),
@@ -342,19 +347,29 @@ class RegistryHooks(HooksAdapter):
         grants = grants or {}
         for hid, patch in sorted(self._patches(sets, unsets).items()):
             g = grants.get(f"hooks.{hid}.payload")
-            confirm = self.hooks.confirm_token(hid, g["destination"], g["version"]) if g else None
+            old, new = self._new(hid, patch)
+            confirm = self.hooks.confirm_token(
+                hid, g["destination"], g["version"],
+                destination=self.hooks.destination_key(new)) if g else None
             try:
                 self.hooks.update(hid, patch, who=who, confirm=confirm)
             except HookError as exc:
                 f = (exc.field or "").partition(".")[0]
                 raise _refused(exc, f"hooks.{hid}.{f}" if f in HOOK_KEYS
                                else f"hooks.{hid}") from None
+        providers = self.providers
+        if providers is None:
+            return
         for pid, patch in plan:
             g = grants.get(f"providers.{pid}.questions")
-            confirm = self.providers.confirm_token(pid, g["away"], g["version"]) \
-                if g and g.get("away") else None
+            old = providers.get(pid)
+            new = dict(old or {})
+            new.update(patch)
+            confirm = providers.confirm_token(
+                pid, g["away"], g["version"],
+                origins=providers.away_origins(old, new)) if g and g.get("away") else None
             try:
-                self.providers.update(pid, patch, who=who, confirm=confirm)
+                providers.update(pid, patch, who=who, confirm=confirm)
             except ProviderError as exc:
                 raise _refused(exc, self._provider_key(pid, exc.field)) from None
 

@@ -95,17 +95,20 @@ class ProviderError(Exception):
         return {"error": err}
 
 
+def _destination_urls(d: dict) -> list:
+    if d.get("kind") != "systemone-http":
+        return []
+    return [d.get("endpoint")] + [(spec or {}).get("endpoint")
+                                  for spec in (d.get("questions") or {}).values()
+                                  if isinstance(spec, dict)]
+
+
 def destinations(d: dict) -> dict:
     """host -> on the LAN, of every endpoint a systemone-http provider's text goes to (its own
     and its questions'); empty for another kind (a hook has its own grant, a plugin and the
     built-in run on this host)."""
-    if d.get("kind") != "systemone-http":
-        return {}
-    urls = [d.get("endpoint")] + [(spec or {}).get("endpoint")
-                                  for spec in (d.get("questions") or {}).values()
-                                  if isinstance(spec, dict)]
     out = {}
-    for u in urls:
+    for u in _destination_urls(d):
         if isinstance(u, str) and u:
             host = hookcall.destination(u)["host"]
             if host and host not in out:
@@ -117,16 +120,36 @@ _LAN_SEEN: dict = {}
 
 
 def granted(p: dict, url: str | None) -> bool:
-    """A call may send the question's text to `url`: its host is in the provider's grant (outside
-    the LAN: confirmed); a row from before the grant, for a host on the LAN."""
+    """A call may send text only to an origin named by the provider's grant.
+
+    New grants carry ``_origins`` (scheme, host and port) beside the public host map.  A
+    host-only grant from an older row is not enough to authorize a different scheme or port.
+    """
     if p.get("kind") != "systemone-http" or not url:
         return True
-    host = hookcall.destination(url)["host"]
+    try:
+        o = origin(url)
+    except (TypeError, ValueError):
+        return False
+    if o is None or not o[1]:
+        return False
+    host, key = o[1], _origin_key(url)
     g = p.get("grant")
     if g:
-        if host not in (g.get("destinations") or {}):
-            return False
-        return bool(g["destinations"][host]) or g.get("confirmed_by") is not None
+        dests = g.get("destinations") or {}
+        origins = g.get("_origins")
+        if origins is not None:
+            if host not in dests or key not in origins:
+                return False
+            return bool(origins[key]) or g.get("confirmed_by") is not None
+        # Also accept a canonical map written by a newer caller, but never a legacy host-only
+        # grant for an origin it did not record.
+        if key in dests:
+            return bool(dests[key]) or g.get("confirmed_by") is not None
+        return False
+    configured = origin_destinations(p)
+    if configured:
+        return bool(configured.get(key))
     now = time.monotonic()
     got = _LAN_SEEN.get(host)
     if got is None or now - got[0] > 60.0:
@@ -152,6 +175,32 @@ def origin(url: str | None) -> tuple | None:
     except ValueError:
         return None
     return (u.scheme, (u.hostname or "").lower(), port)
+
+
+def _origin_key(url: str) -> str | None:
+    o = origin(url)
+    if o is None or not o[1]:
+        return None
+    scheme, host, port = o
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    return f"{scheme}://{host}:{port}"
+
+
+def origin_destinations(d: dict) -> dict:
+    """Canonical origin -> on the LAN, for the grant's internal authorization check."""
+    out = {}
+    for u in _destination_urls(d):
+        if not isinstance(u, str) or not u:
+            continue
+        try:
+            o = origin(u)
+            key = _origin_key(u)
+        except (TypeError, ValueError):
+            continue
+        if o is not None and o[1] and key is not None:
+            out[key] = hookcall.host_is_lan(o[1])
+    return out
 
 
 class ProviderStore:
@@ -337,33 +386,49 @@ class ProviderStore:
                     f"a question on or ab (any number in shadow)"), "questions")
 
     # ------------------------------------------------------------------ the payload (SEC-16)
-    def confirm_token(self, pid: str, hosts, version: int) -> str:
+    def confirm_token(self, pid: str, hosts, version: int, *, origins=None) -> str:
         msg = f"{pid}\0{','.join(sorted(hosts))}\0{version}".encode()
+        if origins is not None:
+            msg += b"\0" + json.dumps(sorted(origins), separators=(",", ":")).encode()
         return hmac.new(self._secret, msg, hashlib.sha256).hexdigest()[:32]
 
     @staticmethod
     def needs_grant(old: dict | None, new: dict) -> bool:
-        """The write sends the question's text to a host the provider's grant does not name yet
-        (a new systemone-http provider, or a new endpoint): pairing's rights."""
-        dests = destinations(new)
-        if not dests:
+        """Whether this write reaches an origin the provider's grant does not name."""
+        new_origins = origin_destinations(new)
+        if not new_origins:
             return False
         g = (old or {}).get("grant") or {}
-        have = g.get("destinations") or {}
-        if old is not None and not g:
-            have = destinations(old)        # a row from before the grant: what it reached
-        return any(h not in have for h in dests)
+        if old is not None and g and "_origins" not in g:
+            return True                       # migrate a host-only grant before reusing it
+        if g and "_origins" in g:
+            have = g["_origins"]
+        elif old is not None and not g:
+            have = origin_destinations(old)   # a row from before the grant: what it reached
+        else:
+            have = {}
+        have_hosts = (g.get("destinations") or {}) if g else (
+            destinations(old) if old is not None else {})
+        return any(k not in have for k in new_origins) or any(
+            h not in have_hosts for h in destinations(new))
+
+    @staticmethod
+    def away_origins(old: dict | None, new: dict):
+        """Canonical origins outside the LAN whose confirmation is not already held."""
+        g = (old or {}).get("grant") or {}
+        sure = set(g.get("_origins") or {}) if g.get("confirmed_by") and \
+            "_origins" in g else set()
+        return sorted(k for k, lan in origin_destinations(new).items()
+                      if not lan and k not in sure)
 
     @staticmethod
     def away(old: dict | None, new: dict) -> list[str]:
-        """The hosts outside the LAN a write would send the text to that the grant does not hold
-        confirmed: the ones its confirm is bound to."""
-        g = (old or {}).get("grant") or {}
-        dests = destinations(new)
-        if g and all(h in (g.get("destinations") or {}) for h in dests):
-            return []
-        sure = set(g.get("destinations") or {}) if g.get("confirmed_by") else set()
-        return sorted(h for h, lan in dests.items() if not lan and h not in sure)
+        """The public host names of `away_origins`, for the API's confirm response."""
+        hosts = set()
+        for key in ProviderStore.away_origins(old, new):
+            o = origin(key)
+            hosts.add(o[1] if o is not None and o[1] else key)
+        return sorted(hosts)
 
     def _grant(self, old: dict | None, new: dict, who: str, confirm) -> tuple[dict | None, bool]:
         """(the grant the new row carries, whether one was made now). A host outside the LAN
@@ -371,24 +436,32 @@ class ProviderStore:
         dests = destinations(new)
         if not dests:
             return None, False
+        origins = origin_destinations(new)
+        if not origins:
+            raise _bad("endpoint: a valid http or https URL", "endpoint")
         g = (old or {}).get("grant")
-        if g and all(h in (g.get("destinations") or {}) for h in dests):
+        if g and "_origins" in g and all(k in g["_origins"] for k in origins) and \
+                all(h in (g.get("destinations") or {}) for h in dests):
             kept = {h: g["destinations"][h] for h in dests}
-            return dict(g, destinations=kept), kept != g.get("destinations")
+            kept_origins = {k: g["_origins"][k] for k in origins}
+            updated = dict(g, destinations=kept, _origins=kept_origins)
+            return updated, updated != g
+        away_keys = self.away_origins(old, new)
         away = self.away(old, new)
         pid = new.get("id") or ""
         confirmed = bool(g and g.get("confirmed_by")) and not away
         now = _now_ms()
         if away:
-            want = self.confirm_token(pid, away, (old or {}).get("version", 0))
+            want = self.confirm_token(pid, away, (old or {}).get("version", 0),
+                                      origins=away_keys)
             if not (isinstance(confirm, str) and hmac.compare_digest(confirm, want)):
                 raise ProviderError(409, "confirm_needed", (
                     f"the questions' text would go to {', '.join(away)}, outside the LAN: send "
                     f"the same request again with this confirm to grant it"), "endpoint",
                     extra={"confirm": want, "destination": ", ".join(away), "lan": False})
             confirmed = True
-        outside = any(not lan for lan in dests.values())
-        return {"by": who, "at": now, "destinations": dests,
+        outside = any(not lan for lan in origins.values())
+        return {"by": who, "at": now, "destinations": dests, "_origins": origins,
                 "confirmed_by": (who if away else (g or {}).get("confirmed_by"))
                 if outside and confirmed else None,
                 "confirmed_at": (now if away else (g or {}).get("confirmed_at"))

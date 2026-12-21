@@ -48,6 +48,8 @@ def view(runner, h: dict) -> dict:
                              "policy", "timeout_ms", "payload", "endpoint", "target", "options",
                              "enabled", "created_at", "updated_at", "updated_by", "version",
                              "grant")}
+    if out["grant"] and "_destination" in out["grant"]:
+        out["grant"] = {k: v for k, v in out["grant"].items() if k != "_destination"}
     out["policy_effective"] = {s: runner.policy(h, s) for s in h["stages"]}
     out["secret"] = runner.store.secret_hint(h["id"], h["secret_ref"]) if h["kind"] == "http" \
         else None

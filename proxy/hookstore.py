@@ -31,6 +31,7 @@ import json
 import re
 import secrets as _rand
 import time
+from urllib.parse import urlsplit, urlunsplit
 
 from proxy import hookcall
 from proxy import hookstages as S
@@ -255,8 +256,30 @@ class HookStore:
         host = hookcall.destination(d["endpoint"])["host"]
         return {"host": host, "lan": hookcall.host_is_lan(host)}
 
-    def confirm_token(self, hid: str, host: str | None, version: int) -> str:
+    def destination_key(self, d: dict) -> str | None:
+        """A secret-free canonical destination, including scheme, port, path and a query hash."""
+        if d["kind"] != "http":
+            return None
+        try:
+            p = urlsplit(d["endpoint"])
+            port = p.port or (443 if p.scheme == "https" else 80)
+            host = (p.hostname or "").lower()
+            if not host:
+                return None
+            if ":" in host and not host.startswith("["):
+                host = f"[{host}]"
+            # Do not put a query credential in the grant; its hash still binds the exact URL.
+            query_hash = hashlib.sha256(p.query.encode()).hexdigest() if p.query else ""
+            return urlunsplit((p.scheme.lower(), f"{host}:{port}", p.path or "/", "",
+                               query_hash))
+        except (TypeError, ValueError):
+            return None
+
+    def confirm_token(self, hid: str, host: str | None, version: int, *,
+                      destination: str | None = None) -> str:
         msg = f"{hid}\0{host}\0{version}".encode()
+        if destination is not None:
+            msg += b"\0" + destination.encode()
         return hmac.new(self._secret, msg, hashlib.sha256).hexdigest()[:32]
 
     def _grant(self, old: dict | None, new: dict, who: str, confirm) -> tuple[dict | None, bool]:
@@ -264,13 +287,19 @@ class HookStore:
         if new["payload"] != "full":
             return None, False
         dest = self.destination(new)
+        key = self.destination_key(new)
+        if new["kind"] == "http" and key is None:
+            raise _bad("endpoint: a valid http or https URL", "endpoint")
         g = (old or {}).get("grant") if old else None
         same = (old is not None and old["payload"] == "full" and g is not None
-                and g.get("destination") == dest["host"])
+                and g.get("destination") == dest["host"]
+                and (g.get("_destination") == key if "_destination" in g
+                     else self.destination_key(old) == key))
         if same:
             return g, False
         if not dest["lan"]:
-            want = self.confirm_token(new["id"], dest["host"], (old or {}).get("version", 0))
+            want = self.confirm_token(new["id"], dest["host"], (old or {}).get("version", 0),
+                                      destination=key)
             if not (isinstance(confirm, str) and hmac.compare_digest(confirm, want)):
                 raise HookError(409, "confirm_needed", (
                     f"the full payload (prompts and answers as they are) would go to "
@@ -279,7 +308,8 @@ class HookStore:
                     extra={"confirm": want, "destination": dest["host"], "lan": False})
         now = _now_ms()
         return {"level": "full", "by": who, "at": now, "destination": dest["host"],
-                "lan": dest["lan"], "confirmed_by": None if dest["lan"] else who,
+                "_destination": key, "lan": dest["lan"],
+                "confirmed_by": None if dest["lan"] else who,
                 "confirmed_at": None if dest["lan"] else now}, True
 
     # ------------------------------------------------------------------ writes
