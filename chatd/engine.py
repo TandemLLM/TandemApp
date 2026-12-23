@@ -59,14 +59,6 @@ class Call:
         self.resp = resp
         self.closed = False
 
-    def cancel(self):
-        if not self.closed:
-            self.closed = True
-            try:
-                self.conn.close()
-            except Exception:
-                pass
-
     def events(self):
         data: list[str] = []
         try:
