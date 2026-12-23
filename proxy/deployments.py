@@ -302,8 +302,12 @@ class Deployments:
         if nid is None and bid:
             nid = ctx["by_backend"].get(bid)
         n = ctx["nodes"].get(nid) if nid else None
-        probe = next((p for p in n["probes"] if p.id == bid), None) if n else None
+        probe = next((p for p in n["probes"] if p.id == bid), None) if n and bid else None
         eid = m.get("engine") or getattr(probe, "via", None)
+        if bid is None and n and eid:
+            probe = next((p for p in n["probes"] if getattr(p, "via", None) == eid), None)
+            if probe:
+                bid = probe.id
         e = n["agent"].get(eid) if n and (eid or n.get("backend")) else None
         managed = bool(e and e.get("managed"))
         control_kind = "agent" if managed else "none"

@@ -831,6 +831,15 @@ class Run:
                 c = d.get("content")
                 if isinstance(c, str) and c:
                     self._content(c)
+                if self.tokens > 0 and self.tokens % 400 == 0:
+                    step_txt = self.svc.step_text(self, "text")
+                    step_think = self.svc.step_text(self, "thinking")
+                    if _has_repetition_loop(step_txt) or _has_repetition_loop(step_think):
+                        if hasattr(self.call, "cancel"):
+                            self.call.cancel()
+                        self.finish_reason = "length"
+                        finished = True
+                        break
                 for tc in d.get("tool_calls") or []:
                     if isinstance(tc, dict):
                         self._tool_delta(tc)
