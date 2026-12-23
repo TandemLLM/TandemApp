@@ -61,6 +61,9 @@ export const HEALTH_ACTIONS: Record<ActionId, readonly [string, boolean, boolean
   rotate_token: ['Rotate the token', true, false, 'fleet_trust'],
   upgrade: ['Upgrade', true, true, 'fleet_trust'],
   restart_chatd: ['Restart chatd', true, false, 'conductor_write'],
+  undrain: ['Undrain', true, false, 'conductor_write'],
+  remove_duplicate: ['Remove duplicate', true, false, 'fleet_trust'],
+  recover_local: ['Recovery steps', false, false, 'dashboard'],
   re_pair: ['How to pair again', false, false, 'dashboard'],
   pick_model: ['Pick a model', false, false, 'dashboard'],
   add_engine: ['Add engine', false, false, 'dashboard'],
@@ -123,6 +126,14 @@ export const HEALTH_FINDINGS: Record<string, readonly [Severity, ActionId | null
   token_expiring: ['info', null],
   token_limit_near: ['info', null],
   token_limit_reached: ['warning', null],
+  local_engine_unreachable: ['error', 'start'],
+  agent_unreachable: ['warning', 'recover_local'],
+  agent_auth_refused: ['error', 'recover_local'],
+  agent_identity_mismatch: ['error', 'recover_local'],
+  agent_engine_mismatch: ['warning', 'recover_local'],
+  engine_control_unavailable: ['warning', 'recover_local'],
+  duplicate_local_host: ['warning', 'remove_duplicate'],
+  node_drained: ['warning', 'undrain'],
 };
 
 export const actionView = (a: ActionId | null): HealthAction | null => (a === null ? null : { id: a, label: HEALTH_ACTIONS[a][0], changes: HEALTH_ACTIONS[a][1], confirm: HEALTH_ACTIONS[a][2] });
@@ -262,8 +273,18 @@ const controller = (o: Partial<ControllerSim> = {}): ControllerSim => ({
   socket: '/run/user/1000/podman/podman.sock', image: 'tandem-sandbox:1', linux: true, cgroup: true, freeGb: 212.4, statePath: '/home/tandem/.local/state/tandemapp', backendsDown: [], plugins: [], ...o,
 });
 
+interface LocalNodeSim {
+  id: string;
+  nodeId: string;
+  alias: string;
+  address: string;
+  findings: { code: string; facts: Facts; detail?: string }[];
+  checks: HealthCheck[];
+}
+
 interface Sim {
   hosts: HostSim[];
+  localNodes?: LocalNodeSim[];
   controller: ControllerSim;
   pairings: PairingSim[];
 }
@@ -324,6 +345,30 @@ function build(name: HealthScenario, t0: number): Sim {
           host({ id: 'spark-other', alias: 'spark-other', address: '192.0.2.113', http: 'other' }),
           host({ id: 'spark-notoken', alias: 'spark-notoken', address: '192.0.2.114', token: 'missing' }),
           host({ id: 'gpu-box', alias: 'gpu-box', address: 'gpu-box.tailnet.example', user: 'gpu', token: 'refused', model: 'Qwen3.8-Flash-Next' }),
+        ],
+        localNodes: [
+          {
+            id: 'node:spark-local',
+            nodeId: 'spark-local',
+            alias: 'gx10-dc1c',
+            address: '192.168.1.150',
+            findings: [
+              { code: 'local_engine_unreachable', facts: { node: 'gx10-dc1c', address: '127.0.0.1', port: 8020 } },
+              { code: 'agent_unreachable', facts: { node: 'gx10-dc1c', port: 7700 } },
+              { code: 'agent_auth_refused', facts: { node: 'gx10-dc1c' } },
+              { code: 'agent_identity_mismatch', facts: { node: 'gx10-dc1c', port: 7700 } },
+              { code: 'agent_engine_mismatch', facts: { node: 'gx10-dc1c', port: 8020 }, detail: 'agent points to port 8000' },
+              { code: 'engine_control_unavailable', facts: { node: 'gx10-dc1c', port: 8020 } },
+              { code: 'duplicate_local_host', facts: { alias: 'gx10-ssh', address: '127.0.0.1', node: 'gx10-dc1c' } },
+              { code: 'node_drained', facts: { node: 'gx10-dc1c' } },
+            ],
+            checks: [
+              { check: 'agent', ok: false, code: 'agent_unreachable' },
+              { check: 'engine', ok: false, code: 'local_engine_unreachable' },
+              { check: 'maintenance', ok: false, code: 'node_drained' },
+              { check: 'duplicates', ok: false, code: 'duplicate_local_host' },
+            ],
+          },
         ],
         controller: controller({
           chatd: 'down', chatdWhy: 'the watcher gave up for this hour', sandbox: 'no_image', cgroup: 'the memory controller is not delegated to user 1000', freeGb: 0.6,
@@ -388,6 +433,7 @@ function no(code: string, facts: Facts = {}, detail?: string | null, status?: nu
 export class MockHealth {
   scenario: HealthScenario;
   hosts: HostSim[] = [];
+  localNodes: LocalNodeSim[] = [];
   controller: ControllerSim = controller();
   refused: PairingSim[] = [];
   /** the release an upgrade goes to when the call names none (the controller's TANDEM_ENGINE_REF) */
@@ -413,6 +459,7 @@ export class MockHealth {
     const s = build(name, this.t0);
     this.scenario = name;
     this.hosts = s.hosts;
+    this.localNodes = s.localNodes ?? [];
     this.controller = s.controller;
     this.refused = s.pairings;
     this.cache.clear();
@@ -528,13 +575,15 @@ export class MockHealth {
 
   private all(fresh: boolean, now: number): Record<string, unknown> {
     const ids = this.rows(now).map((h) => h.id);
-    for (const k of [...this.cache.keys()]) if (k !== CONTROLLER && !ids.includes(k)) this.cache.delete(k);
+    const nids = this.localNodes.map((n) => n.id);
+    for (const k of [...this.cache.keys()]) if (k !== CONTROLLER && !ids.includes(k) && !nids.includes(k)) this.cache.delete(k);
     const ctl = this.target(CONTROLLER, now, { fresh });
+    const nodes = nids.map((id) => this.target(id, now, { fresh }));
     const engines = ids.map((id) => this.target(id, now, { fresh }));
     const pairings = this.pairings(now);
-    const every: HealthState[] = [ctl.state, ...engines.map((e) => e.state), ...pairings.map((p) => stateOf([p.finding]))];
+    const every: HealthState[] = [ctl.state, ...nodes.map((n) => n.state), ...engines.map((e) => e.state), ...pairings.map((p) => stateOf([p.finding]))];
     return {
-      contract_version: CONTRACT, checked_at: now, state: every.includes('error') ? 'error' : every.includes('warning') ? 'warning' : 'ok', setup: this.setup(now), controller: ctl, engines, pairings,
+      contract_version: CONTRACT, checked_at: now, state: every.includes('error') ? 'error' : every.includes('warning') ? 'warning' : 'ok', setup: this.setup(now), controller: ctl, ...(nodes.length ? { nodes } : {}), engines, pairings,
       actions: Object.fromEntries((Object.keys(HEALTH_ACTIONS) as ActionId[]).map((k) => [k, actionView(k)])),
     };
   }
@@ -568,13 +617,26 @@ export class MockHealth {
   /** One target's view: the kept one while it is young (CACHE_S; MIN_GAP_S with `fresh`), else
    *  checked now. `force` (after a fix) always checks. */
   private target(id: string, now: number, o: { fresh?: boolean; force?: boolean } = {}): HealthTarget {
-    const row = id === CONTROLLER ? null : this.row(id, now);
+    const local = this.localNodes.find((n) => n.id === id) ?? null;
+    const row = id === CONTROLLER || local ? null : this.row(id, now);
     const c = this.cache.get(id);
     if (!o.force && c) {
       const age = now - c.at;
       if (age < (o.fresh ? MIN_GAP_S : CACHE_S)) return { ...c.view, age_s: Math.round(age * 10) / 10, cached: true, limited: !!o.fresh };
     }
-    const body = row ? this.checkEngine(row, now) : this.checkController(now);
+    const body: TargetBody = local
+      ? {
+          id: local.id,
+          kind: 'node',
+          node_id: local.nodeId,
+          alias: local.alias,
+          address: local.address,
+          findings: local.findings.map((f) => healthFinding(f.code, f.facts, f.detail)),
+          checks: local.checks,
+        }
+      : row
+        ? this.checkEngine(row, now)
+        : this.checkController(now);
     const view: HealthTarget = { ...body, state: stateOf(body.findings), checked_at: now, age_s: 0, cached: false, limited: false };
     this.cache.set(id, { at: now, view });
     return { ...view };

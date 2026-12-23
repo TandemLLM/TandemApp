@@ -299,6 +299,26 @@
               "reason"
             ],
             "additionalProperties": false
+          },
+          "control": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "local",
+              "ssh",
+              "none"
+            ]
+          },
+          "maintenance": {
+            "type": "string",
+            "enum": [
+              "active",
+              "draining",
+              "drained"
+            ]
+          },
+          "engine_state": {
+            "type": "string"
           }
         },
         "required": [

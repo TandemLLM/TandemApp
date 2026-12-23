@@ -105,10 +105,14 @@ export class QseSparks extends MonitorPage {
     if (!isCurrent()) return;
     this.absent = false;
     if (topo) this.topo = topo;
-    const now: Partial<Record<MetricKey, Record<string, number | null>>> = {};
+    const now: Partial<Record<MetricKey, Record<string, number | null>>> = { ...this.now };
     NOW_KEYS.forEach((k, i) => {
       const m = nowAns[i];
-      if (m) now[k] = Object.fromEntries(m.series.map((x) => [x.node, lastValue(x.values)]));
+      if (m) {
+        now[k] = Object.fromEntries(
+          m.series.map((x) => [x.node, x.current ? (x.current.state === 'fresh' ? x.current.value : null) : lastValue(x.values)]),
+        );
+      }
     });
     this.now = now;
     if (mem) this.memory = mem.nodes;
@@ -303,8 +307,10 @@ export class QseSparks extends MonitorPage {
     const f = this.fleetState;
     const tabs = html`<nav class="sp-tabs" aria-label="Sparks views"><a href="#/sparks" class=${this.tab === 'list' ? 'is-on' : ''} aria-current=${this.tab === 'list' ? 'page' : 'false'}>List</a><a href="#/sparks/topology" class=${this.tab === 'topology' ? 'is-on' : ''} aria-current=${this.tab === 'topology' ? 'page' : 'false'}>Topology</a></nav>`;
     const lan = f?.nodes.filter((n) => n.transport === 'lan').length ?? 0;
-    const tun = (f?.nodes.length ?? 0) - lan;
-    const sub = f ? `${f.nodes.length} Spark${f.nodes.length === 1 ? '' : 's'} in this fleet${lan ? `: ${lan} on the LAN` : ''}${tun ? `${lan ? ',' : ':'} ${tun} rented through an SSH tunnel` : ''}.` : '';
+    const ssh = f?.nodes.filter((n) => n.transport === 'ssh').length ?? 0;
+    const tun = f?.nodes.filter((n) => n.transport === 'tunnel').length ?? 0;
+    const parts = [lan ? `${lan} on the LAN` : '', ssh ? `${ssh} over SSH` : '', tun ? `${tun} rented through an SSH tunnel` : ''].filter(Boolean);
+    const sub = f ? `${f.nodes.length} Spark${f.nodes.length === 1 ? '' : 's'} in this fleet${parts.length ? `: ${parts.join(', ')}` : ''}.` : '';
     const head = html`<header class="page-head sp-head" data-page="sparks"><div><div class="eyebrow">Fleet</div><h1>Sparks</h1>${sub ? html`<p class="page-sub">${sub}</p>` : nothing}</div><div class="sp-head-acts">${f?.nodes.length ? html`<button type="button" class="btn" data-act="update-fleet" @click=${() => this.openUpdate()}>Update fleet…</button>` : nothing}<a class="btn btn-primary" href="#/add-spark">+ Add Spark</a></div></header>${tabs}`;
     if (!f) return html`${head}${this.absent ? html`<p class="page-soon">The fleet comes from TandemApp’s controller, which this server does not run yet.</p>` : html`<div class="skeleton" style="height:240px"></div>`}`;
     return html`${head}<qse-update-progress .nodes=${f.nodes}></qse-update-progress>${this.tab === 'topology' ? this.topology() : this.table()}<p class="xs faint mon-foot">read ${clock(Date.now() / 1000)} · every 10 s while live</p>

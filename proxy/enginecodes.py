@@ -124,6 +124,39 @@ CATALOG: dict[str, tuple[int, str, str]] = {
                       "Pick a model from the list."),
     "not_ssh": (409, "{node} is not an engine host TandemApp reaches over SSH.",
                 "Pair the engine host by code under Add engine."),
+    "local_host_already_present": (409, "{node} ({address}) is already registered as this "
+                                        "controller's local Spark.",
+                                   "Manage it directly from Sparks or Health instead of pairing "
+                                   "it over SSH."),
+    # local Spark & agent health (full local control & recovery)
+    "local_engine_unreachable": (502, "The local engine on {node} at {address}:{port} does not "
+                                      "answer.",
+                                 "Start the engine from Health or Sparks, or check its logs if it "
+                                 "failed to boot."),
+    "agent_unreachable": (502, "TandemNode on {node} does not answer on port {port}.",
+                          "Start the TandemNode service (tandem-node check / systemctl --user "
+                          "start tandemnode) for full node actions."),
+    "agent_auth_refused": (401, "TandemNode on {node} refused this controller's local secret.",
+                           "Verify that TandemApp and TandemNode share the same secret file and "
+                           "restart TandemNode."),
+    "agent_identity_mismatch": (409, "The TandemNode answering on {node} reports a different node "
+                                     "identity.",
+                                "Verify which machine's agent is bound on port {port} before "
+                                "running node actions."),
+    "agent_engine_mismatch": (409, "TandemNode on {node} does not match the configured engine "
+                                   "port {port}: {detail}",
+                              "Point TandemNode at the same engine directory (--tandem-dir or "
+                              "~/.tandemllm/node/engines.json) as your backend."),
+    "engine_control_unavailable": (409, "TandemApp can observe {node} locally, but has no active "
+                                        "engine manager for port {port}.",
+                                   "Start TandemNode with --tandem-dir or set TANDEM_ENGINE_DIR "
+                                   "so TandemApp can start, stop, and restart the engine."),
+    "duplicate_local_host": (409, "{alias} ({address}) is an SSH entry pointing to this "
+                                  "controller's own machine ({node}).",
+                             "Review and remove the duplicate SSH registration so all traffic "
+                             "and controls use the local Spark."),
+    "node_drained": (409, "{node} is drained and takes no new inference requests.",
+                     "Undrain {node} once maintenance or engine recovery is complete."),
     # the health page (SRV-835): an engine host's state, then the controller's own
     "engine_loading": (503, "The engine on {host} is {state} and does not serve yet.",
                        "Wait until it serves; a large model takes some minutes to load."),
@@ -243,7 +276,7 @@ FACTS = ("address", "port", "host", "user", "dir", "tries_left", "state", "retry
 _GENERIC = {"tries_left": "some", "retry_after": "60", "port": "its port", "address": "the address",
             "host": "the engine host", "user": "the user", "dir": "the engine's folder",
             "detail": "no reason given", "expected": "one", "offered": "another",
-            "pinned": "another", "model": "asked for", "node": "This node",
+            "pinned": "another", "model": "asked for", "node": "This node", "alias": "that entry",
             "state": "starting", "path": "its folder", "image": "tandem-sandbox:1", "free_gb": "a few", "need_gb": "5",
             "backend": "named", "engine_api": "another version", "speaks": "another",
             "plugin": "named", "job": "by that id", "variable": "A variable",

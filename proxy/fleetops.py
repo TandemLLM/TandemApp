@@ -55,7 +55,8 @@ from proxy.relay import DRAIN_RETRY_S
 
 CONTRACT = "1.0"
 CONFIRM_S = 300.0
-DESTRUCTIVE = ("restart-engine", "reboot", "update", "forget", "release-lease")
+DESTRUCTIVE = ("start-engine", "stop-engine", "restart-engine", "reboot", "update", "forget",
+               "release-lease")
 ACTIONS = ("drain", "undrain") + DESTRUCTIVE
 LINK_BYTES = 64 << 20
 LINK_STREAMS = 4
@@ -152,7 +153,8 @@ class Ops:
             token = secrets.token_urlsafe(18)
             with self._lock:
                 self._tokens = {k: v for k, v in self._tokens.items() if v[3] > now}
-                binding = p["engines"][0]["id"] if action == "restart-engine" else ""
+                binding = p["engines"][0]["id"] if action in ("start-engine", "stop-engine",
+                                                              "restart-engine") else ""
                 self._tokens[token] = (nid, action, binding, now + CONFIRM_S)
             p["confirm"], p["expires_at"] = token, round(now + CONFIRM_S, 3)
         return p, kind or "conflict"
@@ -236,32 +238,74 @@ class Ops:
             p.update(allowed=False, blocked=f"{a} is not drained")
         p["impact"].append(f"new requests go to {a} again")
 
-    def _plan_restart_engine(self, p, row, src, engine):
+    def _plan_local_engine_op(self, p, row, src, action: str, engine):
+        """Plan start/stop/restart for an engine via TandemNode OR verified LocalControl."""
         a = row["alias"]
-        p["title"] = f"Restart the engine on {a}"
-        if self._agent(p, row, src):
-            return "no_agent"
-        engines = src.agent_engines()
-        p["engines"] = [{"id": e.get("id"), "kind": e.get("kind"), "port": e.get("port"),
-                         "managed": bool(e.get("managed")), "state": e.get("state"),
-                         "job": e.get("job")} for e in engines if isinstance(e.get("id"), str)]
-        if not p["engines"]:
-            p.update(allowed=False, blocked=f"{a} runs no engine TandemNode knows of")
-            return
-        pick = next((e for e in p["engines"] if e["id"] == engine), None) if engine else \
-            next((e for e in p["engines"] if e["managed"]), p["engines"][0])
-        if pick is None:
-            p.update(allowed=False, blocked=f"{a} has no engine {engine}")
-            return
-        p["job"] = pick["job"]
-        if not pick["managed"]:
-            p.update(allowed=False, blocked=f"this engine ({pick['id']}, port {pick['port']}) is "
-                                            f"not managed by TandemNode: it was started outside "
-                                            f"TandemNode, so TandemNode never stops or starts it")
-            return "not_managed"
-        p["engines"] = [pick] + [e for e in p["engines"] if e is not pick]
-        self._stops(p, row, src, "until the engine answers its health check again")
-        p["keeps"].append("the weights stay on the disk; a warm page cache makes the start short")
+        verb = {"start-engine": "Start", "stop-engine": "Stop", "restart-engine": "Restart"}[action]
+        p["title"] = f"{verb} the engine on {a}"
+        if isinstance(src, nodesource.AgentNode):
+            engines = src.agent_engines()
+            p["engines"] = [{"id": e.get("id"), "kind": e.get("kind"), "port": e.get("port"),
+                             "managed": bool(e.get("managed")), "state": e.get("state"),
+                             "job": e.get("job")} for e in engines if isinstance(e.get("id"), str)]
+            if not p["engines"]:
+                p.update(allowed=False, blocked=f"{a} runs no engine TandemNode knows of")
+                return "no_engine"
+            pick = next((e for e in p["engines"] if e["id"] == engine), None) if engine else \
+                next((e for e in p["engines"] if e["managed"]), p["engines"][0])
+            if pick is None:
+                p.update(allowed=False, blocked=f"{a} has no engine {engine}")
+                return "not_found"
+            p["job"] = pick["job"]
+            if not pick["managed"]:
+                p.update(allowed=False,
+                         blocked=f"this engine ({pick['id']}, port {pick['port']}) is not managed by "
+                                 f"TandemNode: open Health to verify its configuration or start it "
+                                 f"via local control")
+                return "not_managed"
+            p["engines"] = [pick] + [e for e in p["engines"] if e is not pick]
+            if action != "start-engine":
+                self._stops(p, row, src, "until the engine answers its health check again"
+                            if action == "restart-engine" else "until it is started again")
+            else:
+                p["impact"].append(f"TandemNode starts {pick['id']} on {a}")
+            p["keeps"].append("the weights stay on the disk; a warm page cache makes the start short")
+            return None
+        # Fallback: verified LocalControl on this controller's own machine (FULL CONTROL in TandemApp)
+        if row.get("endpoint") == "local":
+            local_backends = []
+            if hasattr(src, "engines"):
+                for pr in src.engines():
+                    b = self.fleet.cfg.backend(pr.id)
+                    if b is not None:
+                        local_backends.append(b)
+            pick_b = next((b for b in local_backends if engine and b["id"] == engine),
+                          local_backends[0] if local_backends else None)
+            res = self.fleet.control().resolve_engine(row, src, backend=pick_b, engine_id=engine)
+            if res.kind == "local" and res.managed:
+                p["engines"] = [{"id": res.engine_id or "local", "kind": "tandemllm",
+                                 "port": res.port or 8000, "managed": True, "state": "local",
+                                 "job": None}]
+                if action != "start-engine":
+                    self._stops(p, row, src, "until the engine answers its health check again"
+                                if action == "restart-engine" else "until it is started again")
+                else:
+                    p["impact"].append(f"TandemApp starts the local engine on {a} directly")
+                p["keeps"].append("the weights stay on the disk; a warm page cache makes the start short")
+                return None
+            if res.reason == "agent_engine_mismatch":
+                p.update(allowed=False, blocked=res.detail or "local engine directory port does not match configured backend")
+                return "not_managed"
+        return self._agent(p, row, src)
+
+    def _plan_start_engine(self, p, row, src, engine):
+        return self._plan_local_engine_op(p, row, src, "start-engine", engine)
+
+    def _plan_stop_engine(self, p, row, src, engine):
+        return self._plan_local_engine_op(p, row, src, "stop-engine", engine)
+
+    def _plan_restart_engine(self, p, row, src, engine):
+        return self._plan_local_engine_op(p, row, src, "restart-engine", engine)
 
     def _machine(self, p, row, src, action: str) -> str | None:
         a = row["alias"]
@@ -310,20 +354,33 @@ class Ops:
             p.update(allowed=False, blocked=f"{a} is the machine this controller runs on: it is "
                                             f"its own node and cannot be forgotten")
             return
-        paired = (row["trust"] or {}).get("kind") == "mtls"
-        p["removes"] += ([f"this controller's pin of {a}'s certificate, and {a}'s pin of this "
-                          f"controller (it can be paired again: tandem node pair)"] if paired
-                         else [f"the record of {a}: it was never paired"])
+        trust = row["trust"] or {}
+        kind = trust.get("kind")
+        paired_mtls = kind == "mtls"
+        paired_ssh = row.get("transport") == "ssh" or kind == "ssh"
+        if paired_mtls:
+            p["removes"] += [f"this controller's pin of {a}'s certificate, and {a}'s pin of this "
+                             f"controller (it can be paired again via tandem node pair)"]
+        elif paired_ssh:
+            p["removes"] += [f"this controller's SSH key pair, pinned host key, and HTTP token for "
+                             f"{a} (unpairs the SSH engine host record)"]
+        else:
+            p["removes"] += [f"the record of {a}: it was never paired"]
         p["removes"] += [f"{a}'s record here: alias, colour, icon, tags and the drain",
                          f"{a}'s metric history on this controller"]
         deps = ", ".join(d["name"] for d in self._deployments(row["id"]))
-        p["keeps"] += [f"TandemNode stays installed and running on {a}, without an owner",
-                       f"its engines keep running{': ' + deps if deps else ''}",
-                       f"weights and caches stay on {a}'s disk",
-                       f"the event log's lines about {a}"]
-        if paired and src.status()[0] == "off":
+        if paired_ssh:
+            p["keeps"] += [f"the engine on {a} keeps running{': ' + deps if deps else ''}",
+                           f"weights and caches stay on {a}'s disk",
+                           f"the event log's lines about {a}"]
+        else:
+            p["keeps"] += [f"TandemNode stays installed and running on {a}, without an owner",
+                           f"its engines keep running{': ' + deps if deps else ''}",
+                           f"weights and caches stay on {a}'s disk",
+                           f"the event log's lines about {a}"]
+        if paired_mtls and src.status()[0] == "off":
             p["impact"].append(f"{a} does not answer: it is forgotten here only, and keeps its "
-                               f"pin until `tandem node reset` on it")
+                               f"pin until tandem node reset is run on it")
 
     def _plan_release_lease(self, p, row, src, _):
         a = row["alias"]
@@ -368,7 +425,8 @@ class Ops:
         if not p["allowed"]:
             raise FleetError(501 if kind == "not_built" else 409, p["blocked"], kind)
         if action in DESTRUCTIVE:
-            binding = p["engines"][0]["id"] if action == "restart-engine" else ""
+            binding = p["engines"][0]["id"] if action in ("start-engine", "stop-engine",
+                                                          "restart-engine") else ""
             self._spend(nid, action, body.get("confirm"), now, binding)
         row = f._node_row(nid)
         a = row["alias"]
@@ -393,21 +451,35 @@ class Ops:
             out["text"] = f"{a} forgotten; its side: {got['node']}"
         else:
             src = f.source(row)
-            eid = p["engines"][0]["id"] if action == "restart-engine" else None
-            path = f"/node/engines/{eid}/restart" if eid else f"/node/maintenance/{action}"
-            st, doc = src.post(path)
-            if st != 202:
-                err = doc.get("error") or {}
-                raise FleetError(st if st in (409, 404, 502) else 502,
-                                 err.get("message") or f"{a}'s agent answered HTTP {st}",
-                                 err.get("type") or "unreachable")
-            what = f"the engine {eid} restarts" if eid else f"{action}s"
-            f.store.add_event("update" if action == "update" else "engine"
-                              if action == "restart-engine" else "node", nid,
-                              f"{a}: {what}{' (simulated)' if doc.get('simulated') else ''}",
-                              f"by {who}")
-            out.update(state="running", job=doc,
-                       text=f"{a} {what}" if action != "restart-engine" else f"on {a}, {what}")
+            eng_action = action in ("start-engine", "stop-engine", "restart-engine")
+            verb = action.split("-", 1)[0] if eng_action else action
+            eid = p["engines"][0]["id"] if eng_action else None
+            if eng_action and not isinstance(src, nodesource.AgentNode) and row.get("endpoint") == "local":
+                from proxy import enginectl
+                try:
+                    doc = f.control().run_local_action(verb)
+                except enginectl.CtlError as exc:
+                    raise FleetError(502, str(exc)[:260], "ctl_failed") from None
+                job = doc.get("job") if isinstance(doc, dict) else None
+                what = f"the local engine {verb}s"
+                f.store.add_event("engine", nid, f"{a}: {what}", f"by {who}")
+                out.update(state="running" if job else "done", job=job,
+                           text=f"on {a}, {what}")
+            else:
+                path = f"/node/engines/{eid}/{verb}" if eid else f"/node/maintenance/{action}"
+                st, doc = src.post(path)
+                if st != 202:
+                    err = doc.get("error") or {}
+                    raise FleetError(st if st in (409, 404, 502) else 502,
+                                     err.get("message") or f"{a}'s agent answered HTTP {st}",
+                                     err.get("type") or "unreachable")
+                what = f"the engine {eid} {verb}s" if eid else f"{action}s"
+                f.store.add_event("update" if action == "update" else "engine"
+                                  if eng_action else "node", nid,
+                                  f"{a}: {what}{' (simulated)' if doc.get('simulated') else ''}",
+                                  f"by {who}")
+                out.update(state="running", job=doc,
+                           text=f"{a} {what}" if not eng_action else f"on {a}, {what}")
         f.log(f"[fleet] {action} {a} ({nid}) by {who}")
         return out
 

@@ -77,17 +77,32 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
+def local_engine_info(fleet, alias: str | None = None) -> dict:
+    """Resolve this machine's local TandemLLM engine endpoint: {id, scheme, host, port, key}.
+    Raises FleetError 503 `no_engine` without one, or 409 `ambiguous_engine` if needed."""
+    from proxy.fleet import FleetError
+    engs = [b for b in fleet.engine_backends() if b["kind"] == "tandemllm"]
+    if not engs:
+        raise FleetError(503, f"{alias + ': ' if alias else ''}no TandemLLM engine on this "
+                              f"machine serves the Setup Guide", "no_engine")
+    eng = engs[0]
+    u = urllib.parse.urlsplit(eng["url"])
+    scheme = (u.scheme or "http").lower()
+    port = u.port or (443 if scheme == "https" else 80)
+    try:
+        key = fleet.cfg.key_for(eng["id"])
+    except Exception:                                                # noqa: BLE001
+        key = None
+    return {"id": eng["id"], "scheme": scheme, "host": u.hostname or "127.0.0.1",
+            "port": port, "key": key}
+
+
 def local_engine(fleet, alias: str | None = None) -> tuple[str, int]:
     """(host, port) of this machine's TandemLLM engine, the fleet's local `tandemllm` backend,
     which serves the Setup Guide over HTTP; FleetError 503 `no_engine` without one (`alias`, when
     given, names the node in its message)."""
-    from proxy.fleet import FleetError
-    eng = next((b for b in fleet.engine_backends() if b["kind"] == "tandemllm"), None)
-    if eng is None:
-        raise FleetError(503, f"{alias + ': ' if alias else ''}no TandemLLM engine on this "
-                              f"machine serves the Setup Guide", "no_engine")
-    u = urllib.parse.urlsplit(eng["url"])
-    return u.hostname, u.port or 80
+    info = local_engine_info(fleet, alias)
+    return info["host"], info["port"]
 
 
 class SetupRelay:
@@ -221,10 +236,19 @@ class SetupRelay:
             conn = src.client.connection(timeout=RELAY_TIMEOUT_S)
             target = f"/node/setup/{path}"
             h = src.client.headers()
+            via = "agent"
+            dest_label = f"{row['alias']}'s agent"
+            err_kind = "agent_unreachable"
         elif isinstance(src, nodesource.LocalNode):
-            host, port = local_engine(f, row["alias"])
-            conn = http.client.HTTPConnection(host, port, timeout=RELAY_TIMEOUT_S)
-            target, h = f"/v1/setup/{path}", {}
+            info = local_engine_info(f, row["alias"])
+            conn = (http.client.HTTPSConnection(info["host"], info["port"], timeout=RELAY_TIMEOUT_S)
+                    if info["scheme"] == "https"
+                    else http.client.HTTPConnection(info["host"], info["port"], timeout=RELAY_TIMEOUT_S))
+            target = f"/v1/setup/{path}"
+            h = {"Authorization": f"Bearer {info['key']}"} if info.get("key") else {}
+            via = "local_engine"
+            dest_label = f"the engine on {row['alias']} ({info['host']}:{info['port']})"
+            err_kind = "local_engine_unreachable"
         else:
             raise FleetError(503, f"{row['alias']} does not answer: {src.status()[1]}",
                              "unreachable")
@@ -237,8 +261,12 @@ class SetupRelay:
             r.sock = sock
         except OSError as exc:
             conn.close()
-            raise FleetError(502, f"{row['alias']}'s agent does not answer: "
-                                  f"{type(exc).__name__}: {exc}"[:200], "unreachable")
+            if via == "local_engine":
+                msg = (f"{dest_label} does not answer ({type(exc).__name__}: {exc}). "
+                       f"Start the engine or open Health to recover it.")
+            else:
+                msg = f"{dest_label} does not answer: {type(exc).__name__}: {exc}"
+            raise FleetError(502, msg[:260], "unreachable", extra={"code": err_kind})
         if w is not None:
             a = row["alias"]
             what = bound(w, body or {}, "/".join(sub))

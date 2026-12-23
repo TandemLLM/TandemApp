@@ -54,6 +54,7 @@ export class QseDev extends LightElement {
   @state() private streamState: StreamState = 'closed';
   @state() private scrollY = 0;
   @state() private viewportH = 420;
+  @state() private selectedLog: (LogLine & { node?: string }) | null = null;
   private stream: ResumableStream | null = null;
   private maxSeq = 0;
   private grepTimer: ReturnType<typeof setTimeout> | null = null;
@@ -381,7 +382,7 @@ export class QseDev extends LightElement {
                 (l) =>
                   'gap' in l
                     ? html`<div class="log-line log-gap" style="height:${ROW_H}px">gap: ${l.gap} lines dropped</div>`
-                    : html`<div class="log-line level-${l.level}" data-seq=${l.seq} data-node=${l.node ?? nothing} style=${virtual ? `height:${ROW_H}px` : ''}>
+                    : html`<div class="log-line level-${l.level} ${this.selectedLog?.seq === l.seq ? 'is-selected' : ''}" data-seq=${l.seq} data-node=${l.node ?? nothing} style=${virtual ? `height:${ROW_H}px` : ''} @click=${(e: Event) => !(e.target as HTMLElement).closest('a,button') && (this.selectedLog = this.selectedLog?.seq === l.seq ? null : l)}>
                         <span class="log-ts">${timeShort(l.ts)}</span>
                         ${l.node ? html`<span class="log-node">${this.chipOf(l.node)}</span>` : nothing}
                         <span class="log-tag tag-${l.source}">${l.source}</span>
@@ -397,6 +398,17 @@ export class QseDev extends LightElement {
             </div>
           </div>
         </div>
+        ${this.selectedLog
+          ? html`<div class="wm-log-detail" data-dev-log-detail>
+              <div class="wm-log-detail-h">
+                <span class="xs muted num">${this.selectedLog.ts} · ${this.selectedLog.source} · ${this.selectedLog.level}</span>
+                <span class="grow"></span>
+                ${copyButton(`${this.selectedLog.ts} ${this.selectedLog.level} ${this.selectedLog.msg}`, 'Copy full message')}
+                <button type="button" class="btn btn-ghost btn-sm" @click=${() => (this.selectedLog = null)}>Close</button>
+              </div>
+              <pre class="wm-log-detail-msg xs">${this.selectedLog.msg}</pre>
+            </div>`
+          : nothing}
         ${!this.follow && this.pending > 0 ? html`<button class="chip chip-float" @click=${() => this.resume()}>${icon('down')} ${this.pending} new line${this.pending === 1 ? '' : 's'}</button>` : nothing}
         ${total === 0 && this.streamState === 'open' ? html`<div class="console-empty">No lines at this level yet.</div>` : nothing}
       </div>

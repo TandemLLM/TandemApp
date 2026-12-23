@@ -14,6 +14,7 @@ import type { ChartEvent } from '../../charts/fleet-chart';
 import '../../charts/fleet-chart';
 import { refreshContext, type ContextContent } from '../../lib/context';
 import { refreshFleet } from '../../lib/fleet-state';
+import { segments } from '../../lib/engine-words';
 import { lastValue } from '../../lib/monitor';
 import type { View } from '../../lib/router';
 import { colourChoices, drainLine, editPatch, leaseWords, linksOf, nodeActions, type EditDraft } from '../../lib/sparks';
@@ -30,6 +31,10 @@ const CHARTS: MetricKey[] = ['tps', 'temp', 'power', 'mem'];
 const RANGES: Range[] = ['5m', '1h', '24h'];
 const ICONS: FleetNode['icon'][] = ['desk', 'cloud', 'rack'];
 const NOT_READ = 'not read from this Spark';
+
+function sayText(text: string): TemplateResult {
+  return html`${segments(text).map((s) => (s.code ? html`<code>${s.text}</code>` : s.text))}`;
+}
 
 @customElement('qse-spark-node')
 export class QseSparkNode extends MonitorPage {
@@ -188,7 +193,7 @@ export class QseSparkNode extends MonitorPage {
             <span class="sp-status ${tone}" data-status=${st}><span aria-hidden="true">${STATUS_GLYPH[st]}</span> ${statusWords(n)}</span>
             ${n.tags.map((t) => html`<span class="tag">${t}</span>`)}
           </div>
-          <p class="page-sub">${n.dmi || n.hw} · ${n.transport === 'tunnel' ? 'SSH tunnel' : 'LAN'} <span class="num">${n.address}</span> · TandemLLM <span class="num">${n.version || '—'}</span>${lease}</p>
+          <p class="page-sub">${n.dmi || n.hw} · ${n.transport === 'tunnel' ? 'SSH tunnel' : n.transport === 'ssh' ? 'SSH' : 'LAN'} <span class="num">${n.address}</span> · TandemLLM <span class="num">${n.version || '—'}</span>${lease}</p>
         </div>
         ${this.edit ? nothing : html`<button type="button" class="btn btn-sm" data-edit @click=${() => this.startEdit()}>${icon('edit')} Edit alias, colour, icon, tags</button>`}
       </header>`;
@@ -196,9 +201,24 @@ export class QseSparkNode extends MonitorPage {
 
   private banners(n: FleetNode): TemplateResult {
     const d = drainLine(n);
+    const op = n.operational;
+    const hasEngineIssue = !!op?.engines?.some((e) => e.http !== 'up');
+    const hasAgentIssue = op?.agent?.state === 'unreachable' || op?.agent?.state === 'auth_refused' || op?.agent?.state === 'identity_mismatch';
+    const showRecovery = hasEngineIssue || hasAgentIssue || !!op?.duplicate_of;
+    const targetId = n.transport === 'ssh' ? (op?.duplicate_of ? `node:${op.duplicate_of}` : n.id) : `node:${n.id}`;
+    const healthHref = `#/health/${encodeURIComponent(targetId)}`;
     return html`${d ? html`<div class="panel sp-banner is-drain" data-drain=${n.drain!.state} role="status"><span class="sp-banner-g" aria-hidden="true">◐</span><div><b>${d.title}</b><p class="small muted">${d.text}${n.drain!.by ? ` Drained by ${n.drain!.by} at ${clock(n.drain!.since)}.` : ''}</p></div>${n.drain!.state === 'drained' ? html`<button type="button" class="btn btn-sm" @click=${() => this.dialog?.open(n, 'undrain')}>Undrain</button>` : nothing}</div>` : nothing}
-      ${n.status === 'alert' ? html`<div class="panel sp-banner is-alert" role="status"><span class="sp-banner-g" aria-hidden="true">⚠</span><div><b>${n.status_text}</b><p class="small muted">See the alert in <a href="#/events">Events &amp; Alerts</a>${n.drain ? '' : `, or drain ${n.alias} until it is fixed`}.</p></div></div>` : nothing}
-      ${n.status === 'off' && !n.drain ? html`<div class="panel sp-banner is-off" role="status"><span class="sp-banner-g" aria-hidden="true">○</span><div><b>${n.alias} is off</b><p class="small muted">${n.status_text}</p></div></div>` : nothing}`;
+      ${n.status === 'alert' ? html`<div class="panel sp-banner is-alert" role="status"><span class="sp-banner-g" aria-hidden="true">⚠</span><div><b>${sayText(n.status_text)}</b><p class="small muted">See the alert in <a href="#/events">Events &amp; Alerts</a>${n.drain ? '' : `, or drain ${n.alias} until it is fixed`}.</p></div></div>` : nothing}
+      ${n.status === 'off' && !n.drain ? html`<div class="panel sp-banner is-off" role="status"><span class="sp-banner-g" aria-hidden="true">○</span><div><b>${n.alias} is off</b><p class="small muted">${sayText(n.status_text)}</p></div></div>` : nothing}
+      ${showRecovery
+        ? html`<div class="panel sp-banner is-alert" data-operational-banner role="status"><span class="sp-banner-g" aria-hidden="true">⚠</span><div><b>Operational status</b><p class="small muted">${[
+            op?.agent ? `Agent: ${op.agent.state.replace(/_/g, ' ')}` : '',
+            op?.engines?.length ? `Engine: ${op.engines.map((e) => `${e.http}${e.port ? ` (:${e.port})` : ''}`).join(', ')}` : '',
+            op?.duplicate_of ? 'Duplicate SSH entry for this local machine' : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')}</p></div><a class="btn btn-sm btn-primary" href=${healthHref} data-recover-health>Recover in Health</a></div>`
+        : nothing}`;
   }
 
   private chartsPanel(n: FleetNode): TemplateResult {
@@ -253,7 +273,7 @@ export class QseSparkNode extends MonitorPage {
     };
     const own = (l: FleetLink) => l.kind === 'lan' && l.rtt_ms == null && (l.note ?? '').includes('controller runs');
     return html`<section class="panel" data-panel="links">
-      <header class="panel-head"><div class="panel-titles"><h2 class="panel-title">Links</h2><p class="panel-sub">${n.inventory.cx7 == null ? 'no ConnectX port: no fabric on this Spark' : n.inventory.cx7}</p></div><div class="panel-tools"><a class="btn btn-ghost btn-sm" href="#/sparks/topology">Topology</a></div></header>
+      <header class="panel-head"><div class="panel-titles"><h2 class="panel-title">Links</h2><p class="panel-sub">${n.inventory.cx7 == null ? 'No ConnectX network interface detected' : n.inventory.cx7}</p></div><div class="panel-tools"><a class="btn btn-ghost btn-sm" href="#/sparks/topology">Topology</a></div></header>
       ${this.links.length
         ? this.links.map((l) => {
             const t = l.test;
@@ -289,8 +309,16 @@ export class QseSparkNode extends MonitorPage {
     const v = (x: string | null) => (x == null ? html`<span class="muted">${NOT_READ}</span>` : x);
     const p = n.pairing;
     const trust = p.state === 'local' ? 'this machine: the controller runs on it' : p.state === 'paired' ? html`paired by ${p.via}${p.paired_at ? ` ${since(p.paired_at)}` : ''}<div class="xs faint num">${p.fingerprint ? `${p.fingerprint.slice(0, 16)}…` : ''}${p.host_key ? ` · ${p.host_key}` : ''}</div>` : html`<span class="warn-ink">not paired</span>`;
+    const invSub =
+      n.inventory_source === 'agent'
+        ? 'Reported by TandemNode'
+        : n.inventory_source === 'process'
+          ? 'Read locally by TandemApp'
+          : n.inventory_source === 'none'
+            ? 'Inventory unavailable'
+            : 'as its TandemNode agent read it';
     return html`<section class="panel" data-panel="inventory">
-      <header class="panel-head"><div class="panel-titles"><h2 class="panel-title">Inventory</h2><p class="panel-sub">as its TandemNode agent read it</p></div></header>
+      <header class="panel-head"><div class="panel-titles"><h2 class="panel-title">Inventory</h2><p class="panel-sub">${invSub}</p></div></header>
       <dl class="kv">
         <div><dt>DMI model</dt><dd>${n.dmi || NOT_READ}</dd></div>
         <div><dt>hardware</dt><dd>${n.hw}</dd></div>
@@ -302,7 +330,7 @@ export class QseSparkNode extends MonitorPage {
         <div><dt>TandemLLM</dt><dd class="num">${n.version || NOT_READ}</dd></div>
         <div><dt>disks</dt><dd>${v(inv.disk)}</dd></div>
         <div><dt>NICs</dt><dd>${v(inv.nics)}</dd></div>
-        <div><dt>CX7</dt><dd>${inv.cx7 ?? html`<span class="muted">no ConnectX port</span>`}</dd></div>
+        <div><dt>CX7</dt><dd>${inv.cx7 ?? html`<span class="muted">No ConnectX network interface detected</span>`}</dd></div>
         <div><dt>trust</dt><dd>${trust}</dd></div>
         <div><dt>in the fleet</dt><dd>since ${new Date(n.since * 1000).toLocaleDateString('en-GB')} (${span(Date.now() / 1000 - n.since)})</dd></div>
       </dl>

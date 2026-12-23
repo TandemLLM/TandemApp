@@ -5,7 +5,7 @@
 // store stops asking and the shell shows the box as it does today, a fleet of none. Whether the
 // page's own /v1 (the data plane) reaches the controller is asked once (SRV-733, `gateway`).
 
-import type { FleetAlert, FleetDeployment, FleetNode } from '../api/fleet';
+import type { FleetAlert, FleetDeployment, FleetNode, FleetSummary } from '../api/fleet';
 import { fleet, gatewayHere, sparksOf } from '../api/fleet';
 import { describeError } from '../api/client';
 import { poll, type Poller } from './poll';
@@ -15,10 +15,15 @@ export interface FleetState {
   nodes: FleetNode[];
   deployments: FleetDeployment[];
   alerts: FleetAlert[];
-  /** each node's decode rate now, tok/s; absent before the first answer */
+  /** each node's decode rate now, tok/s; absent before the first fresh answer */
   tps: Record<string, number>;
   /** SRV-733: this page's /v1 reaches the controller (clients' requests are in its ledger) */
   gateway: boolean;
+  /** Truthful operational readiness summary from GET /v1/fleet/summary */
+  summary?: FleetSummary | null;
+  /** Last successful update timestamp (ms) and last poll error, if any */
+  updatedAt?: number;
+  lastError?: string | null;
 }
 
 /** null until the first answer, and for good on a server without the fleet API */
@@ -34,16 +39,37 @@ const emit = () => listeners.forEach((f) => f(state));
 async function loadFleet(): Promise<void> {
   const my = epoch;
   try {
-    const [n, d, a, gw] = await Promise.all([fleet.nodes(), fleet.deployments(), fleet.alerts(), state ? state.gateway : gatewayHere()]);
+    const [n, d, a, gw, sum] = await Promise.all([
+      fleet.nodes(),
+      fleet.deployments(),
+      fleet.alerts(),
+      state ? state.gateway : gatewayHere(),
+      fleet.summary().catch(() => null),
+    ]);
     if (my !== epoch) return;
     const first = !state;
-    state = { nodes: [...n.nodes, ...(n.backends ?? [])], deployments: d.deployments, alerts: a.alerts, tps: state?.tps ?? {}, gateway: gw };
+    state = {
+      nodes: [...n.nodes, ...(n.backends ?? [])],
+      deployments: d.deployments,
+      alerts: a.alerts,
+      tps: state?.tps ?? {},
+      gateway: gw,
+      summary: sum,
+      updatedAt: Date.now(),
+      lastError: null,
+    };
     emit();
     // the rates wait for the Sparks they belong to
     if (first) void fast?.refresh();
   } catch (e) {
     if (my !== epoch) return;
-    if (describeError(e).status === 404) stop(true);
+    const desc = describeError(e);
+    if (desc.status === 404) {
+      stop(true);
+    } else if (state) {
+      state = { ...state, lastError: desc.message };
+      emit();
+    }
   }
 }
 
@@ -52,8 +78,14 @@ async function loadRates(): Promise<void> {
   const m = await fleet.metrics({ source: 'all', metric: 'tps', range: '5m' });
   const tps: Record<string, number> = {};
   for (const s of m.series) {
-    const v = [...s.values].reverse().find((x) => x != null);
-    if (v != null) tps[s.node] = v;
+    if (s.current) {
+      if (s.current.state === 'fresh' && s.current.value != null) tps[s.node] = s.current.value;
+    } else {
+      const n = state.nodes.find((x) => x.id === s.node);
+      if (n?.status === 'off') continue;
+      const v = [...s.values].reverse().find((x) => x != null);
+      if (v != null) tps[s.node] = v;
+    }
   }
   state = { ...state, tps };
   emit();

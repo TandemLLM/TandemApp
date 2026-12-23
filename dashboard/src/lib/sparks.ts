@@ -34,7 +34,7 @@ export function linkWords(n: Pick<FleetNode, 'id' | 'transport'>, links: FleetLi
   const reach = mine.find((l) => l.kind !== 'fabric');
   const fab = mine.filter((l) => l.kind === 'fabric');
   const rtt = reach?.rtt_ms ?? null;
-  const kind = n.transport === 'tunnel' ? 'tunnel' : 'LAN';
+  const kind = n.transport === 'tunnel' ? 'tunnel' : n.transport === 'ssh' ? 'SSH' : 'LAN';
   const main = !reach ? `${kind} · no link reported` : rtt == null ? `${kind} · the controller runs here` : `${kind} · ${rtt < 10 ? rtt.toFixed(1) : Math.round(rtt)} ms`;
   const fabric = fab.length ? fab.map((l) => `fabric ${l.speed} ${l.state === 'up' ? '✓' : l.state}`).join(' · ') : 'no fabric link';
   return { main, fabric, rtt };
@@ -176,16 +176,28 @@ export interface ActionButton {
   danger: boolean;
 }
 
-/** The actions a node's page offers: Drain or Undrain, Restart engine, Reboot, Update, and Forget
+/** The actions a node's page offers: Drain or Undrain, Start/Stop/Restart engine, Reboot, Update, and Forget
  *  for an owned node or Release lease for a rented one. */
-export function nodeActions(n: Pick<FleetNode, 'drain' | 'lease_end'>): ActionButton[] {
-  return [
+export function nodeActions(n: Pick<FleetNode, 'drain' | 'lease_end' | 'capabilities' | 'operational'>): ActionButton[] {
+  const out: ActionButton[] = [
     n.drain ? { action: 'undrain', label: '◐ Undrain', danger: false } : { action: 'drain', label: '◐ Drain', danger: false },
+  ];
+  const engines = n.operational?.engines ?? [];
+  const hasDown = engines.some((e) => e.http !== 'up');
+  const hasUp = engines.some((e) => e.http === 'up');
+  if (n.capabilities?.['engine.start']?.available && hasDown) {
+    out.push({ action: 'start-engine', label: 'Start engine', danger: false });
+  }
+  if (n.capabilities?.['engine.stop']?.available && hasUp) {
+    out.push({ action: 'stop-engine', label: 'Stop engine', danger: false });
+  }
+  out.push(
     { action: 'restart-engine', label: 'Restart engine', danger: false },
     { action: 'reboot', label: 'Reboot', danger: false },
     { action: 'update', label: 'Update', danger: false },
     n.lease_end != null ? { action: 'release-lease', label: 'Release lease…', danger: true } : { action: 'forget', label: 'Forget…', danger: true },
-  ];
+  );
+  return out;
 }
 
 /** The button that runs a plan: what it says, and whether the alias must be typed first. */
@@ -193,6 +205,8 @@ export function confirmButton(p: Pick<ActionPlan, 'action' | 'title'>): { label:
   const label: Record<NodeAction, string> = {
     drain: 'Drain',
     undrain: 'Undrain',
+    'start-engine': 'Start engine',
+    'stop-engine': 'Stop engine',
     'restart-engine': 'Restart engine',
     reboot: 'Reboot',
     update: 'Update',

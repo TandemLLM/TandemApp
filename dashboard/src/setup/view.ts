@@ -28,6 +28,7 @@ import { LightElement, type Loadable } from '../ui/base';
 import { emptyState as emptyPanel, errorState, icon, skeleton } from '../ui/bits';
 import { isCancelled, isMissingSetupError, setConfirmer, setSetupNode, setupApi } from './api';
 import { fleetAbsent, fleetNow, onFleet, type FleetState } from '../lib/fleet-state';
+import { isControllerMode, resolveSetupTarget, type SetupTarget } from '../lib/setup-target';
 import { sparksOf, type FleetNode } from '../api/fleet';
 import { nodeChip } from '../ui/node-chip';
 import './node-confirm';
@@ -120,6 +121,8 @@ export class QseSetup extends LightElement {
   /** the community list's sync with GitHub (CONTRACT.md addition 3: on the weights step's open and on Refresh) */
   @state() private fleet: FleetState | null = null;
   @state() private communitySyncing = false;
+  @state() private blocked: Extract<SetupTarget, { kind: 'blocked' }> | null = null;
+  @state() private guideStarted = false;
 
   private store: Storage | null = null;
   private offFleet: (() => void) | null = null;
@@ -144,21 +147,18 @@ export class QseSetup extends LightElement {
     this.redirected = false;
     this.awaitingFleetRedirect = false;
     this.missingSetupFallback = null;
+    this.blocked = null;
+    this.guideStarted = false;
     // the chunk may load after the shell made the element: its bound properties come at the first
     // update, after this; the Spark is the route's
     this.node ??= parseHash().params.get('node');
-    const n = this.node ? fleetNow()?.nodes.find((x) => x.id === this.node) : null;
-    setSetupNode(this.node ? { id: this.node, alias: n?.alias ?? this.node } : null);
-    setConfirmer(this.node ? (plan) => this.querySelector<QseSetupConfirm>('qse-setup-confirm')!.ask(plan) : null);
-    this.offFleet = onFleet((f) => this.onFleetChange(f));
     this.store = safeStorage();
     const r = readSaved(this.store, this.key);
     this.wiz = r.state;
     this.storageProblem = r.problem;
     if (r.problem === 'corrupt' || r.problem === 'version') clearSaved(this.store, this.key);
-    void this.loadList();
-    this.devPoll = poll(() => this.loadDevice(), 5000);
-    this.devPoll.start();
+    this.offFleet = onFleet((f) => this.onFleetChange(f));
+    this.evaluateTarget(fleetNow());
     window.addEventListener('qse-setup-reset', this.onReset);
     window.addEventListener('qse-setup-unauthorized', this.onUnauthorized);
     window.addEventListener('qse-signed-in', this.onSignedIn);
@@ -169,9 +169,12 @@ export class QseSetup extends LightElement {
     this.awaitingFleetRedirect = false;
     this.missingSetupFallback = null;
     this.redirected = false;
+    this.blocked = null;
+    this.guideStarted = false;
     this.listSeq += 1;
     this.modelSeq += 1;
     this.devPoll?.stop();
+    this.devPoll = null;
     if (this.estTimer) clearTimeout(this.estTimer);
     if (this.planTimer) clearTimeout(this.planTimer);
     this.estCtrl?.abort();
@@ -183,6 +186,52 @@ export class QseSetup extends LightElement {
     setSetupNode(null);
     setConfirmer(null);
     super.disconnectedCallback();
+  }
+
+  private startGuide(): void {
+    if (this.guideStarted) return;
+    this.guideStarted = true;
+    const n = this.node ? (this.fleet ?? fleetNow())?.nodes.find((x) => x.id === this.node) : null;
+    setSetupNode(this.node ? { id: this.node, alias: n?.alias ?? this.node } : null);
+    setConfirmer(this.node ? (plan) => this.querySelector<QseSetupConfirm>('qse-setup-confirm')!.ask(plan) : null);
+    void this.loadList();
+    if (this.path.length > 0) this.syncFromRoute();
+    this.devPoll?.stop();
+    this.devPoll = poll(() => this.loadDevice(), 5000);
+    this.devPoll.start();
+  }
+
+  private evaluateTarget(f: FleetState | null): void {
+    const target = resolveSetupTarget({
+      explicitNode: this.node,
+      controller: isControllerMode() || !!f,
+      fleetLoaded: !!f,
+      fleetAbsent: fleetAbsent(),
+      nodes: f?.nodes ?? [],
+    });
+    if (target.kind === 'loading') {
+      this.blocked = null;
+      this.awaitingFleetRedirect = true;
+      return;
+    }
+    if (target.kind === 'blocked') {
+      this.blocked = target;
+      this.awaitingFleetRedirect = false;
+      this.devPoll?.stop();
+      this.devPoll = null;
+      return;
+    }
+    this.blocked = null;
+    if (target.kind === 'fleet') {
+      if (!this.node) {
+        this.redirectToNode(target.node);
+        return;
+      }
+      setSetupNode({ id: target.node, alias: target.alias });
+      this.startGuide();
+      return;
+    }
+    this.startGuide();
   }
 
   /** this guide's saved progress: its own per Spark */
@@ -202,6 +251,10 @@ export class QseSetup extends LightElement {
   /** signed in: everything the 401 stopped is asked again */
   private onSignedIn = (): void => {
     this.unauthorized = false;
+    if (!this.guideStarted || this.blocked) {
+      this.evaluateTarget(this.fleet ?? fleetNow());
+      return;
+    }
     if (this.list.state !== 'ready') void this.loadList();
     const id = this.path[0];
     if (id && this.model?.state !== 'ready') void this.loadModel(id);
@@ -243,6 +296,11 @@ export class QseSetup extends LightElement {
     if (this.node) {
       const n = f?.nodes.find((x) => x.id === this.node);
       if (n) setSetupNode({ id: this.node, alias: n.alias });
+      if (!this.guideStarted || this.blocked) this.evaluateTarget(f);
+      return;
+    }
+    if (!this.guideStarted || this.blocked) {
+      this.evaluateTarget(f);
       return;
     }
     if (!this.awaitingFleetRedirect) return;
@@ -400,6 +458,7 @@ export class QseSetup extends LightElement {
   }
 
   private syncFromRoute(): void {
+    if (!this.guideStarted || this.blocked) return;
     const [id, stepRaw] = this.path;
     if (!id) {
       // the tiles are a step, not a render detail: it goes through the reducer so the saved
@@ -732,6 +791,23 @@ export class QseSetup extends LightElement {
     const step = this.wiz.step;
     const m = this.m;
     const inModel = this.path.length > 0;
+    if (this.blocked) {
+      return html`<div class="view view-setup" data-step="blocked" data-setup-blocked=${this.blocked.reason}>
+        ${this.node ? this.renderNodeBar() : nothing}
+        <section class="panel setup-blocked">
+          <div class="eyebrow">Setup Guide unavailable</div>
+          <h2>${this.blocked.alias ? `Cannot reach ${this.blocked.alias}` : 'No Spark is ready'}</h2>
+          <p class="small">${this.blocked.message}</p>
+          <div class="row" style="margin-top:12px">
+            <a class="btn btn-primary" href=${this.blocked.healthHref} data-open-health>Open Health</a>
+            <button type="button" class="btn" @click=${() => this.evaluateTarget(this.fleet ?? fleetNow())}>Try again</button>
+          </div>
+        </section>
+      </div>`;
+    }
+    if (!this.guideStarted) {
+      return html`<div class="view view-setup" data-step="loading"><section class="panel">${skeleton(4)}</section></div>`;
+    }
     return html`<div class="view view-setup" data-step=${inModel ? step : 'models'}>
       ${this.node ? this.renderNodeBar() : nothing}
       <div class="setup">

@@ -18,6 +18,29 @@ import { checkSession } from '../monitor/data';
 
 const FOLLOW_MS = 1500;
 
+function actionHeading(action: NodeAction, alias: string): string {
+  switch (action) {
+    case 'drain':
+      return `Drain ${alias}`;
+    case 'undrain':
+      return `Undrain ${alias}`;
+    case 'start-engine':
+      return `Start engine on ${alias}`;
+    case 'stop-engine':
+      return `Stop engine on ${alias}`;
+    case 'restart-engine':
+      return `Restart engine on ${alias}`;
+    case 'reboot':
+      return `Reboot ${alias}`;
+    case 'update':
+      return `Update ${alias}`;
+    case 'forget':
+      return `Forget ${alias}`;
+    case 'release-lease':
+      return `Release lease on ${alias}`;
+  }
+}
+
 @customElement('qse-node-action')
 export class QseNodeAction extends LightElement {
   @state() private node: FleetNode | null = null;
@@ -135,7 +158,8 @@ export class QseNodeAction extends LightElement {
     }
     if (!p) return html`${this.error ? html`<p class="small err-ink">${this.error}</p>` : html`<div class="skeleton" style="height:120px"></div>`}`;
     const { typeAlias } = confirmButton(p);
-    return html`${p.blocked ? html`<p class="act-blocked warn-ink" data-act-blocked><span aria-hidden="true">⚠</span> ${p.blocked}</p>` : nothing}
+    const targetId = n.transport === 'ssh' ? (n.operational?.duplicate_of ? `node:${n.operational.duplicate_of}` : n.id) : `node:${n.id}`;
+    return html`${p.blocked ? html`<p class="act-blocked warn-ink" data-act-blocked><span aria-hidden="true">⚠</span> ${p.blocked} <a href=${`#/health/${encodeURIComponent(targetId)}`}>Open Health</a></p>` : nothing}
       ${p.engines.length > 1
         ? html`<label class="field act-engine"><span>Engine</span><select data-act-engine @change=${(e: Event) => ((this.engine = (e.target as HTMLSelectElement).value), void this.read())}>
             ${p.engines.map((e) => html`<option value=${e.id} ?selected=${e.id === (this.engine || p.engines[0].id)}>${e.id} · port ${e.port ?? '—'} · ${e.managed ? 'managed by TandemNode' : 'not managed by TandemNode'}</option>`)}
@@ -162,7 +186,7 @@ export class QseNodeAction extends LightElement {
       ${n && this.action
         ? html`<form method="dialog" class="act-body" @submit=${(e: Event) => (e.preventDefault(), ready && void this.run())}>
             <header class="act-head">
-              <h2 id="act-title">${p?.title ?? '…'}</h2>
+              <h2 id="act-title">${p?.title ?? actionHeading(this.action, n.alias)}</h2>
               ${nodeChip(n, { lg: true })}
             </header>
             ${this.body()}

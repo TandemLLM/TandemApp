@@ -395,7 +395,9 @@ def test_every_route_validates():
                              "managed": False, "job": None,
                              "member_states": [{"node": lid, "alias": HOSTNAME, "engine": None,
                                                 "backend": "eng", "model": "TandemLLM",
-                                                "managed": False, "state": "serving",
+                                                "managed": False, "control": "none",
+                                                "maintenance": "active", "engine_state": "up",
+                                                "state": "serving",
                                                 "text": "serving", "routable": True}]}], deps
             links = ok(get(px, "/v1/fleet/links")[1], "links")["links"]
             assert links == [{"id": f"lan-{lid}", "a": "lan", "b": lid, "kind": "lan",

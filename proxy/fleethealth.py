@@ -145,6 +145,9 @@ ACTIONS: dict[str, tuple[str, bool, bool, str]] = {
     "rotate_token": ("Rotate the token", True, False, "fleet_trust"),
     "upgrade": ("Upgrade", True, True, "fleet_trust"),
     "restart_chatd": ("Restart chatd", True, False, "conductor_write"),
+    "undrain": ("Undrain", True, False, "conductor_write"),
+    "remove_duplicate": ("Remove duplicate", True, False, "fleet_trust"),
+    "recover_local": ("Recovery steps", False, False, "dashboard"),
     "re_pair": ("How to pair again", False, False, "dashboard"),
     "pick_model": ("Pick a model", False, False, "dashboard"),
     "add_engine": ("Add engine", False, False, "dashboard"),
@@ -211,6 +214,15 @@ FINDINGS: dict[str, tuple[str, str | None]] = {
     # API tokens near or at their spend limit (SRV-873)
     "token_limit_near": ("info", None),
     "token_limit_reached": ("warning", None),
+    # local Spark & agent recovery
+    "local_engine_unreachable": ("error", "start"),
+    "agent_unreachable": ("warning", "recover_local"),
+    "agent_auth_refused": ("error", "recover_local"),
+    "agent_identity_mismatch": ("error", "recover_local"),
+    "agent_engine_mismatch": ("warning", "recover_local"),
+    "engine_control_unavailable": ("warning", "recover_local"),
+    "duplicate_local_host": ("warning", "remove_duplicate"),
+    "node_drained": ("warning", "undrain"),
 }
 
 ERR = enginecodes.error
@@ -256,7 +268,7 @@ def instance_of(f: dict) -> str | None:
     """Which one of its code a finding is, where a target has several: the backend or plugin it
     names (or the legacy variable, SRV-865); None for the others."""
     facts = f.get("facts") or {}
-    got = facts.get("backend") or facts.get("plugin") or facts.get("variable")
+    got = facts.get("backend") or facts.get("plugin") or facts.get("variable") or facts.get("alias")
     return str(got) if got is not None else None
 
 
@@ -454,39 +466,65 @@ class Health:
             return self.fix(sub[0], body, who)
         raise ERR("not_found", status=404)
 
+    def _node_rows(self, *, ensure: bool = True) -> list[dict]:
+        """Non-SSH Spark nodes (such as this controller's local Spark) checked in Health."""
+        if ensure:
+            self.fleet.ensure_local()
+        return [n for n in self.cfg.nodes()
+                if n.get("transport") != "ssh" and (n.get("trust") or {}).get("kind") != "ssh"]
+
+    def _resolve_target(self, tid: str) -> tuple[str, dict | None]:
+        """Return `(kind, row)` where kind is 'controller' | 'node' | 'engine'."""
+        if tid == CONTROLLER:
+            return CONTROLLER, None
+        if tid.startswith("node:"):
+            nid = tid[5:]
+            row = self.cfg.node(nid)
+            if row is None or row.get("transport") == "ssh" or (row.get("trust") or {}).get("kind") == "ssh":
+                raise ERR("not_found")
+            return "node", row
+        return "engine", self.onboarding._row(tid)
+
     # ------------------------------------------------------------------ the views
     def all(self, *, fresh: bool = False) -> dict:
         rows = self.onboarding._ssh_rows()
         ids = [r["id"] for r in rows]
+        nrows = self._node_rows()
+        nids = [f"node:{r['id']}" for r in nrows]
+        valid = {CONTROLLER, *ids, *nids}
         with self._lock:
-            for k in [k for k in self._cache if k != CONTROLLER and k not in ids]:
+            for k in [k for k in self._cache if k not in valid]:
                 del self._cache[k]
         out: dict = {}
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(PARALLEL, len(ids) + 1)),
+        all_tids = [CONTROLLER] + nids + ids
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(PARALLEL, len(all_tids))),
                                                    thread_name_prefix="health") as ex:
-            futs = {ex.submit(self.target, tid, fresh=fresh): tid for tid in [CONTROLLER] + ids}
+            futs = {ex.submit(self.target, tid, fresh=fresh): tid for tid in all_tids}
             for fut in concurrent.futures.as_completed(futs):
                 out[futs[fut]] = fut.result()
+        nodes = [out[i] for i in nids]
         engines = [out[i] for i in ids]
         pairings = self.pairings()
-        every = [out[CONTROLLER]] + engines + [{"state": state_of([p["finding"]])} for p in pairings]
+        every = [out[CONTROLLER]] + nodes + engines + [{"state": state_of([p["finding"]])} for p in pairings]
         worst = next((s for s in ("error", "warning") if any(t["state"] == s for t in every)), "ok")
         return {"contract_version": CONTRACT, "checked_at": self.clock(), "state": worst,
                 "setup": setup_state(self.fleet), "controller": out[CONTROLLER],
-                "engines": engines, "pairings": pairings,
+                "nodes": nodes, "engines": engines, "pairings": pairings,
                 "actions": {k: action_view(k) for k in ACTIONS}}
 
     def state_view(self) -> dict:
         """The kept answers' state and counts; nothing is checked (the menu's badge)."""
         ids = [r["id"] for r in self.onboarding._ssh_rows()]
+        nids = [f"node:{r['id']}" for r in self._node_rows(ensure=False)]
+        valid = {CONTROLLER, *ids, *nids}
         with self._lock:
-            kept = [(c[0], c[1]) for k, c in self._cache.items() if k == CONTROLLER or k in ids]
+            kept = [(c[0], c[1]) for k, c in self._cache.items() if k in valid]
         pairings = self.pairings()
         found = [f for _, v in kept for f in v["findings"]] + [p["finding"] for p in pairings]
         counts = {s: sum(1 for f in found if f["severity"] == s) for s in SEVERITIES}
         state = state_of(found) if kept or pairings else "unknown"
         return {"contract_version": CONTRACT, "state": state, "counts": counts,
-                "targets": {"total": len(ids) + 1, "checked": len(kept)},
+                "targets": {"total": len(valid), "checked": len(kept)},
                 "pairings": len(pairings),
                 "checked_at": min((t for t, _ in kept), default=None),
                 "age_s": (round(self.clock() - min(t for t, _ in kept), 1) if kept else None)}
@@ -499,8 +537,7 @@ class Health:
         """One target's view: from the cache while it is young (CACHE_S; MIN_GAP_S with `fresh`),
         else checked, one check of a target at a time. `force` (after a fix) checks again unless a
         check began after this call did."""
-        if tid != CONTROLLER:
-            self.onboarding._row(tid)                # not_found / not_ssh before anything runs
+        kind, row = self._resolve_target(tid)
         asked = self.clock()
         if not force:
             got = self._cached(tid, fresh)
@@ -516,8 +553,12 @@ class Health:
                 if got is not None:
                     return got
             now = self.clock()
-            view = self.check_controller() if tid == CONTROLLER else \
-                self.check_engine(self.onboarding._row(tid))
+            if kind == CONTROLLER:
+                view = self.check_controller()
+            elif kind == "node":
+                view = self.check_node(row)
+            else:
+                view = self.check_engine(row)
             view.update(checked_at=now, age_s=0.0, cached=False, limited=False,
                         state=state_of(view["findings"]))
             with self._lock:
@@ -539,6 +580,87 @@ class Health:
         if age < (MIN_GAP_S if fresh else CACHE_S):
             return dict(c[1], age_s=round(age, 1), cached=True, limited=fresh)
         return None
+
+    # ------------------------------------------------------------------ a Spark node (local/agent)
+    def check_node(self, row: dict) -> dict:
+        """Check a local or paired Spark node: agent reachability, local engine HTTP & control
+        authority, maintenance drain state, and duplicate SSH self-registrations."""
+        from proxy import fleetstate
+        src = self.fleet.source(row)
+        drain = self.fleet.ops.drain_view(row, src)
+        op, caps, _ = fleetstate.node_operational(self.fleet, row, src, drain)
+        found: list[dict] = []
+        checks: list[dict] = []
+        alias = row["alias"]
+        is_local = row.get("endpoint") == "local"
+
+        # 1. Agent check
+        ag = op.get("agent") or {}
+        ag_state = ag.get("state")
+        ag_port = ag.get("port") or 7700
+        if ag_state == "available":
+            checks.append(_check("agent", True))
+        elif ag_state == "disabled":
+            checks.append(_check("agent", None))
+        else:
+            ag_code = ag.get("reason") or "agent_unreachable"
+            if ag_code not in FINDINGS:
+                ag_code = "agent_unreachable"
+            f_ag = finding(ag_code, node=alias, port=ag_port)
+            f_ag["blocks"] = ["node.reboot", "node.update"]
+            found.append(f_ag)
+            checks.append(_check("agent", False, ag_code))
+
+        # 2. Engine HTTP & control checks
+        engs = op.get("engines") or []
+        any_down = False
+        for eng in engs:
+            bid = eng["backend"]
+            port = eng.get("port") or 8000
+            addr = eng.get("address") or "127.0.0.1"
+            if eng.get("http") == "down":
+                any_down = True
+                can_start = bool((caps.get("engine.start") or {}).get("available"))
+                f_eng = finding(
+                    "local_engine_unreachable" if is_local else "engine_down",
+                    action="start" if can_start else "recover_local",
+                    node=alias, host=alias, address=addr, port=port, backend=bid)
+                f_eng["blocks"] = ["setup.open", "assistant.load", "placement.estimate"]
+                if not can_start and ag_state != "available" and is_local:
+                    f_eng["caused_by"] = [ag.get("reason") or "agent_unreachable"]
+                found.append(f_eng)
+            if eng.get("reason") == "agent_engine_mismatch":
+                found.append(finding("agent_engine_mismatch", node=alias, port=port, backend=bid))
+            elif eng.get("control") == "none" and is_local and ag_state == "disabled":
+                found.append(finding("engine_control_unavailable", node=alias, port=port, backend=bid))
+        if engs:
+            checks.append(_check("engine", not any_down,
+                                 ("local_engine_unreachable" if is_local else "engine_down")
+                                 if any_down else None))
+        else:
+            checks.append(_check("engine", None))
+
+        # 3. Maintenance drain check
+        if drain is not None:
+            found.append(finding("node_drained", node=alias))
+            checks.append(_check("maintenance", False, "node_drained"))
+        else:
+            checks.append(_check("maintenance", True))
+
+        # 4. Duplicate SSH self-pairing check (local Spark only)
+        if is_local:
+            dups = fleetstate.duplicate_local_nodes(self.fleet)
+            for d in dups:
+                found.append(finding("duplicate_local_host", alias=d["alias"],
+                                     address=d.get("address") or "127.0.0.1", node=alias))
+            checks.append(_check("duplicates", not dups, "duplicate_local_host" if dups else None))
+
+        return {"id": f"node:{row['id']}", "kind": "node", "node_id": row["id"],
+                "alias": alias, "address": row.get("address") or None,
+                "operational": op, "capabilities": caps,
+                "commands": self.fleet.control().recovery_commands(
+                    row, engs[0]["port"] if engs else None),
+                "findings": found, "checks": checks}
 
     # ------------------------------------------------------------------ an engine host
     def ctl(self, row: dict) -> enginectl.EngineHostControl:
@@ -872,7 +994,7 @@ class Health:
         inst = b.get("instance")
         if inst is not None and (not isinstance(inst, str) or not 0 < len(inst) <= 200):
             raise ERR("bad_request", "instance is the backend or plugin a finding names")
-        row = None if tid == CONTROLLER else self.onboarding._row(tid)
+        kind, row = self._resolve_target(tid)
         alias = "TandemApp" if row is None else row["alias"]
         before = self.target(tid)
         offered = {f["action"]["id"] for f in before["findings"] if f["action"]} | {"retry"}
@@ -885,24 +1007,69 @@ class Health:
                  if f["action"] and f["action"]["id"] == action
                  and (inst is None or instance_of(f) == inst)]
         with self._busy(tid):
-            return self._fix(tid, row, alias, action, b, when, before, codes, who)
+            return self._fix(tid, kind, row, alias, action, b, when, before, codes, who)
 
-    def _fix(self, tid: str, row: dict | None, alias: str, action: str, b: dict, when: str,
-             before: dict, codes: list, who: str) -> dict:
+    def _fix(self, tid: str, kind: str, row: dict | None, alias: str, action: str, b: dict,
+             when: str, before: dict, codes: list, who: str) -> dict:
         out = {"contract_version": CONTRACT, "id": tid, "action": action, "done": True,
                "needs_confirm": False, "job": None, "result": None, "guide": None}
         if action == "retry":
-            if row is None:
+            if row is None or kind == "node":
                 self._probe_backends()
-        elif action in ("re_pair", "pick_model", "add_engine"):
+        elif action in ("re_pair", "pick_model", "add_engine", "recover_local"):
             out["guide"] = self.guide(action, row, before)
         elif action == "restart_chatd":
             out["job"] = self._restart_chatd(who)
             out["done"] = out["job"]["state"] == "done"
+        elif action == "undrain" and kind == "node" and row is not None:
+            self.fleet.ops.act(row["id"], "undrain", {}, who, self.clock())
+            out["result"] = {"undrained": row["id"]}
+        elif action == "remove_duplicate" and kind == "node":
+            from proxy import fleetstate
+            dups = fleetstate.duplicate_local_nodes(self.fleet)
+            inst_alias = b.get("instance")
+            pick = next((d for d in dups if inst_alias is None or d["alias"] == inst_alias), None)
+            if pick is None:
+                raise ERR("not_offered", "no matching duplicate SSH registration found", node=alias)
+            self.fleet._trusting(lambda t: t.release(pick["id"], True, who))
+            self._audit(who, "remove_duplicate", row,
+                        f"removed duplicate SSH registration {pick['alias']} ({pick['id']})")
+            out["result"] = {"removed": pick["id"], "alias": pick["alias"]}
         elif action == "start":
-            doc = self._ctl_call(row, lambda c: c.start())
-            out["job"] = doc.get("job")
-            self._audit(who, "start", row, "engine started from the health page")
+            if kind == "node" and row is not None:
+                src = self.fleet.source(row)
+                from proxy import nodesource
+                if isinstance(src, nodesource.AgentNode):
+                    engs = [e for e in src.agent_engines() if e.get("managed")]
+                    if not engs:
+                        raise ERR("engine_control_unavailable", node=alias)
+                    st, doc = src.post(f"/node/engines/{engs[0]['id']}/start", None)
+                    if st not in (202, 409):
+                        raise ERR("ctl_failed", f"agent answered HTTP {st}", host=alias)
+                    out["job"] = doc if isinstance(doc, dict) else None
+                elif row.get("endpoint") == "local":
+                    local_backends = [self.fleet.cfg.backend(pr.id) for pr in src.engines()] \
+                        if hasattr(src, "engines") else []
+                    local_backends = [b for b in local_backends if b is not None]
+                    pick_b = local_backends[0] if local_backends else None
+                    res = self.fleet.control().resolve_engine(row, src, backend=pick_b)
+                    if res.kind != "local" or not res.managed:
+                        raise ERR("engine_control_unavailable", res.detail, node=alias,
+                                  port=res.port or 8000)
+                    try:
+                        doc = self.fleet.control().run_local_action("start")
+                    except enginectl.CtlError as exc:
+                        raise ERR("ctl_failed", str(exc)[:220], host=alias) from None
+                    out["job"] = doc.get("job") if isinstance(doc, dict) else None
+                else:
+                    raise ERR("engine_control_unavailable",
+                              "remote Spark agent is unreachable", node=alias, port=7700)
+                self._probe_backends()
+                self._audit(who, "start", row, "local engine started from the health page")
+            else:
+                doc = self._ctl_call(row, lambda c: c.start())
+                out["job"] = doc.get("job")
+                self._audit(who, "start", row, "engine started from the health page")
         elif action == "rotate_token":
             hid = row["id"]
             doc = self._ctl_call(row, lambda c: self.onboarding.keys.rotate_http_token(
@@ -1034,6 +1201,16 @@ class Health:
 
     def guide(self, action: str, row: dict | None, view: dict) -> dict:
         """What the page shows for an action that changes nothing."""
+        if action == "recover_local":
+            cmds = view.get("commands") or (
+                self.fleet.control().recovery_commands(row) if row is not None else [])
+            steps = [f"{c['label']}: {c['command']}" for c in cmds] or [
+                "Run tandem-node check on this machine to verify TandemNode and engine ports.",
+                "Start TandemNode (systemctl --user start tandemnode) or set TANDEM_ENGINE_DIR.",
+            ]
+            return {"open": "health", "engine": (row or {}).get("id"),
+                    "address": (row or {}).get("address") or view.get("address"),
+                    "pinned": None, "offered": None, "commands": cmds, "steps": steps}
         if action == "re_pair":
             address = (row or {}).get("address") or view.get("address")
             hk = next((f["facts"] for f in view["findings"] if f["code"] == "host_key_changed"), {})

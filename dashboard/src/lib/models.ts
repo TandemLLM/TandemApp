@@ -5,7 +5,7 @@
 // placement plan's parts, the nodes a type takes, the body that creates the deployment. Weights: each
 // cell of the packs × Sparks matrix (present, in use, copying, missing, off) and a copy's words.
 
-import type { DeploymentNew, DeploymentStatus, DeploymentType, FleetDeployment, MemberState, Placement, PlacementNode, PlacementType, SplitLink, SplitPhase, SplitSide, WeightsCopyJob, WeightsMatrix } from '../api/fleet';
+import type { DeploymentMember, DeploymentNew, DeploymentStatus, DeploymentType, FleetDeployment, MemberState, Placement, PlacementNode, PlacementType, SplitLink, SplitPhase, SplitSide, WeightsCopyJob, WeightsMatrix } from '../api/fleet';
 import type { Scope } from './scope';
 
 export const TYPE_WORD: Record<DeploymentType, string> = { single: 'Single', replicas: 'Replicas', split: 'Split', role: 'Role' };
@@ -43,6 +43,14 @@ export function memberTone(s: MemberState): Tone {
   return 'err';
 }
 
+/** Human label for a member row: distinguishes drained from actively draining, and surfaces down engines. */
+export function memberStateWords(m: Pick<DeploymentMember, 'state' | 'maintenance' | 'engine_state'>): string {
+  if (m.maintenance === 'drained') {
+    return m.engine_state === 'down' ? 'drained · engine down' : 'drained';
+  }
+  return MEMBER_WORD[m.state];
+}
+
 /** the Overview's glyphs: a half for not all serving, an empty ring for none */
 export const STATUS_GLYPH: Record<DeploymentStatus, string> = { serving: '●', starting: '◐', degraded: '◐', down: '○', stopped: '○' };
 
@@ -50,11 +58,16 @@ export function statusTone(s: DeploymentStatus): Tone {
   return s === 'serving' ? 'ok' : s === 'down' ? 'err' : s === 'stopped' ? 'muted' : 'warn';
 }
 
-/** a record or derived, managed by TandemNode or not, in words */
-export function managedWords(d: Pick<FleetDeployment, 'record' | 'managed' | 'type'>): { label: string; text: string } {
+/** a record or derived, managed by TandemNode / local control or not, in words */
+export function managedWords(d: Pick<FleetDeployment, 'record' | 'managed' | 'type' | 'member_states'>): { label: string; text: string } {
+  const local = (d.member_states ?? []).some((m) => m.control === 'local');
   if (d.record === false)
     return { label: 'derived', text: 'An engine serves it that no record covers; TandemNode does not start or stop it. Record it to name it, scale it or move it.' };
-  if (d.managed) return { label: 'managed', text: 'A record; TandemNode starts and stops its engines.' };
+  if (d.managed) {
+    return local
+      ? { label: 'managed', text: 'A record; TandemApp manages its local engine.' }
+      : { label: 'managed', text: 'A record; TandemNode starts and stops its engines.' };
+  }
   return { label: 'unmanaged', text: 'A record; its engines were started outside TandemNode: start and stop them where they run.' };
 }
 

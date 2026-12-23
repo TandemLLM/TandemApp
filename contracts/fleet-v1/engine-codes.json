@@ -192,6 +192,51 @@
       "message": "{node} is not an engine host TandemApp reaches over SSH.",
       "fix": "Pair the engine host by code under Add engine."
     },
+    "local_host_already_present": {
+      "status": 409,
+      "message": "{node} ({address}) is already registered as this controller's local Spark.",
+      "fix": "Manage it directly from Sparks or Health instead of pairing it over SSH."
+    },
+    "local_engine_unreachable": {
+      "status": 502,
+      "message": "The local engine on {node} at {address}:{port} does not answer.",
+      "fix": "Start the engine from Health or Sparks, or check its logs if it failed to boot."
+    },
+    "agent_unreachable": {
+      "status": 502,
+      "message": "TandemNode on {node} does not answer on port {port}.",
+      "fix": "Start the TandemNode service (tandem-node check / systemctl --user start tandemnode) for full node actions."
+    },
+    "agent_auth_refused": {
+      "status": 401,
+      "message": "TandemNode on {node} refused this controller's local secret.",
+      "fix": "Verify that TandemApp and TandemNode share the same secret file and restart TandemNode."
+    },
+    "agent_identity_mismatch": {
+      "status": 409,
+      "message": "The TandemNode answering on {node} reports a different node identity.",
+      "fix": "Verify which machine's agent is bound on port {port} before running node actions."
+    },
+    "agent_engine_mismatch": {
+      "status": 409,
+      "message": "TandemNode on {node} does not match the configured engine port {port}: {detail}",
+      "fix": "Point TandemNode at the same engine directory (--tandem-dir or ~/.tandemllm/node/engines.json) as your backend."
+    },
+    "engine_control_unavailable": {
+      "status": 409,
+      "message": "TandemApp can observe {node} locally, but has no active engine manager for port {port}.",
+      "fix": "Start TandemNode with --tandem-dir or set TANDEM_ENGINE_DIR so TandemApp can start, stop, and restart the engine."
+    },
+    "duplicate_local_host": {
+      "status": 409,
+      "message": "{alias} ({address}) is an SSH entry pointing to this controller's own machine ({node}).",
+      "fix": "Review and remove the duplicate SSH registration so all traffic and controls use the local Spark."
+    },
+    "node_drained": {
+      "status": 409,
+      "message": "{node} is drained and takes no new inference requests.",
+      "fix": "Undrain {node} once maintenance or engine recovery is complete."
+    },
     "engine_loading": {
       "status": 503,
       "message": "The engine on {host} is {state} and does not serve yet.",
@@ -544,11 +589,11 @@
       "severity": "error",
       "action": null
     },
-    "trusted_proxy_invalid": {
+    "legacy_users_from_unreadable": {
       "severity": "warning",
       "action": null
     },
-    "legacy_users_from_unreadable": {
+    "trusted_proxy_invalid": {
       "severity": "warning",
       "action": null
     },
@@ -587,6 +632,38 @@
     "token_limit_reached": {
       "severity": "warning",
       "action": null
+    },
+    "local_engine_unreachable": {
+      "severity": "error",
+      "action": "start"
+    },
+    "agent_unreachable": {
+      "severity": "warning",
+      "action": "recover_local"
+    },
+    "agent_auth_refused": {
+      "severity": "error",
+      "action": "recover_local"
+    },
+    "agent_identity_mismatch": {
+      "severity": "error",
+      "action": "recover_local"
+    },
+    "agent_engine_mismatch": {
+      "severity": "warning",
+      "action": "recover_local"
+    },
+    "engine_control_unavailable": {
+      "severity": "warning",
+      "action": "recover_local"
+    },
+    "duplicate_local_host": {
+      "severity": "warning",
+      "action": "remove_duplicate"
+    },
+    "node_drained": {
+      "severity": "warning",
+      "action": "undrain"
     }
   },
   "actions": {
@@ -619,6 +696,24 @@
       "changes": true,
       "confirm": false,
       "route": "conductor_write"
+    },
+    "undrain": {
+      "label": "Undrain",
+      "changes": true,
+      "confirm": false,
+      "route": "conductor_write"
+    },
+    "remove_duplicate": {
+      "label": "Remove duplicate",
+      "changes": true,
+      "confirm": false,
+      "route": "fleet_trust"
+    },
+    "recover_local": {
+      "label": "Recovery steps",
+      "changes": false,
+      "confirm": false,
+      "route": "dashboard"
     },
     "re_pair": {
       "label": "How to pair again",

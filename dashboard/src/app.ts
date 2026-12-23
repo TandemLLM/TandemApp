@@ -60,6 +60,8 @@ import './ui/scope-bar';
 import { S } from './setup/strings';
 import { setCsrf } from './lib/csrf';
 import { clearAccountDrafts } from './lib/account-drafts';
+import { operationalPill } from './lib/operational-status';
+import { isControllerMode, setControllerMode } from './lib/setup-target';
 
 /** the Chat tab is in beta in 0.8.0 (docs/chat.md "known limitations"): a small pill beside it */
 const BETA = html`<span class="beta-pill" title="The Chat tab is in beta">Beta</span>`;
@@ -582,7 +584,11 @@ export class QseApp extends LightElement {
     let h: { mode?: string } | null;
     try {
       h = await fetch(apiBase() + '/health', { cache: 'no-store', credentials: 'same-origin' }).then((r) => {
-        if (r.headers.get('X-Tandem-Auth') === 'accounts') this.accounts = true;
+        if (r.headers.get('X-Tandem-Auth') === 'accounts') {
+          this.accounts = true;
+          setControllerMode(true);
+        }
+        if (r.headers.get('X-Tandem-Controller') === '1') setControllerMode(true);
         return r.ok ? r.json() : null;
       });
     } catch {
@@ -673,6 +679,14 @@ export class QseApp extends LightElement {
     }
     const st = this.status();
     const live = this.summary.state === 'ready' ? this.summary.data.live : null;
+    const pill = operationalPill({
+      offline: this.offline,
+      restarting: st === 'restarting',
+      setupMode: this.setupMode,
+      liveStatus: live?.status ?? null,
+      summary: this.fleet?.summary ?? null,
+      controller: isControllerMode() || !!this.fleet,
+    });
     const section = sectionOf(this.route.view);
     const desk = this.wclass === 'desk';
     void this.wsTick;
@@ -699,7 +713,7 @@ export class QseApp extends LightElement {
         <header class="topbar">
           <button type="button" class="icon-btn side-btn" data-side="left" aria-pressed=${railOpen} aria-label="Show or hide the menu" title="Menu" @click=${(e: Event) => this.toggleSide('rail', e)}>${icon(desk ? 'side-left' : 'menu')}</button>
           <a class="brand" href="#/overview" aria-label="TandemApp home"><span class="brand-mark" aria-hidden="true"><i></i><i></i></span><span class="brand-name">TandemApp</span></a>
-          <span class="pill pill-${st}" data-status=${st} role="status" title=${st === 'setup' ? S.setupModeBanner : nothing}>${st === 'setup' ? S.setupModePill : st}</span>
+          <a class="pill pill-${pill.tone}${pill.readiness === 'restarting' ? ' pill-restarting' : ''}" href=${pill.href} data-status=${pill.readiness} role="status" title=${st === 'setup' ? S.setupModeBanner : pill.detail}>${st === 'setup' ? S.setupModePill : pill.label}</a>
           ${live?.conductor ? html`<a class="pill pill-monitor is-${live.conductor.mode}" href="#/conductor?screen=monitor" data-monitor-mode=${live.conductor.mode} title="the session monitor's mode on this server (--conductor)">${modeWord(live.conductor)}</a>` : nothing}
           <nav class="crumb" aria-label="You are here">${c.group ? html`<span>${c.group}</span><span class="crumb-sl" aria-hidden="true">/</span>` : nothing}<b>${c.label}</b></nav>
           <span class="top-sp"></span>

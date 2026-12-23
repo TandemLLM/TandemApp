@@ -14,7 +14,8 @@
       "type": "string",
       "enum": [
         "engine",
-        "controller"
+        "controller",
+        "node"
       ]
     },
     "alias": {
@@ -73,7 +74,10 @@
               "disk",
               "backends",
               "plugins",
-              "engines"
+              "engines",
+              "agent",
+              "maintenance",
+              "duplicates"
             ]
           },
           "ok": {
@@ -241,6 +245,21 @@
         "string",
         "null"
       ]
+    },
+    "node_id": {
+      "type": "string"
+    },
+    "operational": {
+      "type": "object"
+    },
+    "capabilities": {
+      "type": "object"
+    },
+    "commands": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
     }
   },
   "required": [

@@ -390,15 +390,19 @@ class LocalNode:
 
     def address(self) -> str:
         """This machine's address on the network: the source address of its default route
-        (a UDP socket's connect sends nothing)."""
+        (a UDP socket's connect sends nothing). Never returns an unspecified address (0.0.0.0)."""
         if self._address is not None:
-            return self._address()
+            got = self._address()
+            return got if got and got not in ("0.0.0.0", "::") else "127.0.0.1"
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
                 s.connect(("192.0.2.1", 9))
-                return s.getsockname()[0]
+                got = s.getsockname()[0]
+                if got and got not in ("0.0.0.0", "::"):
+                    return got
         except OSError:
-            return "127.0.0.1"
+            pass
+        return "127.0.0.1"
 
     # ------------------------------------------------------------------ what it runs
     def sync(self, backends: list[dict]) -> None:
@@ -508,6 +512,21 @@ class LocalNode:
                 out[n] = self._read("sys", "class", "net", n, "operstate") == "up"
         return out
 
+    def _cx7_pci_count(self) -> int | None:
+        """Count Mellanox/NVIDIA ConnectX PCI devices (vendor 0x15b3), or None if sysfs PCI
+        cannot be inspected."""
+        base = self._p("sys", "bus", "pci", "devices")
+        try:
+            devs = os.listdir(base)
+        except OSError:
+            return None
+        count = 0
+        for d in devs:
+            vendor = (self._read("sys", "bus", "pci", "devices", d, "vendor") or "").lower()
+            if vendor == "0x15b3":
+                count += 1
+        return count
+
     def _fabric_rate(self, now: float, ports: dict) -> float | None:
         """Gb/s in and out over the fabric ports that are up; None with none up."""
         up = [n for n, ok in ports.items() if ok]
@@ -558,16 +577,23 @@ class LocalNode:
         drv2 = re.search(r"Driver Version:\s*([\d.]+)", smi)
         cuda = re.search(r"CUDA Version:\s*([\d.]+)", smi)
         ports = self.fabric_ports()
+        pci_cx = self._cx7_pci_count() if not ports else None
         h = self._last_host or self.host() or {}
         root_fs = next((f for f in h.get("fs") or [] if f.get("path") == "/"), None)
         nvme = any(d.get("nvme") for d in h.get("disks") or [])
+        if ports:
+            cx7_text = (f"{len(ports)} ConnectX port{'s' if len(ports) != 1 else ''} · "
+                        f"{sum(ports.values())} up" + "".join(
+                            f" · FW {v}" for v in self._firmware(ports)))
+        elif pci_cx and pci_cx > 0:
+            cx7_text = f"{pci_cx} ConnectX PCI device{'s' if pci_cx != 1 else ''} · driver not bound"
+        else:
+            cx7_text = None
         inv = {"serial": self.identity()["serial"], "os": os_name or None,
                "kernel": platform.release() or None,
                "driver": (drv or drv2).group(1) if (drv or drv2) else None,
                "cuda": cuda.group(1) if cuda else None,
-               "cx7": f"{len(ports)} ConnectX port{'s' if len(ports) != 1 else ''} · "
-                      f"{sum(ports.values())} up" + "".join(
-                          f" · FW {v}" for v in self._firmware(ports)) if ports else None,
+               "cx7": cx7_text,
                "disk": f"{'NVMe ' if nvme else ''}{_size(root_fs['total_bytes'])} · "
                        f"{_size(root_fs['free_bytes'])} free" if root_fs else None,
                "nics": self._nics()}

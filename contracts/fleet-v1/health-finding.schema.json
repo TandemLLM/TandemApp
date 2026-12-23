@@ -57,7 +57,15 @@
         "exposure_plain_http",
         "token_expiring",
         "token_limit_near",
-        "token_limit_reached"
+        "token_limit_reached",
+        "local_engine_unreachable",
+        "agent_unreachable",
+        "agent_auth_refused",
+        "agent_identity_mismatch",
+        "agent_engine_mismatch",
+        "engine_control_unavailable",
+        "duplicate_local_host",
+        "node_drained"
       ]
     },
     "severity": {
@@ -88,6 +96,9 @@
             "rotate_token",
             "upgrade",
             "restart_chatd",
+            "undrain",
+            "remove_duplicate",
+            "recover_local",
             "re_pair",
             "pick_model",
             "add_engine"
@@ -204,6 +215,18 @@
     },
     "detail": {
       "type": "string"
+    },
+    "caused_by": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   },
   "required": [

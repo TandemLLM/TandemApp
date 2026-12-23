@@ -23,7 +23,7 @@ import { fail, http, type Send } from './engines';
 
 export type Severity = 'error' | 'warning' | 'info';
 export type HealthState = 'ok' | 'warning' | 'error';
-export type ActionId = 'retry' | 'start' | 'rotate_token' | 'upgrade' | 'restart_chatd' | 're_pair' | 'pick_model' | 'add_engine';
+export type ActionId = 'retry' | 'start' | 'rotate_token' | 'upgrade' | 'restart_chatd' | 'undrain' | 'remove_duplicate' | 'recover_local' | 're_pair' | 'pick_model' | 'add_engine';
 
 /** What a finding's button does: `changes` false is a read or a guide; `confirm` asks first. */
 export interface HealthAction {
@@ -70,9 +70,11 @@ export interface HealthFinding {
   facts: HealthFacts;
   /** the other side's own words, when it gave some */
   detail?: string;
+  caused_by?: string[];
+  blocks?: string[];
 }
 
-export type CheckName = 'ssh' | 'host_key' | 'engine' | 'version' | 'model' | 'http' | 'token' | 'chatd' | 'sandbox' | 'memory_cgroup' | 'disk' | 'backends' | 'plugins' | 'engines';
+export type CheckName = 'ssh' | 'host_key' | 'engine' | 'version' | 'model' | 'http' | 'token' | 'chatd' | 'sandbox' | 'memory_cgroup' | 'disk' | 'backends' | 'plugins' | 'engines' | 'agent' | 'maintenance' | 'duplicates';
 
 /** One check that ran, in the order they ran; `ok` null: not run, an earlier one made it moot. */
 export interface HealthCheck {
@@ -91,7 +93,8 @@ export interface TokenHint {
 /** An engine host, or this controller (`id` controller). */
 export interface HealthTarget {
   id: string;
-  kind: 'engine' | 'controller';
+  kind: 'engine' | 'controller' | 'node';
+  node_id?: string;
   alias: string;
   address: string | null;
   state: HealthState;
@@ -102,6 +105,7 @@ export interface HealthTarget {
   limited: boolean;
   findings: HealthFinding[];
   checks: HealthCheck[];
+  commands?: { label: string; command: string; kind: 'check' | 'fix' }[];
   ssh?: { host: string | null; port: number; user: string | null };
   http?: { port: number | null; token: TokenHint };
   host_key?: string | null;
@@ -139,6 +143,7 @@ export interface HealthView {
   state: HealthState;
   setup: HealthSetup;
   controller: HealthTarget;
+  nodes?: HealthTarget[];
   engines: HealthTarget[];
   pairings: RefusedPairing[];
   actions: Record<ActionId, HealthAction | null>;
@@ -146,11 +151,12 @@ export interface HealthView {
 
 /** What an action that changes nothing answers: where to go, and the steps. */
 export interface HealthGuide {
-  open: 'add_engine' | 'model';
+  open: 'add_engine' | 'model' | 'health';
   engine: string | null;
   address: string | null;
   pinned: string | null;
   offered: string | null;
+  commands?: { label: string; command: string; kind: 'check' | 'fix' }[];
   steps: string[];
 }
 

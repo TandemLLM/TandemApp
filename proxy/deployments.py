@@ -304,9 +304,19 @@ class Deployments:
         probe = next((p for p in n["probes"] if p.id == bid), None) if n else None
         eid = m.get("engine") or getattr(probe, "via", None)
         e = n["agent"].get(eid) if n and (eid or n.get("backend")) else None
+        managed = bool(e and e.get("managed"))
+        control_kind = "agent" if managed else "none"
+        if not managed and n is not None and not n.get("backend"):
+            b_row = self.cfg.backend(bid) if bid else None
+            res = self.fleet.control().resolve_engine(n["row"], n["src"], backend=b_row,
+                                                      engine_id=eid)
+            if res.managed:
+                managed = True
+                control_kind = res.kind
+                eid = eid or res.engine_id
         return {"node": nid, "alias": n["row"]["alias"] if n else (nid or "?"), "engine": eid,
                 "backend": bid, "model": m.get("model") or rec["model"],
-                "managed": bool(e and e.get("managed")), "_n": n, "_e": e}
+                "managed": managed, "control": control_kind, "_n": n, "_e": e}
 
     def _state(self, mv: dict, rec: dict) -> tuple[str, str]:
         n, e, bid = mv["_n"], mv["_e"], mv["backend"]
@@ -317,7 +327,13 @@ class Deployments:
         if mv["node"] in (rec.get("options") or {}).get("leaving", []):
             return "leaving", "moving away: no new requests"
         if n["row"]["drain"]:
-            return "draining", f"{n['row']['alias']} is drained"
+            dv = self.fleet.ops.drain_view(n["row"], n["src"])
+            label = "drained" if (dv and dv["state"] == "drained") else "draining"
+            if bid and self.svc.table.backend_for(bid) is not None:
+                h = self.svc.health.view(bid)
+                if h["state"] == "down":
+                    return "draining", f"{n['row']['alias']} is {label} · down: {h['last_error'] or 'no answer'}"
+            return "draining", f"{n['row']['alias']} is {label}"
         if not bid or self.svc.table.backend_for(bid) is None:
             return "down", "no backend reaches its engine"
         why = _api_why(e)
@@ -466,10 +482,18 @@ class Deployments:
                 out["warn"] = " · ".join(warn)
         return out
 
-    @staticmethod
-    def _member_view(m: dict) -> dict:
+    def _member_view(self, m: dict) -> dict:
+        n = m.get("_n")
+        maint = "active"
+        if n is not None and not n.get("backend") and n["row"].get("drain"):
+            dv = self.fleet.ops.drain_view(n["row"], n["src"])
+            maint = dv["state"] if dv else "draining"
+        bid = m.get("backend")
+        eng_st = self.svc.health.view(bid)["state"] if bid and self.svc.table.backend_for(bid) else "unknown"
         out = {"node": m["node"] or "?", "alias": m["alias"], "engine": m["engine"],
                "backend": m["backend"], "model": m["model"], "managed": m["managed"],
+               "control": m.get("control", "agent" if m["managed"] else "none"),
+               "maintenance": maint, "engine_state": eng_st,
                "state": m["state"], "text": m["text"], "routable": m["routable"]}
         if m.get("check") is not None:
             out["check"] = dict(m["check"])
@@ -551,18 +575,24 @@ class Deployments:
                         st, txt = ("serving", "serving") if card["loaded"] else \
                             ("starting", "loading the model")
                     elif h["state"] == "down":
+                        # When a deployment record already covers this down backend, do not project
+                        # stale cached cards as additional phantom derived deployments.
+                        if any(bid == p.id for bid, _ in covered):
+                            continue
                         st, txt = "down", f"down · {h['last_error'] or 'no answer'}"
                     else:
                         st, txt = "starting", "waiting for the first health check"
+                    dv = self.fleet.ops.drain_view(n["row"], n["src"]) if n["row"]["drain"] else None
+                    maint = dv["state"] if dv else "active"
                     if n["row"]["drain"] and st == "serving":
-                        txt = f"serving · {n['row']['alias']} is drained"
-                    items.append((nid, n, p, e, card, row, st, txt))
+                        txt = f"serving · {n['row']['alias']} is {maint}"
+                    items.append((nid, n, p, e, card, row, st, txt, maint, h["state"]))
         count: dict[str, int] = {}
         for it in items:
             pub = it[5]["public_id"] or it[5]["model"]
             count[pub] = count.get(pub, 0) + 1
         out = []
-        for nid, n, p, e, card, row, st, txt in items:
+        for nid, n, p, e, card, row, st, txt, maint, hstate in items:
             pub = row["public_id"] or row["model"]
             api = pub if count[pub] == 1 and pub not in taken else f"{p.id}/{pub}"
             out.append({"id": api, "name": card["name"], "model": card["model"],
@@ -574,6 +604,8 @@ class Deployments:
                                            "engine": getattr(p, "via", None), "backend": p.id,
                                            "model": row["model"],
                                            "managed": bool(e and e.get("managed")),
+                                           "control": "agent" if (e and e.get("managed")) else "none",
+                                           "maintenance": maint, "engine_state": hstate,
                                            "state": "draining" if n["row"]["drain"] else st,
                                            "text": txt, "routable": st == "serving"
                                            and not n["row"]["drain"]}],
@@ -1205,12 +1237,14 @@ class Deployments:
                 if m["state"] == "serving":
                     p["impact"].append(f"{m['alias']}: serves already; warm-up only")
                 elif m["managed"]:
-                    p["impact"].append(f"{m['alias']}: TandemNode starts {m['engine']}, then one "
-                                       f"token warms it up")
+                    who_starts = "TandemApp starts the local engine" if m.get("control") == "local" \
+                        else f"TandemNode starts {m['engine']}"
+                    p["impact"].append(f"{m['alias']}: {who_starts}, then one token warms it up")
                 elif rec["type"] != "split":
-                    p.update(allowed=False, blocked=f"{m['alias']}: {m['engine'] or 'its engine'}"
-                                                    f" is not managed by TandemNode and does not "
-                                                    f"answer: start it where it runs")
+                    p.update(allowed=False,
+                             blocked=f"{m['alias']}: {m['engine'] or 'its engine'} has no active "
+                                     f"manager (TandemNode is unreachable and no verified local "
+                                     f"engine control is configured). Open Health to recover it.")
                     kind = "not_managed"
         elif action == "stop":
             p["title"] = f"Stop {name}"
@@ -1226,11 +1260,13 @@ class Deployments:
                 kind = self.split.plan_stop(rec, ms, p) or kind
             for m in ms if rec["type"] != "split" else []:
                 if m["managed"]:
-                    p["impact"].append(f"{m['alias']}: TandemNode stops {m['engine']}")
+                    who_stops = "TandemApp stops the local engine" if m.get("control") == "local" \
+                        else f"TandemNode stops {m['engine']}"
+                    p["impact"].append(f"{m['alias']}: {who_stops}")
                 elif m["state"] in ("serving", "starting", "draining") and rec["type"] != "split":
-                    p.update(allowed=False, blocked=f"{m['alias']}: {m['engine'] or 'its engine'}"
-                                                    f" is not managed by TandemNode: stop it where "
-                                                    f"it runs")
+                    p.update(allowed=False,
+                             blocked=f"{m['alias']}: {m['engine'] or 'its engine'} has no active "
+                                     f"manager: open Health to verify TandemNode or local control")
                     kind = "not_managed"
             p["keeps"].append("the record, its members and the weights on every node")
         else:
@@ -1448,32 +1484,46 @@ class Deployments:
         a, nid = m["alias"], m["node"]
         if self.svc.health.view(m["backend"])["state"] != "up" and not self._check(m["backend"]):
             if not m["managed"]:
-                raise DeployError(409, "not_managed", f"{m['engine'] or 'its engine'} is not "
-                                                      f"managed by TandemNode and does not answer")
+                raise DeployError(409, "not_managed", f"{m['engine'] or 'its engine'} has no "
+                                                      f"active manager and does not answer")
             src = m["_n"]["src"]
-            self._step(job, nid, a, "start", f"TandemNode starts {m['engine']}")
-            st, doc = src.post(f"/node/engines/{m['engine']}/start", None)
-            if st not in (202, 409):
-                raise DeployError(502, "start_failed", (doc.get("error") or {}).get("message")
-                                  or f"its agent answered HTTP {st}")
-            end = self.clock() + START_WAIT_S
-            while True:
-                stj, e = src.client.json("GET", f"/node/engines/{m['engine']}", timeout=10.0)
-                j = (e or {}).get("job") or {}
-                why = _api_why(e) if stj == 200 else None
-                if why is not None:
-                    # another engine API major: it will not serve here, so no need to wait; the
-                    # member's status reads the agent's engine view again
-                    src.forget_engines()
-                    raise DeployError(502, "start_failed", why)
-                if stj == 200 and e.get("state") == "up" and j.get("state") != "running":
-                    break
-                if j.get("state") == "failed":
-                    raise DeployError(502, "start_failed", j.get("message") or "its start failed")
-                if self.clock() >= end:
-                    raise DeployError(504, "start_timeout", f"{m['engine']} is not up after "
-                                                            f"{START_WAIT_S:.0f} s")
-                self.sleep(POLL_S)
+            if m.get("control") == "local":
+                from proxy import enginectl
+                self._step(job, nid, a, "start", "TandemApp starts the local engine")
+                try:
+                    self.fleet.control().run_local_action("start")
+                except enginectl.CtlError as exc:
+                    raise DeployError(502, "start_failed", str(exc)[:260]) from None
+                end = self.clock() + START_WAIT_S
+                while not self._check(m["backend"]):
+                    if self.clock() >= end:
+                        raise DeployError(504, "start_timeout",
+                                          f"local engine on {a} is not up after {START_WAIT_S:.0f} s")
+                    self.sleep(POLL_S)
+            else:
+                self._step(job, nid, a, "start", f"TandemNode starts {m['engine']}")
+                st, doc = src.post(f"/node/engines/{m['engine']}/start", None)
+                if st not in (202, 409):
+                    raise DeployError(502, "start_failed", (doc.get("error") or {}).get("message")
+                                      or f"its agent answered HTTP {st}")
+                end = self.clock() + START_WAIT_S
+                while True:
+                    stj, e = src.client.json("GET", f"/node/engines/{m['engine']}", timeout=10.0)
+                    j = (e or {}).get("job") or {}
+                    why = _api_why(e) if stj == 200 else None
+                    if why is not None:
+                        # another engine API major: it will not serve here, so no need to wait; the
+                        # member's status reads the agent's engine view again
+                        src.forget_engines()
+                        raise DeployError(502, "start_failed", why)
+                    if stj == 200 and e.get("state") == "up" and j.get("state") != "running":
+                        break
+                    if j.get("state") == "failed":
+                        raise DeployError(502, "start_failed", j.get("message") or "its start failed")
+                    if self.clock() >= end:
+                        raise DeployError(504, "start_timeout", f"{m['engine']} is not up after "
+                                                                f"{START_WAIT_S:.0f} s")
+                    self.sleep(POLL_S)
         why = self._agent_api_why(m)
         if why is not None:
             m["_n"]["src"].forget_engines()
@@ -1573,6 +1623,17 @@ class Deployments:
                                             f"managed by TandemNode")
             return
         src = m["_n"]["src"]
+        if m.get("control") == "local":
+            from proxy import enginectl
+            self._step(job, nid, a, "stop", "TandemApp stops the local engine")
+            try:
+                self.fleet.control().run_local_action("stop")
+            except enginectl.CtlError as exc:
+                raise DeployError(502, "stop_failed", str(exc)[:260]) from None
+            self._warm.pop((m["backend"], m["model"]), None)
+            self._check(m["backend"])
+            self._step(job, nid, a, "stopped", "stopped")
+            return
         self._step(job, nid, a, "stop", f"TandemNode stops {m['engine']}")
         st, doc = src.post(f"/node/engines/{m['engine']}/stop", None)
         if st not in (202, 409):

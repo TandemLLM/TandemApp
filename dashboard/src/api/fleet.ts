@@ -27,6 +27,67 @@ export interface NodeInventory {
   nics: string | null;
 }
 
+export interface NodeCapability {
+  available: boolean;
+  via?: string | null;
+  reason?: string | null;
+  recovery?: string | null;
+}
+
+export interface NodeOperationalEngine {
+  backend: string;
+  address: string | null;
+  port: number | null;
+  http: string;
+  control: 'agent' | 'local' | 'ssh' | 'none' | string;
+  management: 'managed' | 'external' | 'unknown' | string;
+  setup: 'available' | 'unavailable' | string;
+  reason: string | null;
+}
+
+export interface NodeOperational {
+  location: 'controller' | 'remote' | 'virtual' | 'unknown' | string;
+  resource_type: 'local_spark' | 'spark' | 'ssh_engine_host' | string;
+  telemetry: { via: 'agent' | 'process' | 'none' | string; state: 'available' | 'unavailable' | string };
+  agent: { state: string; address: string | null; port: number | null; reason?: string | null };
+  maintenance: { state: 'active' | 'draining' | 'drained' | string; inflight: number };
+  engines: NodeOperationalEngine[];
+  duplicate_of: string | null;
+}
+
+export type FleetReadiness = 'healthy' | 'idle' | 'setup_required' | 'unknown' | 'degraded' | 'maintenance' | 'restarting' | 'unavailable';
+
+export interface FleetSummary {
+  contract_version: string;
+  controller: 'online';
+  readiness: FleetReadiness;
+  deployments: { expected: number; serving: number; degraded: number; stopped: number };
+  members: { eligible: number; total: number; drained: number };
+  alerts: { active: number; unacked_errors: number };
+  duplicates: number;
+  primary_reason: string | null;
+  primary_target: string | null;
+  checked_at: number;
+}
+
+export interface DiagnosticsBundle {
+  format_version: string;
+  generated_at: number;
+  incident_id: string;
+  versions: Record<string, string>;
+  summary: Partial<FleetSummary>;
+  targets: unknown[];
+  deployments: unknown[];
+  findings: { target: string; code: string; severity: string; sentence: string; fix: string; caused_by?: string[]; blocks?: string[] }[];
+  alerts: unknown[];
+  recent_events: unknown[];
+  logs: unknown[];
+  collection_errors: { section: string; error: string }[];
+  redactions: Record<string, number>;
+  user_note: string;
+  markdown: string;
+}
+
 export interface FleetNode {
   id: string;
   alias: string;
@@ -51,6 +112,9 @@ export interface FleetNode {
   lease_end: number | null;
   cost_per_hour: number | null;
   inventory: NodeInventory;
+  inventory_source?: 'agent' | 'process' | 'none';
+  operational?: NodeOperational;
+  capabilities?: Record<string, NodeCapability>;
   pairing: NodePairing;
   /** maintenance (VIS-250): no new requests through the gateway; null when the node takes them */
   drain: NodeDrain | null;
@@ -91,7 +155,7 @@ export interface NodeDrain {
   inflight: number;
 }
 
-export const NODE_ACTIONS = ['drain', 'undrain', 'restart-engine', 'reboot', 'update', 'forget', 'release-lease'] as const;
+export const NODE_ACTIONS = ['drain', 'undrain', 'start-engine', 'stop-engine', 'restart-engine', 'reboot', 'update', 'forget', 'release-lease'] as const;
 export type NodeAction = (typeof NODE_ACTIONS)[number];
 
 /** A job the node's agent runs for an action (an engine's restart, a reboot, an update). */
@@ -389,6 +453,9 @@ export interface DeploymentMember {
   /** the id that backend serves the model under */
   model: string;
   managed: boolean;
+  control?: 'agent' | 'local' | 'ssh' | 'none';
+  maintenance?: 'active' | 'draining' | 'drained';
+  engine_state?: string;
   state: MemberState;
   text: string;
   /** takes requests now (only `serving` does) */
@@ -678,7 +745,22 @@ export interface MetricSeries {
   /** per-node capacity (memory: the usable unified memory), null when the metric has none */
   cap: number | null;
   /** one series per node in the source; null = no sample (node off, not yet paired, no fabric) */
-  series: { node: string; values: (number | null)[] }[];
+  series: {
+    node: string;
+    values: (number | null)[];
+    current?: {
+      value: number | null;
+      state: 'fresh' | 'stale' | 'unavailable';
+      sampled_at: number | null;
+      age_s: number | null;
+      reason: string | null;
+    };
+    attribution?: {
+      scope: 'node' | 'backend';
+      backend: string | null;
+      exclusive: boolean;
+    };
+  }[];
 }
 
 export interface NodeMemory {
@@ -1542,6 +1624,9 @@ export const fleet = {
   session: () => request<FleetSession>('/v1/fleet/session'),
   signIn: (password: string) => request<void>('/v1/fleet/session', post({ token: password }), 'none'),
   signOut: () => request<void>('/v1/fleet/session', { method: 'DELETE' }, 'none'),
+  summary: () => request<FleetSummary>('/v1/fleet/summary'),
+  diagnostics: (body: { target?: string | null; window_s?: number; include_logs?: boolean; include_network_details?: boolean; note?: string } = {}) =>
+    request<DiagnosticsBundle>('/v1/fleet/diagnostics', post(body)),
 };
 
 function post(body: unknown): RequestInit {

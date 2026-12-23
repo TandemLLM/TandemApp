@@ -294,11 +294,13 @@ def ctl_error(exc: enginectl.CtlError, *, host: str | None = None, port: int | N
 
 
 class Onboarding:
-    def __init__(self, fleet, *, clock=time.time, window=None, browser=None):
+    def __init__(self, fleet, *, clock=time.time, window=None, browser=None,
+                 allow_loopback_pair: bool = False):
         self.fleet = fleet
         self.clock = clock
         self.window = window or (lambda address, port: enginepair.Window(address, port))
         self.browser = browser or mdns.Browser()
+        self.allow_loopback_pair = allow_loopback_pair
         self._found: dict = {"engines": [], "browsed_at": None, "seconds": None, "lan": "not_run",
                              "finding": None}
         self._pending: dict[str, dict] = {}
@@ -719,6 +721,19 @@ class Onboarding:
             job = st.get("job") if isinstance(st.get("job"), dict) else None
         return {"contract_version": CONTRACT, "id": hid, "job": job, "progress": self.summary(job)}
 
+    def _guard_self_enrollment(self, address: str, port: int = 22) -> None:
+        """Refuse SSH/engine-host pairing against this controller's own local Spark before any
+        key install, token rotation, or duplicate registry entry is created."""
+        from proxy import fleetstate
+        dec = fleetstate.classify_enrollment(
+            self.fleet, address, port=port, allow_loopback=self.allow_loopback_pair)
+        if not dec.allowed:
+            if dec.classification == "local_machine":
+                raise ERR("local_host_already_present", dec.reason,
+                          address=address, node=dec.existing_alias or "this machine",
+                          alias=dec.existing_alias or "this machine")
+            raise ERR("bad_request", dec.reason)
+
     # ------------------------------------------------------------------ keeping a paired host
     def host_id(self, host_fp: str, address: str, ssh_port: int, *, proven: bool) -> str:
         """The id of the engine host behind `host_fp` (the module's THE HOST ID). A host at the
@@ -740,6 +755,7 @@ class Onboarding:
              host_type: str, host_fp: str, via: str, http_port: int | None, name: str | None,
              who: str, method: str) -> dict:
         """The fleet node of an engine host just paired (made, or updated in place), audited."""
+        self._guard_self_enrollment(address, ssh_port)
         t = enginectl.ssh_trust(host=address, user=ssh_user, key_id=key_id, host_key_type=host_type,
                                 host_key=host_fp, port=ssh_port, via=via,
                                 paired_at=round(self.clock(), 3))
@@ -852,6 +868,12 @@ class Onboarding:
         port = _port(b.get("port"), enginepair.DEFAULT_PORT)
         out = {"contract_version": CONTRACT, "address": address, "port": port, "reachable": False,
                "engine": False, "pairing": None, "fingerprint": None, "node": None, "finding": None}
+        try:
+            self._guard_self_enrollment(address, port)
+        except enginecodes.OnboardError as exc:
+            out["node"] = getattr(self.fleet, "_local_id", None)
+            out["finding"] = exc.finding()
+            return out
         w = self.window(address, port)
         try:
             st = w.status()
@@ -879,6 +901,7 @@ class Onboarding:
         b = _fields(body, {"address", "port", "fingerprint", "name"}, ("address",))
         address = _address(b["address"])
         port = _port(b.get("port"), enginepair.DEFAULT_PORT)
+        self._guard_self_enrollment(address, port)
         advertised = _fp(b.get("fingerprint"))
         name = _name(b.get("name"))
         w = self.window(address, port)
@@ -1003,6 +1026,7 @@ class Onboarding:
         pair, the pin and the node are kept. A failure undoes the pin and the token of a host
         that was not in the fleet, and is the control error's code."""
         host, port, user = item["host"], item["port"], item["user"]
+        self._guard_self_enrollment(host, port)
         hid = self.host_id(hk["fingerprint"], host, port, proven=False)
         root = self.root
         new = self.cfg.node(hid) is None
@@ -1050,6 +1074,7 @@ class Onboarding:
     def password_plan(self, body) -> dict:
         b = _fields(body, {"host", "port", "user", "engine_dir", "name"}, ("host", "user"))
         host, port, user = self._target(b)
+        self._guard_self_enrollment(host, port)
         engine_dir = _engine_dir(b.get("engine_dir"))
         name = _name(b.get("name"))
         hk = self.scan(host, port)
@@ -1126,6 +1151,7 @@ class Onboarding:
     def key_new(self, body) -> dict:
         b = _fields(body, {"host", "port", "user", "engine_dir", "from", "name"}, ("host", "user"))
         host, port, user = self._target(b)
+        self._guard_self_enrollment(host, port)
         engine_dir = _engine_dir(b.get("engine_dir"), absolute=True)
         guessed = engine_dir is None
         if guessed:

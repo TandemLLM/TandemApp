@@ -110,6 +110,35 @@ class Weights:
     def _packs(self, src) -> tuple[list[dict], dict | None, str | None]:
         """(packs, store, why none) of one node."""
         if not isinstance(src, nodesource.AgentNode):
+            # Local machine fallback: query local engine's /v1/setup/weights directly when up
+            if isinstance(src, nodesource.LocalNode):
+                from proxy import fleetsetup
+                try:
+                    info = fleetsetup.local_engine_info(self.fleet)
+                except Exception:                                    # noqa: BLE001
+                    return [], None, "no TandemLLM engine configured on this machine"
+                conn = (http.client.HTTPSConnection(info["host"], info["port"], timeout=5.0)
+                        if info["scheme"] == "https"
+                        else http.client.HTTPConnection(info["host"], info["port"], timeout=5.0))
+                hdrs = {"Accept": "application/json"}
+                if info.get("key"):
+                    hdrs["Authorization"] = f"Bearer {info['key']}"
+                try:
+                    conn.request("GET", "/v1/setup/weights", headers=hdrs)
+                    r = conn.getresponse()
+                    raw = r.read(1 << 20)
+                    if r.status == 200:
+                        doc = json.loads(raw)
+                        ws = doc.get("weights") or doc.get("installed") or []
+                        if isinstance(ws, list):
+                            return [w for w in ws if isinstance(w, dict)], doc.get("store"), None
+                except OSError:
+                    return [], None, (f"local engine at {info['host']}:{info['port']} does not "
+                                      f"answer (start the engine or TandemNode to list weights)")
+                except ValueError:
+                    pass
+                finally:
+                    conn.close()
             return [], None, "read without its TandemNode agent: its weights are not listed"
         try:
             st, doc = src.client.json("GET", "/node/weights", timeout=30.0)

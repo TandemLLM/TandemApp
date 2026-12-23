@@ -18,6 +18,9 @@
         "rotate_token",
         "upgrade",
         "restart_chatd",
+        "undrain",
+        "remove_duplicate",
+        "recover_local",
         "re_pair",
         "pick_model",
         "add_engine"
@@ -51,7 +54,8 @@
           "type": "string",
           "enum": [
             "add_engine",
-            "model"
+            "model",
+            "health"
           ]
         },
         "engine": {
@@ -82,6 +86,12 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "object"
           }
         }
       },

@@ -306,6 +306,9 @@ class Fleet:
         self.agent_for = agent_for or nodesource.agent_for
         self.agents: dict = {}                  # node id -> (endpoint and trust, source)
         self._via_agent = False
+        self._agent_reason = "agent_disabled" if agent is None else "agent_unreachable"
+        self._control = None
+        self.local_engine_dir: str | None = None
         self.port, self.bind = port, bind
         self.clock = clock
         self.log = log or (lambda msg: print(msg, flush=True))
@@ -655,20 +658,51 @@ class Fleet:
                 src.sync(backends)
         return lid
 
+    def control(self):
+        """Shared control & capability resolver (proxy/fleetcontrol.py)."""
+        if self._control is None:
+            from proxy import fleetcontrol
+            self._control = fleetcontrol.ControlResolver(
+                self, clock=self.clock, engine_dir=self.local_engine_dir)
+        return self._control
+
+    def local_agent_reason(self) -> str:
+        """Exact reason this controller's own machine is not currently using its TandemNode agent."""
+        if self.agent is None:
+            return "agent_disabled"
+        return self._agent_reason
+
     def here(self):
         """This machine's source: its TandemNode agent while it answers (and is this machine),
-        else this process."""
+        else this process. Retains the exact reason when falling back to in-process reads."""
         a = self.agent
         use = False
+        reason = "agent_disabled" if a is None else "agent_unreachable"
         if a is not None and self._local_id is not None:
-            ident = a.identity() if a.healthy() else None
-            use = ident is not None and ident["id"] == self._local_id
+            if a.healthy():
+                ident = a.identity()
+                if ident is None:
+                    reason = "agent_unreachable"
+                elif ident["id"] != self._local_id:
+                    reason = "agent_identity_mismatch"
+                else:
+                    use = True
+                    reason = "available"
+            else:
+                st_txt = (a.status()[1] or "").lower()
+                if "401" in st_txt or "403" in st_txt or "secret" in st_txt or "unauth" in st_txt:
+                    reason = "agent_auth_refused"
+                elif "timeout" in st_txt:
+                    reason = "agent_timeout"
+                else:
+                    reason = "agent_unreachable"
+        self._agent_reason = reason
         if use != self._via_agent:
             self._via_agent = use
             self.log(f"[fleet] this machine is read through its TandemNode agent at "
                      f"{a.endpoint}" if use else
-                     "[fleet] this machine is read in-process: its TandemNode agent does not "
-                     "answer")
+                     f"[fleet] this machine is read in-process: its TandemNode agent does not "
+                     f"answer ({reason})")
         if use and self._claimed_by is None:
             self._claim(a)
         return a if use else self.local
@@ -717,8 +751,15 @@ class Fleet:
             self.log(f"[fleet] this machine is node {row['alias']} ({row['id']}), "
                      f"colour {row['colour']}")
         else:
-            fields = {k: ident[k] for k in ("hw", "dmi", "serial", "address")
+            from proxy import fleetstate
+            fields = {k: ident[k] for k in ("hw", "dmi", "serial")
                       if ident[k] != row[k]}
+            new_addr = ident.get("address")
+            if new_addr != row["address"]:
+                # Reject unspecified (0.0.0.0) or transient loopback overwriting a valid LAN IP
+                if fleetstate.is_usable_lan_address(new_addr) or (
+                        not row["address"] and fleetstate.is_valid_host_address(new_addr)):
+                    fields["address"] = new_addr
             if row["endpoint"] != "local":
                 fields.update(endpoint="local", trust={"kind": "local"})
             if fields:
@@ -740,9 +781,9 @@ class Fleet:
         ep = row["endpoint"] or ""
         if row["transport"] == "ssh":
             return nodesource.Unreachable("an engine host over SSH: no TandemNode agent there; "
-                                          "its engine is controlled through `tandem remote`")
+                                          "its engine is controlled through tandem remote")
         if not ep.startswith(("http://", "https://")):
-            return nodesource.Unreachable("not paired: run `tandem node pair` on it and enter "
+            return nodesource.Unreachable("not paired: run tandem node pair on it and enter "
                                           "the code in Add Spark" if not row["trust"] else
                                           "not reachable: no node agent yet")
         key = (ep, json.dumps(row["trust"], sort_keys=True))
@@ -754,6 +795,7 @@ class Fleet:
         return got[1]
 
     def node_view(self, row: dict, now: float) -> dict:
+        from proxy import fleetstate
         src = self.source(row)
         status, text = src.status()
         inv = src.inventory()
@@ -765,6 +807,7 @@ class Fleet:
             status = "draining"
             text = f"draining · {drain['inflight']} in flight" if drain["state"] == "draining" \
                 else "drained · nothing in flight"
+        operational, capabilities, inv_src = fleetstate.node_operational(self, row, src, drain)
         return {"id": row["id"], "alias": row["alias"], "colour": row["colour"],
                 "icon": row["icon"], "tags": row["tags"], "class": row["class"],
                 "hw": row["hw"] or "unknown", "dmi": row["dmi"] or "unknown",
@@ -773,6 +816,8 @@ class Fleet:
                 "status": status, "status_text": text, "since": row["added_at"] / 1000,
                 "lease_end": None if lease is None else lease / 1000,
                 "cost_per_hour": row["cost_per_hour"], "inventory": inv,
+                "inventory_source": inv_src,
+                "operational": operational, "capabilities": capabilities,
                 "pairing": pairing_view(row), "drain": drain}
 
     def nodes(self, now: float) -> list[dict]:
@@ -973,6 +1018,15 @@ class Fleet:
             keys = [(i, of(i)) for i in ids]
         step, t0, count = window(rng, now)
         slots = [self.slots(step, t0 + i * step, now) for i in range(count)]
+        from proxy import fleetstate
+        # Count how many deployments share each backend so shared rings are explicitly flagged
+        backend_shares: dict[str, int] = {}
+        if kind == "deployment" and engine:
+            for d in self.deps.all():
+                for m in d.get("member_states") or []:
+                    b = m.get("backend")
+                    if b:
+                        backend_shares[b] = backend_shares.get(b, 0) + 1
         series = []
         with self._lock:
             for node, rkeys in keys:
@@ -989,14 +1043,29 @@ class Fleet:
                                if v is not None]
                         v = sum(got) if got else None
                     vals.append(None if v is None else round(v, 3))
-                series.append({"node": node, "values": vals})
+                series.append((node, rkeys, vals))
+        out_series = []
+        for node, rkeys, vals in series:
+            src_obj = srcs.get(node)
+            node_off = src_obj is not None and src_obj.status()[0] == "off"
+            eng_down = False
+            shared = 1
+            if engine:
+                bids = [k[1] for k in rkeys if k[0] == "backend"]
+                if bids:
+                    eng_down = all(self.svc.health.view(b).get("state") == "down" for b in bids)
+                    shared = max((backend_shares.get(b, 1) for b in bids), default=1)
+            cur, attr = fleetstate.series_current(
+                self, metric, rkeys, now,
+                node_off=node_off, engine_down=eng_down, shared_count=shared)
+            out_series.append({"node": node, "values": vals, "current": cur, "attribution": attr})
         caps = [srcs[n].usable() for n, _ in keys] if metric == "mem" else []
         cap = round(sum(c for c in caps if c is not None), 2) if any(
             c is not None for c in caps) else None
         unit, agg = METRICS[metric]
         return {"contract_version": CONTRACT, "source": source, "metric": metric, "unit": unit,
                 "agg": agg, "range": rng, "step_s": step, "t0": t0, "cap": cap,
-                "series": series}
+                "series": out_series}
 
     def slots(self, step: float, t: float, now: float) -> tuple[int, int, int]:
         """(tier, first slot, last slot) of the sample at `t`: the coarsest tier whose whole slots
@@ -1266,6 +1335,9 @@ class Fleet:
                 raise FleetError(exc.status, exc.message, exc.kind)
         if method == "GET" and len(parts) == 1:
             name = parts[0]
+            if name == "summary":
+                from proxy import fleetstate
+                return fleetstate.fleet_summary(self, now)
             if name == "nodes":
                 return {"contract_version": v, "nodes": self.nodes(now),
                         "backends": self.backends(now)}
@@ -1287,6 +1359,9 @@ class Fleet:
                 return {"contract_version": v, "alerts": self.watch.alerts()}
             if name == "rules":
                 return {"contract_version": v, "rules": self.watch.rules()}
+        if method == "POST" and parts == ["diagnostics"]:
+            from proxy import fleetdiagnostics
+            return fleetdiagnostics.build_bundle(self, body, now)
         if len(parts) >= 2 and parts[0] == "nodes" and members_mod.backend_of(parts[1]):
             return self._member_route(method, parts, now)
         if method == "GET" and len(parts) == 3 and parts[0] == "nodes" and parts[2] == "sample":

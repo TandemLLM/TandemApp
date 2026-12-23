@@ -83,6 +83,78 @@
                 "null"
               ]
             }
+          },
+          "current": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "fresh",
+                  "stale",
+                  "unavailable"
+                ]
+              },
+              "sampled_at": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "age_s": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "value",
+              "state",
+              "sampled_at",
+              "age_s",
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "attribution": {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "node",
+                  "backend"
+                ]
+              },
+              "backend": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "exclusive": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "scope",
+              "backend",
+              "exclusive"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

@@ -112,7 +112,7 @@ export class HealthFlow {
       this.take(v);
       this.error = null;
       if (this.signIn === 'read') this.signIn = null;
-      if (o.fresh) this.limited = [v.controller, ...v.engines].some((x) => x.limited);
+      if (o.fresh) this.limited = [v.controller, ...(v.nodes ?? []), ...v.engines].some((x) => x.limited);
     } catch (e) {
       if (e instanceof SignInNeeded) this.signIn = 'read';
       else {
@@ -159,7 +159,7 @@ export class HealthFlow {
   private take(v: HealthView): void {
     this.view = merged(this.view, v);
     this.readAt = { at: this.now(), checked: v.checked_at };
-    for (const t of [v.controller, ...v.engines]) this.saw(t);
+    for (const t of [v.controller, ...(v.nodes ?? []), ...v.engines]) this.saw(t);
     this.settle();
   }
 

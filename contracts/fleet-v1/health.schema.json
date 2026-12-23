@@ -106,6 +106,9 @@
                 "rotate_token",
                 "upgrade",
                 "restart_chatd",
+                "undrain",
+                "remove_duplicate",
+                "recover_local",
                 "re_pair",
                 "pick_model",
                 "add_engine"
@@ -143,6 +146,9 @@
                 "rotate_token",
                 "upgrade",
                 "restart_chatd",
+                "undrain",
+                "remove_duplicate",
+                "recover_local",
                 "re_pair",
                 "pick_model",
                 "add_engine"
@@ -180,6 +186,9 @@
                 "rotate_token",
                 "upgrade",
                 "restart_chatd",
+                "undrain",
+                "remove_duplicate",
+                "recover_local",
                 "re_pair",
                 "pick_model",
                 "add_engine"
@@ -217,6 +226,9 @@
                 "rotate_token",
                 "upgrade",
                 "restart_chatd",
+                "undrain",
+                "remove_duplicate",
+                "recover_local",
                 "re_pair",
                 "pick_model",
                 "add_engine"
@@ -254,6 +266,9 @@
                 "rotate_token",
                 "upgrade",
                 "restart_chatd",
+                "undrain",
+                "remove_duplicate",
+                "recover_local",
                 "re_pair",
                 "pick_model",
                 "add_engine"
@@ -291,6 +306,9 @@
                 "rotate_token",
                 "upgrade",
                 "restart_chatd",
+                "undrain",
+                "remove_duplicate",
+                "recover_local",
                 "re_pair",
                 "pick_model",
                 "add_engine"
@@ -328,6 +346,9 @@
                 "rotate_token",
                 "upgrade",
                 "restart_chatd",
+                "undrain",
+                "remove_duplicate",
+                "recover_local",
                 "re_pair",
                 "pick_model",
                 "add_engine"
@@ -365,6 +386,129 @@
                 "rotate_token",
                 "upgrade",
                 "restart_chatd",
+                "undrain",
+                "remove_duplicate",
+                "recover_local",
+                "re_pair",
+                "pick_model",
+                "add_engine"
+              ]
+            },
+            "label": {
+              "type": "string"
+            },
+            "changes": {
+              "type": "boolean"
+            },
+            "confirm": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "label",
+            "changes",
+            "confirm"
+          ],
+          "additionalProperties": false
+        },
+        "undrain": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "enum": [
+                "retry",
+                "start",
+                "rotate_token",
+                "upgrade",
+                "restart_chatd",
+                "undrain",
+                "remove_duplicate",
+                "recover_local",
+                "re_pair",
+                "pick_model",
+                "add_engine"
+              ]
+            },
+            "label": {
+              "type": "string"
+            },
+            "changes": {
+              "type": "boolean"
+            },
+            "confirm": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "label",
+            "changes",
+            "confirm"
+          ],
+          "additionalProperties": false
+        },
+        "remove_duplicate": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "enum": [
+                "retry",
+                "start",
+                "rotate_token",
+                "upgrade",
+                "restart_chatd",
+                "undrain",
+                "remove_duplicate",
+                "recover_local",
+                "re_pair",
+                "pick_model",
+                "add_engine"
+              ]
+            },
+            "label": {
+              "type": "string"
+            },
+            "changes": {
+              "type": "boolean"
+            },
+            "confirm": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "label",
+            "changes",
+            "confirm"
+          ],
+          "additionalProperties": false
+        },
+        "recover_local": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "enum": [
+                "retry",
+                "start",
+                "rotate_token",
+                "upgrade",
+                "restart_chatd",
+                "undrain",
+                "remove_duplicate",
+                "recover_local",
                 "re_pair",
                 "pick_model",
                 "add_engine"
@@ -400,6 +544,12 @@
         "add_engine"
       ],
       "additionalProperties": false
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "health-target.schema.json"
+      }
     }
   },
   "required": [

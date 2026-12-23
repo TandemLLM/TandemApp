@@ -13,7 +13,7 @@ import { SIGN_IN, segments } from '../../lib/engine-words';
 import type { DialogState, HealthFlow } from '../../lib/health-flow';
 import { FINDING_PAGE, SEVERITY_WORDS, actionOf, ago, busyWords, cardTarget, cardsOf, factsOf, fingerprintsOf, foldWords, guideLink, isGuide, pairAgain, reachOf, stateWords, traceOf, verdict, type Card, type Fact, type Note, type Row, type Stop, type StopState } from '../../lib/health';
 import { SETTINGS_TABS } from '../../lib/menu';
-import { icon, skeleton } from '../../ui/bits';
+import { copyButton, icon, skeleton } from '../../ui/bits';
 
 export interface HealthHandlers {
   refresh(): void;
@@ -27,6 +27,7 @@ export interface HealthHandlers {
   apply(): void;
   back(): void;
   close(): void;
+  exportDiagnostics?: () => void;
 }
 
 /** a mark a state: never a colour alone */
@@ -136,6 +137,13 @@ function findingRow(f: HealthFlow, row: Row, card: Card, on: HealthHandlers): Te
     <div class="hl-row-b">
       <p class="hl-say"><span class="sr-only">${SEVERITY_WORDS[x.severity]}: </span>${say(x.sentence)}</p>
       <p class="hl-fix" data-fix>${say(x.fix)}</p>
+      ${x.caused_by?.length || x.blocks?.length
+        ? html`<p class="xs muted hl-causal" data-causal>
+            ${x.caused_by?.length ? html`<span>Caused by: <code>${x.caused_by.join(', ')}</code></span>` : nothing}
+            ${x.caused_by?.length && x.blocks?.length ? ' · ' : nothing}
+            ${x.blocks?.length ? html`<span>Blocks: ${x.blocks.join(', ')}</span>` : nothing}
+          </p>`
+        : nothing}
       ${row.pairing ? html`<p class="small muted" data-pairing><span class="num hl-wrap">${row.pairing.address}:${row.pairing.port}</span>, refused ${ago(f.since(row.pairing.at))}</p>` : nothing}
       ${fps
         ? html`<dl class="hl-fps" data-fingerprints>${fps.map((p) => html`<div><dt>${p.label}</dt><dd class="num hl-wrap">${p.value}</dd></div>`)}</dl>
@@ -149,7 +157,12 @@ function findingRow(f: HealthFlow, row: Row, card: Card, on: HealthHandlers): Te
     ${g && link
       ? html`<div class="hl-row-x"><div class="hl-guide" data-guide=${g.open}>
           <ol class="hl-steps">${g.steps.map((s) => html`<li>${say(s)}</li>`)}</ol>
-          <a class="btn btn-sm" href=${link.href} data-act="guide-open">${link.label}</a>
+          ${g.commands?.length
+            ? html`<div class="hl-cmds" data-guide-commands>${g.commands.map(
+                (c) => html`<div class="hl-cmd-row"><span class="xs muted">${c.label}</span><code>${c.command}</code>${copyButton(c.command, `Copy ${c.label}`)}</div>`,
+              )}</div>`
+            : nothing}
+          ${g.open !== 'health' ? html`<a class="btn btn-sm" href=${link.href} data-act="guide-open">${link.label}</a>` : nothing}
         </div></div>`
       : nothing}
   </li>`;
@@ -214,10 +227,11 @@ export function healthView(f: HealthFlow, on: HealthHandlers, o: { focus?: strin
   const vd = verdict(v);
   const cards = cardsOf(v);
   const left = f.refreshLeft();
-  const oldest = Math.max(...[v.controller, ...v.engines].map((t) => f.age(t)));
+  const oldest = Math.max(...[v.controller, ...(v.nodes ?? []), ...v.engines].map((t) => f.age(t)));
   const when = f.refreshing ? 'Checking everything…' : f.limited && left > 0 ? 'Checked a moment ago: this is that answer.' : `Checked ${ago(oldest)}.${left > 0 ? ` Again in ${left} s.` : ''}`;
   const tools = html`<div class="hl-head-a">
     ${v.setup.first_page === 'add_engine' ? html`<a class="btn btn-primary" href="#/add-engine" data-act="setup">${v.actions.add_engine?.label ?? 'Add engine'}</a>` : nothing}
+    ${on.exportDiagnostics ? html`<button type="button" class="btn" data-act="export-diagnostics" @click=${on.exportDiagnostics}>${icon('down')} Export diagnostics</button>` : nothing}
     <button type="button" class="btn" data-act="refresh" ?disabled=${f.refreshing || left > 0} @click=${on.refresh}>${icon('refresh')} ${v.actions.retry?.label ?? 'Check again'}</button>
     <span class="small muted hl-checked" data-checked ?data-limited=${f.limited && left > 0}>${when}</span>
   </div>`;

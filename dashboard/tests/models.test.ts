@@ -519,6 +519,8 @@ describe('cold-load Setup Guide fleet redirect (setup/view.ts)', () => {
       awaitingFleetRedirect: false,
       missingSetupFallback: null,
       redirected: false,
+      blocked: null,
+      guideStarted: false,
       onReset: () => {},
       onUnauthorized: () => {},
       onSignedIn: () => {},

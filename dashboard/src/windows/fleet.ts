@@ -16,7 +16,7 @@ import type { ChartEvent } from '../charts/fleet-chart';
 import type { NodeSeries } from '../charts/modes';
 import { onFleet, sparksOnly, type FleetState } from '../lib/fleet-state';
 import { currentScope, onScope, resolveScope, scopeSource, type Scope } from '../lib/scope';
-import { icon } from '../ui/bits';
+import { copyButton, icon } from '../ui/bits';
 import { nodeChip, statusWords } from '../ui/node-chip';
 import { chartEvents } from '../views/monitor/data';
 import { Feed, WindowBody } from './base';
@@ -76,6 +76,7 @@ export class QseWinLogs extends FleetBody {
   @state() private boxOnly = false;
   @state() private error: string | null = null;
   @state() private loaded = false;
+  @state() private selectedLine: FleetLogLine | null = null;
   private feed = new Feed((cur) => this.load(cur), 2_000);
   private asked = '';
 
@@ -150,9 +151,21 @@ export class QseWinLogs extends FleetBody {
         ${!this.loaded ? html`<p class="muted small wm-empty">loading</p>` : !this.lines.length && !remote ? html`<p class="muted small wm-empty">No lines match.</p>` : nothing}
         ${this.lines.map((l) => {
           const n = this.node(l.node);
-          return html`<div class="wm-log-l is-${l.level}"><span class="t">${clock(l.t)}</span><span class="n">${n ? nodeChip(n, { status: false }) : html`<span class="muted">${l.node || 'box'}</span>`}</span><span class="lv">${l.level}</span><span class="m" title=${l.msg}>${l.msg}</span></div>`;
+          const sel = this.selectedLine === l;
+          return html`<div class="wm-log-l is-${l.level} ${sel ? 'is-selected' : ''}" tabindex="0" role="button" @click=${() => (this.selectedLine = sel ? null : l)} @keydown=${(e: KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), (this.selectedLine = sel ? null : l))}><span class="t">${clock(l.t)}</span><span class="n">${n ? nodeChip(n, { status: false }) : html`<span class="muted">${l.node || 'box'}</span>`}</span><span class="lv">${l.level}</span><span class="m" title=${l.msg}>${l.msg}</span></div>`;
         })}
       </div>
+      ${this.selectedLine
+        ? html`<div class="wm-log-detail" data-log-detail>
+            <div class="wm-log-detail-h">
+              <span class="xs muted num">${clock(this.selectedLine.t)} · ${this.selectedLine.source || 'log'} · ${this.selectedLine.level}</span>
+              <span class="grow"></span>
+              ${copyButton(`${clock(this.selectedLine.t)} ${this.selectedLine.level} ${this.selectedLine.msg}`, 'Copy full line')}
+              <button type="button" class="btn btn-ghost btn-sm" @click=${() => (this.selectedLine = null)}>Close</button>
+            </div>
+            <pre class="wm-log-detail-msg xs">${this.selectedLine.msg}</pre>
+          </div>`
+        : nothing}
     </div>`;
   }
 }

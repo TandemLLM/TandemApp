@@ -131,6 +131,23 @@ textarea {
 .pill-ok {
   color: var(--ok);
 }
+.pill-err,
+.pill-offline {
+  color: var(--err);
+  border-color: var(--err);
+}
+.pill-drain {
+  color: var(--cobalt-hi);
+  border-color: var(--cobalt);
+}
+.pill-muted {
+  color: var(--ink-2);
+  border-color: var(--rule-strong);
+}
+a.pill:hover {
+  text-decoration: none;
+  filter: brightness(1.08);
+}
 .pill-busy {
   color: var(--busy);
 }
@@ -144,10 +161,6 @@ textarea {
 }
 .pill-warn::before {
   display: none;
-}
-.pill-offline {
-  color: var(--err);
-  border-color: var(--err);
 }
 .pill-setup {
   color: var(--cobalt);

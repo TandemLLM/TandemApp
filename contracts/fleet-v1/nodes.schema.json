@@ -247,6 +247,20 @@
               "inflight"
             ],
             "additionalProperties": false
+          },
+          "inventory_source": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "process",
+              "none"
+            ]
+          },
+          "operational": {
+            "type": "object"
+          },
+          "capabilities": {
+            "type": "object"
           }
         },
         "required": [
@@ -625,6 +639,20 @@
               "engine_api"
             ],
             "additionalProperties": false
+          },
+          "inventory_source": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "process",
+              "none"
+            ]
+          },
+          "operational": {
+            "type": "object"
+          },
+          "capabilities": {
+            "type": "object"
           }
         },
         "required": [

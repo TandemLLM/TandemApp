@@ -28,9 +28,9 @@ export const isPluginFinding = (f: Pick<HealthFinding, 'code'>): boolean => f.co
 /** A host key that is not the one expected: the page shows both and offers nothing that connects. */
 export const isHostKeyStop = (code: string): boolean => code === 'host_key_changed' || code === 'host_key_mismatch';
 
-/** Which one of its code a finding is, where a target has several: the backend or plugin it names. */
+/** Which one of its code a finding is, where a target has several: the backend, plugin, or duplicate alias it names. */
 export const instanceOf = (f: Pick<HealthFinding, 'facts'>): string | null => {
-  const x = f.facts.backend ?? f.facts.plugin;
+  const x = f.facts.backend ?? f.facts.plugin ?? f.facts.alias;
   return x == null ? null : String(x);
 };
 
@@ -54,7 +54,7 @@ export const SEVERITY_WORDS: Record<Severity, string> = { error: 'Does not work'
 
 // ---- the cards ---------------------------------------------------------------------------------
 
-export type CardKind = 'controller' | 'engine' | 'plugins' | 'pairings';
+export type CardKind = 'controller' | 'node' | 'engine' | 'plugins' | 'pairings';
 export const PLUGINS = 'plugins';
 export const PAIRINGS = 'pairings';
 
@@ -85,7 +85,7 @@ export interface Card {
   target: HealthTarget | null;
 }
 
-const rowKey = (card: string, f: HealthFinding, extra = ''): string => `${card}|${f.code}|${f.facts.backend ?? f.facts.plugin ?? ''}${extra}`;
+const rowKey = (card: string, f: HealthFinding, extra = ''): string => `${card}|${f.code}|${f.facts.backend ?? f.facts.plugin ?? f.facts.alias ?? ''}${extra}`;
 
 const CHAT_WORDS = { own: 'Chat runs here', external: 'Chat runs on another machine', off: 'Chat is off' } as const;
 
@@ -98,8 +98,16 @@ function engineMeta(t: HealthTarget): Meta[] {
   return out;
 }
 
-/** One card a target: this TandemApp, each engine host, the plugins (the controller's plugin
- *  findings and its plugins check), and the refused pairing codes when there are some. */
+function nodeMeta(t: HealthTarget): Meta[] {
+  const out: Meta[] = [{ text: 'Spark', mono: false }];
+  if (t.address) out.push({ text: t.address, mono: true });
+  if (t.engine_version) out.push({ text: `TandemLLM ${t.engine_version}`, mono: false });
+  if (t.model) out.push({ text: `serves ${t.model}`, mono: false });
+  return out;
+}
+
+/** One card a target: this TandemApp, each Spark node, each engine host, the plugins (the
+ *  controller's plugin findings and its plugins check), and the refused pairing codes. */
 export function cardsOf(v: HealthView): Card[] {
   const c = v.controller;
   const card = (id: string, kind: CardKind, title: string, meta: Meta[], rows: Row[], checks: HealthCheck[], target: HealthTarget | null): Card => {
@@ -113,6 +121,7 @@ export function cardsOf(v: HealthView): Card[] {
       c.findings.filter((f) => !isPluginFinding(f)).map((f) => own(f, CONTROLLER, CONTROLLER)),
       c.checks.filter((k) => k.check !== 'plugins'), c,
     ),
+    ...(v.nodes ?? []).map((n) => card(n.id, 'node', n.alias, nodeMeta(n), n.findings.map((f) => own(f, n.id, n.id)), n.checks, n)),
     ...v.engines.map((e) => card(e.id, 'engine', e.alias, engineMeta(e), e.findings.map((f) => own(f, e.id, e.id)), e.checks, e)),
     card(
       PLUGINS, 'plugins', 'Plugins', [{ text: 'Run by this TandemApp', mono: false }],
@@ -132,7 +141,7 @@ export function cardsOf(v: HealthView): Card[] {
 }
 
 /** The target a card's Check again reads; null: everything (the pairings are no target). */
-export const cardTarget = (c: Pick<Card, 'kind' | 'id'>): string | null => (c.kind === 'engine' ? c.id : c.kind === 'pairings' ? null : CONTROLLER);
+export const cardTarget = (c: Pick<Card, 'kind' | 'id'>): string | null => (c.kind === 'engine' || c.kind === 'node' ? c.id : c.kind === 'pairings' ? null : CONTROLLER);
 
 /** A card's state in a few words. */
 export function stateWords(c: Card): string {
@@ -164,7 +173,7 @@ export interface Verdict {
 }
 
 /** Everything the answer found, the refused pairings included. */
-export const allFindings = (v: HealthView): HealthFinding[] => [...v.controller.findings, ...v.engines.flatMap((e) => e.findings), ...v.pairings.map((p) => p.finding)];
+export const allFindings = (v: HealthView): HealthFinding[] => [...v.controller.findings, ...(v.nodes ?? []).flatMap((n) => n.findings), ...v.engines.flatMap((e) => e.findings), ...v.pairings.map((p) => p.finding)];
 
 /** The page's first sentence: how it stands, in words, then what TandemApp can do about it and
  *  what was checked. */
@@ -186,7 +195,13 @@ export function verdict(v: HealthView): Verdict {
   else if (n) sub.push(n === 1 ? 'The fix is yours to make: the card says how.' : 'The fixes are yours to make: each card says how.');
   if (setup) sub.push('Install the engine on its host, then pair it here.');
   const hosts = v.engines.length;
-  sub.push(`Checked: this TandemApp${hosts ? ` and ${hosts === 1 ? 'its engine host' : `${numberWord(hosts)} engine hosts`}` : ''}.`);
+  const sparks = (v.nodes ?? []).length;
+  const checked = [
+    'this TandemApp',
+    sparks ? (sparks === 1 ? 'its local Spark' : `${numberWord(sparks)} Sparks`) : '',
+    hosts ? (hosts === 1 ? 'its engine host' : `${numberWord(hosts)} engine hosts`) : '',
+  ].filter(Boolean);
+  sub.push(`Checked: ${checked.length > 1 ? `${checked.slice(0, -1).join(', ')} and ${checked[checked.length - 1]}` : checked[0]}.`);
   return { state: v.state, setup, title, sub: sub.join(' '), errors, warnings, fixable };
 }
 
@@ -208,6 +223,9 @@ const CHECKS: Record<CheckName, { short: string; ok: string; what: string }> = {
   backends: { short: 'Backends', ok: 'Every backend that is on answers', what: 'the backends' },
   plugins: { short: 'Plugins', ok: 'Every plugin that is on runs', what: 'the plugins' },
   engines: { short: 'Engines', ok: 'An engine is connected', what: 'an engine' },
+  agent: { short: 'Agent', ok: 'TandemNode answers on this Spark', what: 'the TandemNode agent' },
+  maintenance: { short: 'Drain', ok: 'This Spark is taking requests', what: 'maintenance drain' },
+  duplicates: { short: 'Duplicates', ok: 'No duplicate local entry is configured', what: 'duplicate host entries' },
 };
 
 export type StopState = 'ok' | Severity | 'skip';
@@ -329,6 +347,12 @@ export function busyWords(a: ActionId): string {
       return 'Restarting chatd and waiting for it to answer, up to 45 seconds…';
     case 'upgrade':
       return 'Asking the engine host…';
+    case 'undrain':
+      return 'Undraining this Spark and checking again…';
+    case 'remove_duplicate':
+      return 'Removing the duplicate entry and checking again…';
+    case 'recover_local':
+      return 'Gathering local recovery commands…';
     default:
       return 'Asking for the steps…';
   }
@@ -405,7 +429,11 @@ export function noteOf(fix: HealthFix, action: HealthAction, was: HealthFinding,
               ? 'Restarted. chatd answers.'
               : action.id === 'upgrade'
                 ? 'Upgraded. The engine fits this TandemApp now.'
-                : `${action.label}: done.`;
+                : action.id === 'undrain'
+                  ? 'Undrained. This Spark can take requests again.'
+                  : action.id === 'remove_duplicate'
+                    ? 'Duplicate entry removed.'
+                    : `${action.label}: done.`;
     return { ...base, kind: 'cleared', text, more: null };
   }
   if (jobLive(fix.job)) {
@@ -449,6 +477,10 @@ export function signInWhat(a: ActionId | 'read'): string {
       return 'Fixes that rotate a token or upgrade an engine';
     case 'restart_chatd':
       return 'Fixes that restart chatd';
+    case 'undrain':
+      return 'Undraining a Spark';
+    case 'remove_duplicate':
+      return 'Removing a duplicate entry';
     default:
       return 'These fixes';
   }
@@ -472,6 +504,7 @@ export const FINDING_PAGE: Record<string, { href: string; label: string }> = {
 
 export function guideLink(g: HealthGuide): { href: string; label: string } {
   if (g.open === 'model' && g.engine) return { href: `#/add-engine/${encodeURIComponent(g.engine)}`, label: 'Open the model step' };
+  if (g.open === 'health') return { href: '#/health', label: 'Stay on Health' };
   return { href: '#/add-engine', label: 'Open Add engine' };
 }
 
@@ -491,9 +524,17 @@ export function normalized(v: HealthView): HealthView {
     return { ...t, findings, state: stateOf(findings) };
   };
   const controller = target(v.controller);
+  const nodes = (v.nodes ?? []).map(target);
   const engines = v.engines.map(target);
   const pairings = v.pairings.map((p) => (fix(p.finding) === p.finding ? p : { ...p, finding: fix(p.finding) }));
-  return { ...v, controller, engines, pairings, state: worst([controller.state, ...engines.map((e) => e.state), stateOf(pairings.map((p) => p.finding))]) };
+  return {
+    ...v,
+    controller,
+    ...(v.nodes ? { nodes } : {}),
+    engines,
+    pairings,
+    state: worst([controller.state, ...nodes.map((n) => n.state), ...engines.map((e) => e.state), stateOf(pairings.map((p) => p.finding))]),
+  };
 }
 
 /** The view with one target replaced by a newer answer of it, and the worst state read again. An
@@ -501,16 +542,17 @@ export function normalized(v: HealthView): HealthView {
 export function withTarget(v: HealthView, t: HealthTarget): HealthView {
   const newer = (had: HealthTarget): HealthTarget => (t.checked_at >= had.checked_at ? t : had);
   const controller = t.id === CONTROLLER ? newer(v.controller) : v.controller;
+  const nodes = v.nodes ? v.nodes.map((n) => (n.id === t.id ? newer(n) : n)) : undefined;
   const engines = v.engines.map((e) => (e.id === t.id ? newer(e) : e));
-  return normalized({ ...v, controller, engines });
+  return normalized({ ...v, controller, ...(nodes ? { nodes } : {}), engines });
 }
 
 /** A whole answer taken over the one held: a target the page holds a newer check of keeps it. */
 export function merged(had: HealthView | null, next: HealthView): HealthView {
   let out = normalized(next);
   if (!had) return out;
-  for (const t of [had.controller, ...had.engines]) {
-    const now = t.id === CONTROLLER ? next.controller : next.engines.find((e) => e.id === t.id);
+  for (const t of [had.controller, ...(had.nodes ?? []), ...had.engines]) {
+    const now = t.id === CONTROLLER ? next.controller : (next.nodes ?? []).find((n) => n.id === t.id) ?? next.engines.find((e) => e.id === t.id);
     if (now && t.checked_at > now.checked_at) out = withTarget(out, t);
   }
   return out;

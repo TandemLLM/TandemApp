@@ -705,9 +705,32 @@ textarea.wm-in {
   gap: 8px;
   align-items: baseline;
   padding: 1px 10px;
+  cursor: pointer;
 }
-.wm-log-l:hover {
+.wm-log-l:hover,
+.wm-log-l.is-selected {
   background: var(--bg-3);
+}
+.wm-log-detail {
+  border-top: 1px solid var(--rule);
+  background: var(--bg-2);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wm-log-detail-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wm-log-detail-msg {
+  margin: 0;
+  max-height: 140px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
 }
 .wm-log-l .t {
   color: var(--ink-3);

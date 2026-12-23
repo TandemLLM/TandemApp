@@ -63,9 +63,9 @@ describe('what the scenarios find', () => {
     for (const s of HEALTH_SCENARIOS) {
       const r = rig(s, { fleet: s === 'first' ? 'empty' : 'fleet4' });
       const v = await r.api.all();
-      for (const t of [v.controller, ...v.engines]) for (const f of t.findings) seen.add(f.code);
+      for (const t of [v.controller, ...(v.nodes ?? []), ...v.engines]) for (const f of t.findings) seen.add(f.code);
       for (const p of v.pairings) seen.add(p.finding.code);
-      for (const t of v.engines) expect((await r.api.target(t.id)).id).toBe(t.id);
+      for (const t of [...(v.nodes ?? []), ...v.engines]) expect((await r.api.target(t.id)).id).toBe(t.id);
     }
     expect([...seen].sort()).toEqual(Object.keys(HEALTH_FINDINGS).sort());
   });

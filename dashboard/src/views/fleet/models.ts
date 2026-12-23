@@ -13,7 +13,7 @@ import { customElement, state } from 'lit/decorators.js';
 import { fleet, membersWord, sparksOf, type FleetDeployment, type MetricSeries, type NodeMemory } from '../../api/fleet';
 import { openSelection, type ContextContent } from '../../lib/context';
 import { lastValue, shareParts } from '../../lib/monitor';
-import { countWords, depActions, ink, depCounts, managedWords, MEMBER_WORD, memberTone, scoped, setSimpleMode, simpleMode, SPLIT_NO_PLAN, STATUS_GLYPH, statusTone, tileFigures, TYPE_HELP, TYPE_WORD, type DepActionId } from '../../lib/models';
+import { countWords, depActions, ink, depCounts, managedWords, MEMBER_WORD, memberStateWords, memberTone, scoped, setSimpleMode, simpleMode, SPLIT_NO_PLAN, STATUS_GLYPH, statusTone, tileFigures, TYPE_HELP, TYPE_WORD, type DepActionId } from '../../lib/models';
 import type { View } from '../../lib/router';
 import { nodeChip } from '../../ui/node-chip';
 import { MonitorPage } from '../monitor/base';
@@ -86,7 +86,16 @@ export class QseModels extends MonitorPage {
     const figs: Record<string, Figures> = {};
     deps.forEach((d, i) => {
       const [tps, ttft] = rows[i] as [MetricSeries | null, MetricSeries | null];
-      const now = (m: MetricSeries | null) => Object.fromEntries((m?.series ?? []).map((s) => [s.node, lastValue(s.values)]));
+      const serving = new Set((d.member_states ?? []).filter((m) => m.state === 'serving').map((m) => m.node));
+      const now = (m: MetricSeries | null) =>
+        Object.fromEntries(
+          (m?.series ?? []).map((s) => {
+            if (d.status === 'down' || d.status === 'stopped') return [s.node, null];
+            if (s.attribution?.exclusive === false && !serving.has(s.node)) return [s.node, null];
+            if (s.current) return [s.node, s.current.state === 'fresh' ? s.current.value : null];
+            return [s.node, serving.size === 0 || serving.has(s.node) ? lastValue(s.values) : null];
+          }),
+        );
       figs[d.id] = { tps: now(tps), ttft: now(ttft), line: tps ? sumLine(tps.series) : [] };
     });
     this.figs = figs;
@@ -127,7 +136,7 @@ export class QseModels extends MonitorPage {
         <div class="csec-h"><span class="eyebrow">Members</span></div>
         <ul class="dm-list">${(d.member_states ?? []).map((m) => {
           const n = f.nodes.find((x) => x.id === m.node);
-          return html`<li>${n ? nodeChip(n, { href: `#/sparks/${encodeURIComponent(m.node)}` }) : m.alias} <span class="small ${ink(memberTone(m.state))}">${MEMBER_WORD[m.state]}</span><div class="xs muted">${m.text}${m.engine ? ` · engine ${m.engine}` : ''}${m.managed ? ' · managed' : ' · not managed by TandemNode'}</div></li>`;
+          return html`<li>${n ? nodeChip(n, { href: `#/sparks/${encodeURIComponent(m.node)}` }) : m.alias} <span class="small ${ink(memberTone(m.state))}">${memberStateWords(m)}</span><div class="xs muted">${m.text}${m.engine ? ` · engine ${m.engine}` : ''}${m.control === 'local' ? ' · managed locally' : m.managed ? ' · managed' : ' · not managed by TandemNode'}</div></li>`;
         })}</ul>
         ${d.job ? html`<div class="csec-h"><span class="eyebrow">Last job</span></div><p class="small">${d.job.action} · ${d.job.state} · ${since(d.job.started_at)}${d.job.error ? html`<br /><span class="err-ink">${d.job.error.message}</span>` : nothing}</p>` : nothing}
         <a class="btn btn-sm" href=${`#/performance?scope=deployment:${encodeURIComponent(d.id)}`}>Performance of ${d.name}</a>`,
@@ -168,8 +177,8 @@ export class QseModels extends MonitorPage {
     const mw = managedWords(d);
     const role = d.role_of ? f.deployments.find((x) => x.id === d.role_of) : null;
     const first = f.nodes.find((n) => n.id === d.members[0]);
-    const ms = d.member_states ?? d.members.map((m) => ({ node: m, alias: m, engine: null, backend: null, model: d.model, managed: false, state: 'off' as const, text: '', routable: false }));
-    const unmanaged = d.record === false || !d.managed ? ms.find((m) => !m.managed) : null;
+    const ms = d.member_states ?? d.members.map((m) => ({ node: m, alias: m, engine: null, backend: null, model: d.model, managed: false, control: undefined as 'agent' | 'local' | 'ssh' | 'none' | undefined, state: 'off' as const, text: '', routable: false }));
+    const unmanaged = d.record === false || !d.managed ? ms.find((m) => !m.managed && m.control !== 'local') : null;
     const job = d.job;
     return html`<article class="panel dcard is-${d.status}" data-dep=${d.id} data-type=${d.type}>
       <button type="button" class="dcard-h" @click=${() => this.detail(d)} aria-label=${`${d.name}: details`}>
@@ -187,7 +196,7 @@ export class QseModels extends MonitorPage {
         <tbody>${ms.map((m, i) => {
           const n = f.nodes.find((x) => x.id === m.node);
           const chip = n ? nodeChip(n, { href: `#/sparks/${encodeURIComponent(m.node)}`, status: false }) : html`<span class="small">${m.alias}</span>`;
-          const st = html`<span class="small ${ink(memberTone(m.state))}" data-member-state=${m.state} title=${m.text}>${MEMBER_WORD[m.state]}</span>${m.state !== 'serving' && m.text ? html`<div class="xs faint">${m.text}</div>` : nothing}`;
+          const st = html`<span class="small ${ink(memberTone(m.state))}" data-member-state=${m.state} title=${m.text}>${memberStateWords(m)}</span>${m.state !== 'serving' && m.text ? html`<div class="xs faint">${m.text}</div>` : nothing}`;
           if (d.type === 'split') {
             const s = d.stages?.[i];
             return html`<tr data-member=${m.node}><td>${chip}</td><td class="small">${s?.layers ?? `stage ${i + 1}`}</td><td class="r num">${s ? fmt(s.gib, 1) : '—'}</td><td>${st}</td></tr>`;

@@ -45,6 +45,8 @@ class Rig:
     def __init__(self, px, fleet, tmp: str, monkeypatch, **engine_kw):
         self.px, self.fleet, self.tmp = px, fleet, tmp
         self.cfg = fleet.cfg
+        # Loopback fake remote engines represent distinct remote hosts in unit tests.
+        self.fleet.engines().allow_loopback_pair = True
         self.engine_dir = ftr.install(os.path.join(tmp, "engine"))
         self.bin = fake_ssh.install(os.path.join(tmp, "bin"))
         monkeypatch.setenv("PATH", self.bin + os.pathsep + os.environ["PATH"])

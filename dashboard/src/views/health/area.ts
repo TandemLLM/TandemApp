@@ -22,6 +22,8 @@ import { LightElement } from '../../ui/base';
 import { signInCard } from '../monitor/bits';
 import { checkSession } from '../monitor/data';
 import { cardElementId, dialogView, healthView, type HealthHandlers } from './view';
+import './diagnostics';
+import type { QseDiagnosticsDialog } from './diagnostics';
 import '../../styles/health.css';
 
 @customElement('qse-health')
@@ -106,6 +108,7 @@ export class QseHealth extends LightElement {
     apply: () => void this.flow?.dialogApply(),
     back: () => this.flow?.dialogBack(),
     close: () => this.flow?.dialogClose(),
+    exportDiagnostics: () => this.querySelector<QseDiagnosticsDialog>('qse-diagnostics-dialog')?.open(),
   };
 
   private context(): ContextContent {
@@ -134,7 +137,8 @@ export class QseHealth extends LightElement {
     return html`${healthView(f, this.on, { focus: this.path[0] ?? null, signIn: d ? nothing : card })}
       <dialog class="act-dialog hl-dialog" aria-labelledby="hl-dlg-t" data-dialog="fix" data-phase=${d?.phase ?? nothing} @close=${() => f.dialogClose()} @cancel=${(e: Event) => (d?.phase === 'planning' || d?.phase === 'applying') && e.preventDefault()}>
         <div class="act-body">${dialogView(d, this.on, card)}</div>
-      </dialog>`;
+      </dialog>
+      <qse-diagnostics-dialog></qse-diagnostics-dialog>`;
   }
 }
 

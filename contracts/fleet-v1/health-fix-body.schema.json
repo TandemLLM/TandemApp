@@ -12,6 +12,9 @@
         "rotate_token",
         "upgrade",
         "restart_chatd",
+        "undrain",
+        "remove_duplicate",
+        "recover_local",
         "re_pair",
         "pick_model",
         "add_engine"

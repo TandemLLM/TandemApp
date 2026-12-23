@@ -474,8 +474,10 @@ class Handler(BaseHTTPRequestHandler):
                 # OPS-246: the page's bundle this server serves (its content hash and manifest)
                 out["dashboard"] = static.bundle_info(STATE.get("dashboard_dir"))
             # SEC-26: the page shows the accounts' sign-in (a header: the body of /health keeps
-            # its keys)
-            return self._json(code, out, extra_headers=(("X-Tandem-Auth", "accounts"),))
+            # its keys); X-Tandem-Controller marks this server as TandemApp's controller so the
+            # Setup Guide deterministically routes through /v1/fleet/nodes/{id}/setup/*
+            return self._json(code, out, extra_headers=(("X-Tandem-Auth", "accounts"),
+                                                        ("X-Tandem-Controller", "1")))
         if path == "/metrics":
             if not self._allowed("metrics"):
                 return
@@ -889,8 +891,8 @@ class Handler(BaseHTTPRequestHandler):
                      else "conductor_write" if parts[1:2] in (["discover"], ["probe"])
                      else "setup" if method != "GET" else "dashboard")
         elif method == "GET" or (method == "PUT" and parts[:1] == ["layouts"]) or \
-                (method == "POST" and parts == ["placement"]):
-            # SRV-731: the placement planner is a read (each node's memory estimate) in a POST
+                (method == "POST" and parts in (["placement"], ["diagnostics"])):
+            # SRV-731: placement & diagnostics export are read-only operations in a POST
             route = "dashboard"
         elif parts[:1] in (["update"], ["controller"]):
             # OPS-234: the fleet update installs software on every node, a move hands every node

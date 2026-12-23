@@ -103,8 +103,9 @@ export class QseServe extends LightElement {
 
   /** the Spark whose Setup Guide answers the registry: this controller's own, else the first up */
   private get registry(): FleetNode | null {
-    const ns = this.f?.nodes ?? [];
-    return ns.find((n) => n.pairing.state === 'local' && n.status !== 'off') ?? ns.find((n) => n.status !== 'off') ?? null;
+    const ns = (this.f?.nodes ?? []).filter((n) => n.transport !== 'ssh' && !n.operational?.duplicate_of);
+    const ready = (n: FleetNode) => (n.capabilities?.['setup.open'] ? n.capabilities['setup.open'].available : n.status !== 'off');
+    return ns.find((n) => n.pairing.state === 'local' && ready(n)) ?? ns.find(ready) ?? ns.find((n) => n.pairing.state === 'local') ?? null;
   }
   private setupPath(n: FleetNode, rest: string): string {
     return `/v1/fleet/nodes/${encodeURIComponent(n.id)}/setup/${rest}`;
@@ -113,7 +114,11 @@ export class QseServe extends LightElement {
   private async loadList(): Promise<void> {
     const n = this.registry;
     if (!n) {
-      this.regErr = 'No Spark answers: the models come from a Spark’s Setup Guide.';
+      this.regErr = 'No Spark answers: open Health to start or recover an engine first.';
+      return;
+    }
+    if (n.capabilities?.['setup.open'] && !n.capabilities['setup.open'].available) {
+      this.regErr = `${n.alias}’s engine is not answering. Start it in Health to open the Setup Guide.`;
       return;
     }
     try {

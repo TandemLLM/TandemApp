@@ -19,7 +19,9 @@
         "reboot",
         "update",
         "forget",
-        "release-lease"
+        "release-lease",
+        "start-engine",
+        "stop-engine"
       ]
     },
     "state": {

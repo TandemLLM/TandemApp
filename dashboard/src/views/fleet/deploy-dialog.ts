@@ -16,7 +16,7 @@ import { refreshFleet } from '../../lib/fleet-state';
 import { TYPE_WORD } from '../../lib/models';
 import { LightElement } from '../../ui/base';
 import { nodeChip } from '../../ui/node-chip';
-import { clock, signInCard } from '../monitor/bits';
+import { clock, since, signInCard } from '../monitor/bits';
 import { checkSession } from '../monitor/data';
 
 const FOLLOW_MS = 1500;
@@ -291,10 +291,10 @@ export class QseDeployAction extends LightElement {
     return html`${this.kind === 'move' ? this.movePick() : nothing}
       ${this.job ? this.jobView(this.job) : nothing}
       ${!this.job && p
-        ? html`${p.blocked ? html`<p class="act-blocked warn-ink" data-act-blocked><span aria-hidden="true">⚠</span> ${p.blocked}</p>` : nothing}
+        ? html`${p.blocked ? html`<p class="act-blocked warn-ink" data-act-blocked><span aria-hidden="true">⚠</span> ${p.blocked} <a href="#/health">Open Health</a></p>` : nothing}
             ${this.list('What happens', p.impact, 'is-impact')}
             ${this.list('Stays', p.keeps, 'is-keeps')}
-            ${p.job ? html`<p class="small muted">Last job: ${p.job.action} ${p.job.state}${p.job.ended_at ? ` · ${clock(p.job.ended_at)}` : ''}${p.job.error ? ` · ${p.job.error.message}` : ''}</p>` : nothing}`
+            ${p.job ? html`<p class="small muted">Last job: ${p.job.action} ${p.job.state}${p.job.ended_at ? html` · <span title=${new Date(p.job.ended_at * 1000).toLocaleString()}>${since(p.job.ended_at)}</span>` : ''}${p.job.error ? ` · ${p.job.error.message}` : ''}</p>` : nothing}`
         : !this.job && (this.kind !== 'move' || this.to)
           ? html`<div class="skeleton" style="height:96px"></div>`
           : nothing}`;
