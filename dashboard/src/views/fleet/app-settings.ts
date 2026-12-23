@@ -25,8 +25,9 @@
 import { html, nothing, type TemplateResult } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { describeError } from '../../api/client';
-import { fleet, type AppView, type ControllerView, type ImportMode, type ImportPlan, type MoveJob, type MovePlan } from '../../api/fleet';
+import { fleet, type AppUpdateChannel, type AppUpdateView, type AppView, type ControllerView, type ImportMode, type ImportPlan, type MoveJob, type MovePlan } from '../../api/fleet';
 import { applyLabel, browserNotify, exportName, importAsks, importConfirms, importGroups, kindWord, permRows, planSummary, readConfig, resultWords, updateLine, type BrowserNotify, type ImportAskKind, type PermRow } from '../../lib/app-settings';
+import { channelChoices, currentSummary, jobSummary, updateButtonLabel } from '../../lib/app-update';
 import { apiOf, followUrl, hostChoices, MIN_PASSWORD, moveFormError, moveWords, newPassword, planGroups, takeFormError } from '../../lib/controller-host';
 import { onFleet, refreshFleet, sparksOnly, type FleetState } from '../../lib/fleet-state';
 import { poll, type Poller } from '../../lib/poll';
@@ -65,6 +66,12 @@ export class QseAppSettings extends LightElement {
   @state() private showPw = false;
   // 6.3b
   @state() private app: AppView | null = null;
+  @state() private appUpd: AppUpdateView | null = null;
+  @state() private updChannel: AppUpdateChannel = 'release';
+  @state() private updChecking = false;
+  @state() private updStarting = false;
+  @state() private updReconnecting = false;
+  @state() private updReloadIn: number | null = null;
   @state() private notify: BrowserNotify = browserNotify();
   @state() private msg: Record<string, string> = {};
   @state() private file: { name: string; doc: Record<string, unknown> } | null = null;
@@ -74,9 +81,13 @@ export class QseAppSettings extends LightElement {
   @state() private agreed: ReadonlySet<ImportAskKind> = new Set();
   private poller: Poller | null = null;
   private appPoller: Poller | null = null;
+  private updPoller: Poller | null = null;
+  private updSeq = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private reloadTimer: ReturnType<typeof setInterval> | null = null;
   private unsub: (() => void) | null = null;
   private followed = '';
+  private seenDoneJobId = '';
 
   private get dialog(): HTMLDialogElement | null {
     return this.querySelector('dialog[data-dialog="move"]');
@@ -92,13 +103,18 @@ export class QseAppSettings extends LightElement {
     this.poller.start();
     this.appPoller = poll(() => this.loadApp(), 15000);
     this.appPoller.start();
+    this.setUpdPollMs(15000);
     window.addEventListener('qse-signed-in', this.onSignedIn);
   }
   disconnectedCallback(): void {
     this.unsub?.();
     this.poller?.stop();
     this.appPoller?.stop();
+    this.updPoller?.stop();
+    this.updPoller = null;
+    this.updSeq++;
     this.stopCount();
+    this.stopReload();
     window.removeEventListener('qse-signed-in', this.onSignedIn);
     super.disconnectedCallback();
   }
@@ -108,7 +124,106 @@ export class QseAppSettings extends LightElement {
     if (this.plan) void this.readPlan(this.plan.to);
     if (was === 'import' && this.file) void this.readImport();
     void this.appPoller?.refresh();
+    void this.loadAppUpdate(false);
   };
+
+  private stopReload(): void {
+    if (this.reloadTimer) clearInterval(this.reloadTimer);
+    this.reloadTimer = null;
+  }
+
+  private startReloadCountdown(): void {
+    this.stopReload();
+    this.updReloadIn = 3;
+    this.reloadTimer = setInterval(() => {
+      if (!this.isConnected) return this.stopReload();
+      this.updReloadIn = (this.updReloadIn ?? 1) - 1;
+      if (this.updReloadIn <= 0) {
+        this.stopReload();
+        location.reload();
+      }
+    }, 1000);
+  }
+
+  private setUpdPollMs(ms: number): void {
+    this.updPoller?.stop();
+    this.updPoller = null;
+    if (!this.isConnected) return;
+    this.updPoller = poll((cur) => this.loadAppUpdate(false, cur), ms);
+    this.updPoller.start();
+  }
+
+  private async loadAppUpdate(refresh: boolean, isCurrent?: () => boolean): Promise<void> {
+    const seq = ++this.updSeq;
+    if (refresh) this.updChecking = true;
+    try {
+      const wasRunning = this.appUpd?.job?.state === 'running' || this.updReconnecting;
+      const u = await fleet.appUpdate(refresh);
+      if (!this.isConnected || seq !== this.updSeq || (isCurrent && !isCurrent())) return;
+      const first = !this.appUpd;
+      this.appUpd = u;
+      this.updReconnecting = false;
+      if (first || refresh) this.updChannel = u.channel;
+      if (this.msg.updErr) this.msg = { ...this.msg, updErr: '' };
+      if (u.job?.state === 'running') {
+        if (!wasRunning) this.setUpdPollMs(1500);
+      } else {
+        if (wasRunning) {
+          this.setUpdPollMs(15000);
+          void this.appPoller?.refresh();
+          refreshFleet();
+          if (u.job?.state === 'done' && !u.job.restart_required && u.job.id !== this.seenDoneJobId) {
+            this.seenDoneJobId = u.job.id;
+            this.startReloadCountdown();
+          }
+        }
+        if (u.job?.state === 'done' && !this.seenDoneJobId) this.seenDoneJobId = u.job.id;
+      }
+    } catch (e) {
+      if (!this.isConnected || seq !== this.updSeq || (isCurrent && !isCurrent())) return;
+      const d = describeError(e);
+      if (this.appUpd?.job?.state === 'running' || this.updReconnecting) {
+        this.updReconnecting = true;
+      } else if (d.status !== 404) {
+        if (!(await this.refused(e, 'upd'))) this.msg = { ...this.msg, updErr: d.message };
+      }
+    } finally {
+      if (refresh) this.updChecking = false;
+    }
+  }
+
+  private async pickUpdateChannel(ch: AppUpdateChannel): Promise<void> {
+    const prev = this.updChannel;
+    const seq = ++this.updSeq;
+    this.updChannel = ch;
+    this.msg = { ...this.msg, updErr: '' };
+    try {
+      const u = await fleet.setAppUpdateChannel(ch);
+      if (this.isConnected && seq === this.updSeq) this.appUpd = u;
+    } catch (e) {
+      this.updChannel = prev;
+      if (!(await this.refused(e, 'upd'))) this.msg = { ...this.msg, updErr: describeError(e).message };
+    }
+  }
+
+  private async runAppUpdate(): Promise<void> {
+    if (this.updStarting || this.appUpd?.job?.state === 'running') return;
+    const seq = ++this.updSeq;
+    this.updStarting = true;
+    this.msg = { ...this.msg, updErr: '' };
+    this.stopReload();
+    this.updReloadIn = null;
+    try {
+      const r = await fleet.startAppUpdate(this.updChannel);
+      if (!this.isConnected || seq !== this.updSeq) return;
+      if (this.appUpd) this.appUpd = { ...this.appUpd, channel: this.updChannel, job: r.job };
+      this.setUpdPollMs(1500);
+    } catch (e) {
+      if (!(await this.refused(e, 'upd'))) this.msg = { ...this.msg, updErr: describeError(e).message };
+    } finally {
+      this.updStarting = false;
+    }
+  }
 
   private async loadApp(): Promise<void> {
     try {
@@ -343,6 +458,64 @@ export class QseAppSettings extends LightElement {
       ${this.err.move ? html`<p class="small err-ink" data-move-error>${this.err.move}</p>` : nothing}`;
   }
 
+  private appUpdatePanel(): TemplateResult | typeof nothing {
+    const u = this.appUpd;
+    if (!u) {
+      if (!this.msg.updErr && this.signIn !== 'upd') return nothing;
+      return html`<section class="panel" data-panel="app-update">
+        <header class="panel-head"><div class="panel-titles"><h2 class="panel-title">TandemApp updates</h2></div><button type="button" class="btn btn-ghost btn-sm" data-act="app-upd-check" ?disabled=${this.updChecking} @click=${() => void this.loadAppUpdate(true)}>${this.updChecking ? 'Checking…' : 'Check now'}</button></header>
+        ${this.signIn === 'upd' ? signInCard('TandemApp updates') : nothing}
+        ${this.msg.updErr ? html`<p class="small err-ink" role="alert" data-app-upd-error>${this.msg.updErr}</p>` : nothing}
+      </section>`;
+    }
+    const choices = channelChoices(u);
+    const picked = choices.find((c) => c.id === this.updChannel) ?? choices[0];
+    const running = u.job?.state === 'running' || this.updReconnecting;
+    const j = u.job;
+    return html`<section class="panel" data-panel="app-update">
+      <header class="panel-head">
+        <div class="panel-titles">
+          <h2 class="panel-title">TandemApp updates</h2>
+          <p class="panel-sub" data-app-upd-current>${currentSummary(u)} · source <code>${u.repo}</code></p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" data-act="app-upd-check" ?disabled=${this.updChecking || running} @click=${() => void this.loadAppUpdate(true)}>${this.updChecking ? 'Checking…' : 'Check now'}</button>
+      </header>
+      <div class="app-upd-channels" role="radiogroup" aria-label="TandemApp update channel">
+        ${choices.map(
+          (c) => html`<label class="app-upd-ch ${this.updChannel === c.id ? 'is-on' : ''} ${c.ready ? '' : 'is-dis'}" data-upd-channel=${c.id}>
+            <input type="radio" name="app-upd-ch" .checked=${this.updChannel === c.id} ?disabled=${running} @change=${() => void this.pickUpdateChannel(c.id)} />
+            <div class="app-upd-ch-head">
+              <span class="app-upd-ch-title">${c.title}</span>
+              ${c.badge ? html`<span class="app-state is-${c.tone}">${c.badge}</span>` : nothing}
+            </div>
+            <div class="app-upd-ch-target num">${c.target}${c.linkUrl ? html` · <a href=${c.linkUrl} target="_blank" rel="noopener noreferrer">${c.linkLabel}</a>` : nothing}</div>
+            <div class="xs muted">${c.sub}</div>
+            ${c.whyNot ? html`<div class="xs warn-ink" data-upd-why=${c.id}>⚠ ${c.whyNot}</div>` : nothing}
+          </label>`,
+        )}
+      </div>
+      ${u.check_error ? html`<p class="xs warn-ink" data-app-upd-check-err>⚠ ${u.check_error}</p>` : nothing}
+      <div class="app-acts">
+        <button type="button" class="btn btn-primary" data-act="app-upd-go" ?disabled=${!picked.ready || running || this.updStarting} @click=${() => void this.runAppUpdate()}>${updateButtonLabel(u, this.updChannel, this.updStarting)}</button>
+        ${this.updReloadIn != null
+          ? html`<span class="xs ok-ink" data-upd-reload>Reloading in ${this.updReloadIn} s</span><button type="button" class="btn btn-sm" @click=${() => location.reload()}>Reload now</button><button type="button" class="btn btn-ghost btn-sm" @click=${() => (this.stopReload(), (this.updReloadIn = null))}>Stay</button>`
+          : nothing}
+      </div>
+      ${this.signIn === 'upd' ? signInCard('Updating TandemApp') : nothing}
+      ${this.msg.updErr ? html`<p class="small err-ink" role="alert" data-app-upd-error>${this.msg.updErr}</p>` : nothing}
+      ${this.updReconnecting
+        ? html`<p class="small muted" role="status" data-app-upd-reconnecting>Restarting TandemApp… waiting for the new version to answer.</p>`
+        : nothing}
+      ${j
+        ? html`<div class="app-job app-upd-job" data-app-upd-job=${j.state}>
+            <ol class="app-steps">${j.steps.map((s) => html`<li class="is-${s.state}" data-upd-step=${s.id} data-state=${s.state}><span aria-hidden="true">${GLYPH[s.state]}</span><span>${s.label}${s.detail ? html` <span class="muted xs">· ${s.detail}</span>` : nothing}</span></li>`)}</ol>
+            <p class="small ${j.state === 'done' ? 'ok-ink' : j.state === 'failed' ? 'err-ink' : ''}" data-app-upd-summary>${jobSummary(j)}</p>
+            ${j.log.length ? html`<details class="app-upd-log"><summary class="xs muted">Update log (${j.log.length})</summary><pre class="xs num">${j.log.map((l) => `${new Date(l.t * 1000).toLocaleTimeString()}  ${l.text}`).join('\n')}</pre></details>` : nothing}
+          </div>`
+        : nothing}
+    </section>`;
+  }
+
   // ---- 6.3b: this controller, the password, the permissions, the configuration file -------------
   private servicePanel(a: AppView): TemplateResult {
     const nodes = this.fleetState?.nodes ?? [];
@@ -542,6 +715,7 @@ export class QseAppSettings extends LightElement {
     const a = this.app;
     const ip = this.iplan;
     return html`${v.moved_to ? this.moved(v.moved_to) : nothing}
+      ${this.appUpdatePanel()}
       ${this.hostPanel(v)}
       ${this.takePanel(v)}
       ${a ? html`${this.servicePanel(a)}${this.signInPanel()}${this.permPanel(a)}${this.configPanel(a)}` : this.msg.app ? html`<p class="small err-ink">${this.msg.app}</p>` : nothing}

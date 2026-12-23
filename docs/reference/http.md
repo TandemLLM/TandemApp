@@ -301,19 +301,30 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 |-|-|-|-|
 | `address_in_use` | 409 | the pairing window cannot listen there: {...} | `proxy/nodeagent.py` |
 | `api_error` | in the body |   | `proxy/relay.py`, `proxy/service.py` |
+| `archive_too_large` | 502 | download exceeded {...} MiB limit | `proxy/appupdate.py` |
+| `bad_archive` | 502 | Could not extract archive: {...} | `proxy/appupdate.py` |
 | `bad_arguments` | 400 | {...}: {...} | `proxy/pluginhost.py` |
+| `bad_bundle` | 502 | Release dashboard bundle failed verification:  | `proxy/appupdate.py` |
+| `bad_commit` | 502 | Invalid commit SHA: {...} | `proxy/appupdate.py` |
+| `bad_config` | 400 | TANDEM\_APP\_UPDATE\_API must be an https:// URL (or loopback for tests) | `proxy/appupdate.py` |
 | `bad_password` | 400 |   | `proxy/accounts.py` |
+| `bad_tag` | 502 | Invalid release tag: {...} | `proxy/appupdate.py` |
 | `bad_value` | 422 | {...} has no unset: set a value | `proxy/hooksettings.py`, `proxy/pluginsettings.py` and 4 more |
 | `bad_wheel` | 422 | not a wheel (a zip archive) | `proxy/pluginapi.py` |
+| `build_failed` | 500 | Dashboard build failed:  | `proxy/appupdate.py` |
 | `chat_config` | 409 | chatd's env file: {...} | `proxy/app.py` |
 | `chat_off` | 409, 503 | Chat is off on this TandemApp: switch it on in Settings, App, What runs here | `proxy/appchat.py`, `tandemapp/chat_forward.py` |
 | `chat_unavailable` | 502 | chatd has not started on this box yet (no forward key) | `tandemapp/chat_forward.py` |
+| `checksum_mismatch` | 502 | SHA-256 verification failed for {...} (expected {...}, got {...}) | `proxy/appupdate.py` |
 | `confirm_invalid` | 409 | that confirm is spent, too old or another file's: read the plan again | `proxy/appsettings.py`, `proxy/ctlmove.py` and 3 more |
 | `confirm_needed` | 409 | the full payload (prompts and answers as they are) would go to {...}, outside the LAN: send the same request again with this confirm to grant it | `proxy/hookstore.py`, `proxy/pluginstore.py` and 1 more |
 | `confirm_required` | 428 | an import needs its plan's confirm: POST /v1/fleet/app/import first and send its `confirm` | `proxy/appsettings.py`, `proxy/ctlmove.py` and 5 more |
 | `content_mismatch` | 502 | {...}'s copy has the content id {...}, not {...} | `proxy/fleetweights.py` |
+| `dirty_worktree` | 409 | This git checkout has uncommitted changes; commit or stash them first. | `proxy/appupdate.py` |
 | `disabled` | 409 | {...} is disabled: enable it first | `proxy/pluginhost.py`, `proxy/pluginstore.py` |
+| `disallowed_url` | 400 | refused update URL: {...} | `proxy/appupdate.py` |
 | `downgrade` | 409 | {...} is older than the installed {...}: install with allow\_downgrade true to go back | `proxy/pluginstore.py` |
+| `download_failed` | 502 | Download failed: {...} | `proxy/appupdate.py` |
 | `drain_timeout` | 504 | {...} requests still in flight after {...} s | `proxy/deployments.py`, `proxy/fleetupdate.py` |
 | `ended` | 409 | restart {...} is {...} already | `proxy/settingsengine.py` |
 | `engine_busy` | 409 |   | `proxy/settingsengine.py` |
@@ -329,6 +340,8 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `failed` | 500 | the start command exited {...}; its output: {...}{...} | `proxy/nodeengines.py` |
 | `fingerprint_confirm_required` | 428 | {...} feed an engine's disk-cache fingerprint: every saved prefix misses after its restart; send the plan's confirm\_fingerprint as well | `proxy/appsettings.py`, `proxy/plugintrust.py` and 1 more |
 | `fingerprint_mismatch` | 422 | confirm\_fingerprint is not this key's fingerprint: do not trust a key whose fingerprint differs from its publisher's | `proxy/plugintrust.py` |
+| `git_error` | 500 | Could not read current git HEAD. | `proxy/appupdate.py` |
+| `git_fetch_failed` | 502 | git fetch tag {...} failed: {...} | `proxy/appupdate.py` |
 | `gone` | 409 | node {...} left the fleet during the update | `proxy/config_api.py`, `proxy/fleetupdate.py` |
 | `grant_confirm_required` | 428 | {...}: prompts and answers would go to a destination outside the LAN; send the plan's confirm\_grant as well | `proxy/appsettings.py`, `proxy/settings.py` |
 | `hash_mismatch` | 422, 502 | {...}: sha256 {...}… is not the manifest's {...}… | `proxy/nodeweights.py` |
@@ -336,7 +349,7 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `host_key_unconfirmed` | 409 | confirm the host key first (read it with .../hostkey and compare it on the node) | `proxy/addspark.py` |
 | `identity_mismatch` | 502 | the stages do not fit each other: {...} | `proxy/splitrun.py` |
 | `incomplete` | 409 | {...} files have not arrived (the first: {...}) | `proxy/nodeweights.py` |
-| `install_failed` | 500, 502 | {...}: {...} | `proxy/fleetupdate.py`, `proxy/nodeupdate.py` |
+| `install_failed` | 500, 502 | {...}: {...} | `proxy/appupdate.py`, `proxy/fleetupdate.py` and 1 more |
 | `integrity` | 409 | {...}: its tree is {...} since the install ({...}); install it again | `proxy/pluginstore.py` |
 | `invalid` | 422 | its id is not a provider id | `proxy/configv2.py`, `proxy/hookapi.py` and 5 more |
 | `invalid_document` | 422 | {...}: {...} | `proxy/settingscopes.py` |
@@ -367,7 +380,9 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `not_managed` | 409 | {...} has no active manager and does not answer | `proxy/deployments.py`, `proxy/nodeengines.py` and 3 more |
 | `not_ours` | 409 | {...} has no stop command and was not started by this agent | `proxy/nodeengines.py` |
 | `not_owned` | 409 | chatd is not this controller's: start it with `tandem-app serve --chat own` (TANDEM\_CHAT=own) | `proxy/appchat.py`, `proxy/nodechat.py` |
+| `not_ready` | 409 |   | `proxy/appupdate.py` |
 | `not_requested` | 422 | {...} asks trust {...}, not {...} | `proxy/pluginstore.py` |
+| `not_updatable` | 409 | git is not installed on PATH. | `proxy/appupdate.py` |
 | `own_account` | 409 | change your own password with the current one | `proxy/authapi.py` |
 | `owned` | 409 | owned by {...} (sha256 {...}); `tandem node takeover` moves it to another TandemApp, or release it there | `proxy/nodeagent.py` |
 | `partial_split` | 409 | {...} · and {...} could not be stopped: Stop ends it | `proxy/splitrun.py` |

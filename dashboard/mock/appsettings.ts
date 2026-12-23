@@ -66,6 +66,8 @@ export class MockApp {
   /** OPS-288: what runs here, bare as a new install */
   on: Record<PartId, boolean> = { chat: false, conductor: false };
   switched: Record<PartId, boolean> = { chat: false, conductor: false };
+  private updateChannel: 'release' | 'main' = 'release';
+  private updateJob: Record<string, unknown> | null = null;
 
   constructor(private fleet: MockFleet) {}
 
@@ -335,8 +337,100 @@ export class MockApp {
     return { status: 200, body: { ...this.parts(), done: { part, on: b.on, said: b.on ? 'switched on' : 'switched off' } } };
   }
 
+  private appUpdateView(now: number): Record<string, unknown> {
+    return {
+      contract_version: FLEET_CONTRACT,
+      repo: 'TandemLLM/TandemApp',
+      channel: this.updateChannel,
+      current: {
+        version: '0.20.0',
+        commit: '3996dfe100000000000000000000000000000000',
+        short_commit: '3996dfe1',
+        bundle_sha256: 'a'.repeat(64),
+        install_kind: 'release',
+        service_manager: this.mac ? 'launchd' : 'systemd',
+        unit: this.mac ? 'org.tandemllm.app' : 'tandemapp.service',
+        git_dirty: false,
+        can_self_update: true,
+        why_not: null,
+      },
+      channels: {
+        release: {
+          available: true,
+          version: '0.21.0',
+          tag: 'v0.21.0',
+          published_at: '2026-12-23T12:00:00Z',
+          notes_url: 'https://github.com/TandemLLM/TandemApp/releases/tag/v0.21.0',
+          asset_name: 'tandemapp-0.21.0.tar.gz',
+          has_sha256: true,
+          update_available: true,
+          ready: true,
+          why_not: null,
+        },
+        main: {
+          available: true,
+          commit: '4b7c9e1200000000000000000000000000000000',
+          short_commit: '4b7c9e12',
+          committed_at: '2026-12-23T14:00:00Z',
+          message: 'One-click self-update from GitHub release or main',
+          url: 'https://github.com/TandemLLM/TandemApp/commit/4b7c9e1200000000000000000000000000000000',
+          update_available: true,
+          ready: true,
+          needs_node: true,
+          node_version: '22.14.0',
+          why_not: null,
+        },
+      },
+      checked_at: now,
+      check_error: null,
+      job: this.updateJob,
+    };
+  }
+
   handle(method: string, parts: string[], body: unknown, now: number): Reply {
     const p = parts.slice(1);
+    if (method === 'GET' && p.join('/') === 'update') return { status: 200, body: this.appUpdateView(now) };
+    if (method === 'POST' && p.join('/') === 'update/channel') {
+      const ch = (body as { channel?: string } | null)?.channel;
+      if (ch !== 'release' && ch !== 'main') return bad(400, 'bad_request', 'channel must be release or main');
+      this.updateChannel = ch;
+      return { status: 200, body: this.appUpdateView(now) };
+    }
+    if (method === 'POST' && p.join('/') === 'update') {
+      const ch = ((body as { channel?: string } | null)?.channel ?? this.updateChannel) as 'release' | 'main';
+      if (ch !== 'release' && ch !== 'main') return bad(400, 'bad_request', 'channel must be release or main');
+      this.updateChannel = ch;
+      const label = ch === 'release' ? 'v0.21.0' : 'main (4b7c9e12)';
+      this.updateJob = {
+        id: `appupd-${Math.floor(now)}`,
+        state: 'done',
+        channel: ch,
+        repo: 'TandemLLM/TandemApp',
+        target_label: label,
+        target_version: ch === 'release' ? '0.21.0' : null,
+        target_commit: ch === 'main' ? '4b7c9e1200000000000000000000000000000000' : null,
+        from_version: '0.20.0',
+        from_commit: '3996dfe100000000000000000000000000000000',
+        by: 'local',
+        started_at: now,
+        updated_at: now,
+        ended_at: now,
+        rolled_back: false,
+        restart_required: false,
+        installed_version: ch === 'release' ? '0.21.0' : '0.20.0',
+        installed_commit: ch === 'main' ? '4b7c9e1200000000000000000000000000000000' : null,
+        steps: [
+          { id: 'fetch', label: 'Download update', state: 'done', detail: 'Verified' },
+          { id: 'prepare', label: 'Verify & build dashboard', state: 'done', detail: 'Verified' },
+          { id: 'install', label: 'Stage release & environment', state: 'done', detail: 'Staged' },
+          { id: 'restart', label: 'Switch & restart TandemApp', state: 'done', detail: 'Restarted' },
+          { id: 'verify', label: 'Verify health', state: 'done', detail: 'Healthy' },
+        ],
+        log: [{ t: now, text: `Updated TandemApp to ${label}` }],
+        error: null,
+      };
+      return { status: 200, body: { contract_version: FLEET_CONTRACT, job: this.updateJob } };
+    }
     if (method === 'GET' && p.join('/') === 'parts') return { status: 200, body: this.parts() };
     if (method === 'POST' && p.length === 2 && p[0] === 'parts') return this.switchPart(p[1], body);
     if (method === 'GET' && !p.length) return { status: 200, body: this.view() };

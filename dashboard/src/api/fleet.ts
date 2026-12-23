@@ -1368,6 +1368,90 @@ export interface AppSetup {
   first_page: 'add_engine' | null;
 }
 
+export type AppUpdateChannel = 'release' | 'main';
+
+export interface AppUpdateStep {
+  id: string;
+  label: string;
+  state: 'todo' | 'running' | 'done' | 'failed';
+  detail: string | null;
+}
+
+export interface AppUpdateJob {
+  id: string;
+  state: 'running' | 'done' | 'failed';
+  channel: AppUpdateChannel;
+  repo: string;
+  target_label: string;
+  target_version: string | null;
+  target_commit: string | null;
+  from_version: string | null;
+  from_commit: string | null;
+  by: string;
+  started_at: number;
+  updated_at: number;
+  ended_at: number | null;
+  rolled_back: boolean;
+  restart_required: boolean;
+  installed_version: string | null;
+  installed_commit: string | null;
+  steps: AppUpdateStep[];
+  log: { t: number; text: string }[];
+  error: { type: string; message: string } | null;
+}
+
+export interface AppUpdateReleaseInfo {
+  available: boolean;
+  version: string | null;
+  tag: string | null;
+  published_at: string | null;
+  notes_url: string | null;
+  asset_name: string | null;
+  has_sha256: boolean;
+  update_available: boolean;
+  ready: boolean;
+  why_not: string | null;
+}
+
+export interface AppUpdateMainInfo {
+  available: boolean;
+  commit: string | null;
+  short_commit: string | null;
+  committed_at: string | null;
+  message: string | null;
+  url: string | null;
+  update_available: boolean;
+  ready: boolean;
+  needs_node: boolean;
+  node_version: string | null;
+  why_not: string | null;
+}
+
+export interface AppUpdateView {
+  contract_version: string;
+  repo: string;
+  channel: AppUpdateChannel;
+  current: {
+    version: string | null;
+    commit: string | null;
+    short_commit: string | null;
+    bundle_sha256: string | null;
+    install_kind: 'release' | 'git' | 'container' | 'package';
+    service_manager: string;
+    unit: string | null;
+    git_dirty: boolean;
+    can_self_update: boolean;
+    why_not: string | null;
+  };
+  channels: {
+    release: AppUpdateReleaseInfo;
+    main: AppUpdateMainInfo;
+  };
+  checked_at: number;
+  check_error: string | null;
+  job: AppUpdateJob | null;
+}
+
 /** OPS-288: what this TandemApp runs (proxy/appparts.py, GET /v1/fleet/app/parts). A new install
  *  is bare: Chat and the conductor off, no MCP server; each is switched here by an admin, and the
  *  switch wins over the install's setting from then on (`switched`). */
@@ -1611,6 +1695,9 @@ export const fleet = {
   take: (body: { url: string; password?: string }) => request<MoveJob>('/v1/fleet/controller/take', post(body)),
   // 6.3b: App settings
   app: () => request<AppView>('/v1/fleet/app'),
+  appUpdate: (refresh = false) => request<AppUpdateView>(`/v1/fleet/app/update${refresh ? '?refresh=1' : ''}`),
+  setAppUpdateChannel: (channel: AppUpdateChannel) => request<AppUpdateView>('/v1/fleet/app/update/channel', post({ channel })),
+  startAppUpdate: (channel: AppUpdateChannel) => request<{ contract_version: string; job: AppUpdateJob }>('/v1/fleet/app/update', post({ channel })),
   checkLan: () => request<AppView>('/v1/fleet/app/permissions/local-network', post({})),
   setPassword: (body: { current?: string; password: string }) => request<PasswordState & { contract_version: string }>('/v1/fleet/app/password', { ...post(body), method: 'PUT' }),
   removePassword: (current: string) => request<PasswordState & { contract_version: string }>('/v1/fleet/app/password', { ...post({ current }), method: 'DELETE' }),

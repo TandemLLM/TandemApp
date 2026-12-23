@@ -371,6 +371,7 @@ class AppSettings:
         self.platform, self.env, self.run, self.cgroup = platform, env or os.environ, run, cgroup
         self.clock = clock
         self._service: tuple[float, dict] | None = None
+        self._updater = None
         self._tokens: dict[str, tuple] = {}
         self._lock = threading.Lock()
         # SRV-847: the settings interface (proxy/settings.py), when the controller runs one
@@ -962,9 +963,25 @@ class AppSettings:
                 "settings": (v2r or {}).get("settings"), "created": (v2r or {}).get("created", []),
                 "failed": (v2r or {}).get("failed"), "not_run": (v2r or {}).get("not_run", [])}
 
+    def updater(self):
+        """One-click TandemApp self-updater (proxy/appupdate.py), made at the first call."""
+        if self._updater is None:
+            from proxy import appupdate
+            with self._lock:
+                if self._updater is None:
+                    self._updater = appupdate.AppUpdater(
+                        self.fleet, clock=self.clock, env=self.env, run=self.run)
+        return self._updater
+
     # ------------------------------------------------------------------ routes
     def handle(self, method: str, parts: list[str], q: dict, body, who: str, now: float) -> dict:
         sub = parts[1:]
+        if sub[:1] == ["update"]:
+            from proxy import appupdate
+            try:
+                return self.updater().handle(method, sub[1:], q, body, who, now)
+            except appupdate.AppUpdateError as exc:
+                raise AppError(exc.status, exc.kind, exc.message) from None
         if method == "GET" and not sub:
             return self.view(now)
         if method == "POST" and sub == ["permissions", "local-network"]:

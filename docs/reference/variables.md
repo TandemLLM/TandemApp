@@ -36,9 +36,13 @@ The proxy, the collector and the plugins read `TANDEM_*` variables. TandemApp's 
 | `TANDEM_PRICE_<n>_OFFPEAK` | `0.15,0.003,0.6` | the same model outside the provider's peak hours (DeepSeek) |
 | `TANDEM_DEFAULT_BACKEND` | `engine` | a model id that no deployment, rule or backend serves goes to this backend as asked (a TandemLLM engine answers any id with its own model); unset: OpenAI's 404 |
 | `TANDEM_SECRETS_KEY` | `<base64 of 32 bytes>` | the master key (proxy/secrets.py) |
+| `TANDEM_APP_CONTAINER` |   | read in `proxy/appupdate.py` |
 | `TANDEM_APP_ENV` |   | read in `packaging/linux/tandem-app.sh` |
 | `TANDEM_APP_PYTHON` |   | read in `packaging/linux/tandem-app.sh, packaging/tandemapp_install.py` |
 | `TANDEM_APP_STATE` |   | read in `packaging/container-start.sh, packaging/linux/tandem-app.service` |
+| `TANDEM_APP_UPDATE_API` |   | read in `proxy/appupdate.py` |
+| `TANDEM_APP_UPDATE_CODELOAD` |   | read in `proxy/appupdate.py` |
+| `TANDEM_APP_UPDATE_REPO` |   | read in `proxy/appupdate.py` |
 | `TANDEM_AUTH` |   | read in `packaging/app.env.example, proxy/authlegacy.py` |
 | `TANDEM_BACKEND_DEEPSEEK_KEY` |   | read in `packaging/app.env.example` |
 | `TANDEM_BACKEND_DEEPSEEK_KIND` |   | read in `packaging/app.env.example` |
@@ -72,6 +76,7 @@ The proxy, the collector and the plugins read `TANDEM_*` variables. TandemApp's 
 | `TANDEM_ENGINE_REF` |   | read in `packaging/app.env.example, proxy/fleethealth.py` |
 | `TANDEM_FLEET_RETENTION_DAYS` |   | read in `proxy/__main__.py` |
 | `TANDEM_FLEET_STORE` |   | read in `proxy/__main__.py` |
+| `TANDEM_GITHUB_TOKEN` |   | read in `proxy/appupdate.py` |
 | `TANDEM_HOST` |   | read in `packaging/app.env.example, packaging/tandemapp_install.py` |
 | `TANDEM_IDLE_TIMEOUT_S` |   | read in `proxy/__main__.py, proxy/app.py` |
 | `TANDEM_INGRESS_API` |   | read in `proxy/exposure.py` |

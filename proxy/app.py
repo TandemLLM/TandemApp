@@ -861,10 +861,13 @@ class Handler(BaseHTTPRequestHandler):
             if bad is not None:
                 return self._json(bad[0], {"error": {"type": bad[1], "message": bad[2]}})
         if parts[:1] == ["app"]:
-            # 6.3b: the page's view follows the reads; the export (the whole registry, a backup)
-            # and a plan need write rights, an import that writes pairing's
-            route = ("dashboard" if method == "GET" and parts in (["app"], ["app", "parts"]) else
-                     "fleet_trust" if parts == ["app", "import", "apply"] else "conductor_write")
+            # 6.3b: the page's view follows the reads; the export (the whole registry, a backup),
+            # a plan and the update channel preference need write rights; an import apply or
+            # one-click TandemApp self-update needs pairing's (`fleet_trust`) rights.
+            route = ("dashboard" if method == "GET" and parts in (
+                     ["app"], ["app", "parts"], ["app", "update"]) else
+                     "fleet_trust" if parts in (["app", "import", "apply"], ["app", "update"])
+                     else "conductor_write")
         elif len(parts) >= 4 and parts[0] == "nodes" and parts[2] == "setup-confirm":
             # VIS-252: a Setup Guide write's plan, under the rule of the engine's own /v1/setup
             route = "setup"
