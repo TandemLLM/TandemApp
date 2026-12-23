@@ -2679,6 +2679,12 @@
 <td><code>proxy/appupdate.py</code></td>
 </tr>
 <tr>
+<td><code>auth_refused</code></td>
+<td>409</td>
+<td></td>
+<td><code>proxy/engineupdate.py</code></td>
+</tr>
+<tr>
 <td><code>bad_archive</code></td>
 <td>502</td>
 <td class="..">Could not extract archive:</td>
@@ -2706,7 +2712,7 @@
 <td><code>bad_config</code></td>
 <td>400</td>
 <td>TANDEM_APP_UPDATE_API must be an https:// URL (or loopback for tests)</td>
-<td><code>proxy/appupdate.py</code></td>
+<td><code>proxy/appupdate.py</code>, <code>proxy/engineupdate.py</code></td>
 </tr>
 <tr>
 <td><code>bad_password</code></td>
@@ -2940,7 +2946,7 @@
 <td><code>host_key_changed</code></td>
 <td>409</td>
 <td>the host key of {...} changed; refused</td>
-<td><code>proxy/addspark.py</code>, <code>proxy/settingsengine.py</code></td>
+<td><code>proxy/addspark.py</code>, <code>proxy/engineupdate.py</code> and 1 more</td>
 </tr>
 <tr>
 <td><code>host_key_unconfirmed</code></td>
@@ -3147,6 +3153,12 @@
 <td><code>proxy/appchat.py</code>, <code>proxy/nodechat.py</code></td>
 </tr>
 <tr>
+<td><code>not_paired</code></td>
+<td>409</td>
+<td></td>
+<td><code>proxy/engineupdate.py</code></td>
+</tr>
+<tr>
 <td><code>not_ready</code></td>
 <td>409</td>
 <td></td>
@@ -3157,6 +3169,12 @@
 <td>422</td>
 <td>{...} asks trust {...}, not {...}</td>
 <td><code>proxy/pluginstore.py</code></td>
+</tr>
+<tr>
+<td><code>not_supported</code></td>
+<td>409</td>
+<td></td>
+<td><code>proxy/engineupdate.py</code></td>
 </tr>
 <tr>
 <td><code>not_updatable</code></td>
@@ -3451,6 +3469,12 @@
 <td>403</td>
 <td>no permission is defined for this route</td>
 <td><code>proxy/accounts.py</code></td>
+</tr>
+<tr>
+<td><code>unsupported</code></td>
+<td>409</td>
+<td></td>
+<td><code>proxy/engineupdate.py</code></td>
 </tr>
 <tr>
 <td><code>unsupported_media_type</code></td>
