@@ -40,8 +40,8 @@ The proxy, the collector and the plugins read `TANDEM_*` variables. TandemApp's 
 | `TANDEM_APP_ENV` |   | read in `packaging/linux/tandem-app.sh` |
 | `TANDEM_APP_PYTHON` |   | read in `packaging/linux/tandem-app.sh, packaging/tandemapp_install.py` |
 | `TANDEM_APP_STATE` |   | read in `packaging/container-start.sh, packaging/linux/tandem-app.service` |
-| `TANDEM_APP_UPDATE_API` |   | read in `proxy/appupdate.py` |
-| `TANDEM_APP_UPDATE_CODELOAD` |   | read in `proxy/appupdate.py` |
+| `TANDEM_APP_UPDATE_API` |   | read in `proxy/appupdate.py, proxy/engineupdate.py` |
+| `TANDEM_APP_UPDATE_CODELOAD` |   | read in `proxy/appupdate.py, proxy/engineupdate.py` |
 | `TANDEM_APP_UPDATE_REPO` |   | read in `proxy/appupdate.py` |
 | `TANDEM_AUTH` |   | read in `packaging/app.env.example, proxy/authlegacy.py` |
 | `TANDEM_BACKEND_DEEPSEEK_KEY` |   | read in `packaging/app.env.example` |

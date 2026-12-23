@@ -1452,6 +1452,134 @@ export interface AppUpdateView {
   job: AppUpdateJob | null;
 }
 
+export type EngineUpdateChannel = 'release' | 'main';
+export type EngineUpgradeWhen = 'idle' | 'now';
+
+export interface EngineUpgradeJob {
+  id: string;
+  kind: 'upgrade';
+  state: 'waiting' | 'acting' | 'done' | 'failed' | 'cancelled' | 'lost';
+  phase?: string | null;
+  when: { mode: 'now' | 'idle' | 'at'; at?: string; deadline_s?: number };
+  created_at: string | null;
+  ended_at?: string | null;
+  message?: string | null;
+  waiting_for?: string | null;
+  upgrade?: {
+    source: 'ref' | 'archive';
+    ref?: string;
+    commit?: string;
+    version?: string;
+    from_commit: string;
+    from_version?: string | null;
+    venv: 'kept' | 'synced';
+    to_commit?: string;
+  } | null;
+  rolled_back?: { commit: string; healthy: boolean } | null;
+}
+
+export interface EngineUpdateDeployment {
+  id: string;
+  name: string;
+  type: string;
+  status: string;
+  covered_elsewhere: string | null;
+}
+
+export interface EngineUpdateView {
+  contract_version: string;
+  node: { id: string; alias: string };
+  detected: boolean;
+  repo: string;
+  checked_at: number | null;
+  check_error: string | null;
+  current: {
+    version: string | null;
+    commit: string | null;
+    short_commit: string | null;
+    engine_api: string | null;
+    ctl_version: string | null;
+    engine_state: string | null;
+    model: string | null;
+    control_kind: 'local' | 'ssh' | 'agent' | 'none';
+    can_upgrade: boolean;
+    why_not: string | null;
+  };
+  channels: {
+    release: {
+      available: boolean;
+      tag: string | null;
+      version: string | null;
+      published_at: string | null;
+      notes_url: string | null;
+      update_available: boolean;
+      ready: boolean;
+      why_not: string | null;
+    };
+    main: {
+      available: boolean;
+      branch: string;
+      commit: string | null;
+      short_commit: string | null;
+      committed_at: string | null;
+      message: string | null;
+      url: string | null;
+      update_available: boolean | null;
+      ready: boolean;
+      why_not: string | null;
+    };
+  };
+  inflight: number;
+  deployments: EngineUpdateDeployment[];
+  job: EngineUpgradeJob | null;
+}
+
+export interface EngineCtlPlan {
+  from: {
+    commit: string;
+    version: string | null;
+    engine_api: string | null;
+    ctl: string | null;
+    lock: string | null;
+    venv_lock: string | null;
+  };
+  to: {
+    source: 'ref' | 'archive';
+    ref?: string;
+    commit?: string;
+    version: string | null;
+    engine_api: string | null;
+    ctl: string | null;
+    lock: string | null;
+  };
+  venv: 'kept' | 'synced';
+  keeps: string[];
+  steps: string[];
+  rollback: string;
+  warnings: string[];
+  confirm: string;
+}
+
+export interface EngineUpdatePlan {
+  contract_version: string;
+  node: { id: string; alias: string };
+  channel: EngineUpdateChannel;
+  ref: string;
+  target_label: string;
+  plan: EngineCtlPlan;
+  inflight: number;
+  deployments: EngineUpdateDeployment[];
+  default_when: EngineUpgradeWhen;
+}
+
+export interface EngineUpdateApply {
+  contract_version: string;
+  node: { id: string; alias: string };
+  ref: string;
+  when: EngineUpgradeWhen;
+  job: EngineUpgradeJob | null;
+}
+
 /** OPS-288: what this TandemApp runs (proxy/appparts.py, GET /v1/fleet/app/parts). A new install
  *  is bare: Chat and the conductor off, no MCP server; each is switched here by an admin, and the
  *  switch wins over the install's setting from then on (`switched`). */
@@ -1660,6 +1788,13 @@ export const fleet = {
     request<ActionPlan>(`/v1/fleet/nodes/${encodeURIComponent(id)}/actions/${action}${engine ? `?engine=${encodeURIComponent(engine)}` : ''}`),
   act: (id: string, action: NodeAction, body: { confirm?: string; engine?: string } = {}) =>
     request<ActionResult>(`/v1/fleet/nodes/${encodeURIComponent(id)}/actions/${action}`, post(body)),
+  // per-Spark safe TandemEngine update (proxy/engineupdate.py)
+  engineUpdate: (id: string, refresh = false) =>
+    request<EngineUpdateView>(`/v1/fleet/nodes/${encodeURIComponent(id)}/engine-update${refresh ? '?refresh=1' : ''}`),
+  engineUpdatePlan: (id: string, body: { channel: EngineUpdateChannel; ref?: string }) =>
+    request<EngineUpdatePlan>(`/v1/fleet/nodes/${encodeURIComponent(id)}/engine-update/plan`, post(body)),
+  engineUpdateApply: (id: string, body: { ref: string; confirm: string; when?: EngineUpgradeWhen; deadline?: number }) =>
+    request<EngineUpdateApply>(`/v1/fleet/nodes/${encodeURIComponent(id)}/engine-update/apply`, post(body)),
   testLink: (id: string) => request<LinkTest>(`/v1/fleet/links/${encodeURIComponent(id)}/test`, { method: 'POST' }),
   // discovery (SRV-727): start a run, poll with the cursor, say yes to the scan's question
   discovery: (since?: number) => request<Discovery>(`/v1/fleet/discovery${since != null ? `?since=${since}` : ''}`),

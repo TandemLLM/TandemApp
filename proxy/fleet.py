@@ -352,6 +352,7 @@ class Fleet:
         self.local_node = True                  # TANDEM_LOCAL_NODE=off: this machine is no node
         self._moved: tuple | None = None        # (config generation, moved_to)
         self._updater = None
+        self._engine_updater = None
         self._mover = None
 
     def trust(self):
@@ -409,6 +410,15 @@ class Fleet:
                 if self._updater is None:
                     self._updater = fleetupdate.Updater(self, clock=self.clock)
         return self._updater
+
+    def engine_updater(self):
+        """Per-Spark safe TandemEngine updater (proxy/engineupdate.py), made at the first call."""
+        if self._engine_updater is None:
+            from proxy import engineupdate
+            with self._reg:
+                if self._engine_updater is None:
+                    self._engine_updater = engineupdate.EngineUpdater(self, clock=self.clock)
+        return self._engine_updater
 
     def app(self):
         """App settings: permissions, the service, the configuration file (proxy/appsettings.py),
@@ -1369,6 +1379,12 @@ class Fleet:
         if method == "GET" and len(parts) >= 4 and parts[0] == "nodes" and \
                 parts[2] == "setup-confirm":
             return self.setup.plan(parts[1], "/".join(parts[3:]), q, now)
+        if len(parts) >= 3 and parts[0] == "nodes" and parts[2] == "engine-update":
+            from proxy import engineupdate
+            try:
+                return self.engine_updater().handle(method, parts[1], parts[3:], q, body, who)
+            except engineupdate.EngineUpdateError as exc:
+                raise FleetError(exc.status, exc.message, exc.kind)
         if len(parts) == 4 and parts[0] == "nodes" and parts[2] == "actions":
             if method == "GET":
                 return self.ops.plan(parts[1], parts[3], now, q.get("engine") or None)

@@ -56,6 +56,7 @@ import type {
   ActionResult,
   AgentJob,
   DeploymentStatus,
+  EngineUpgradeJob,
   FleetAlert,
   FleetDeployment,
   FleetEvent,
@@ -572,6 +573,7 @@ export class MockFleet {
   private drains = new Map<string, { since: number; by: string; ends: number[] }>();
   /** per node, its newest job: an engine's restart, a reboot (the node is off meanwhile), an update */
   private jobs = new Map<string, AgentJob & { action: 'restart' | 'reboot' | 'update'; started_at: number; ends: number }>();
+  private engineJobs = new Map<string, EngineUpgradeJob>();
   /** a plan's confirm: single use, five minutes */
   private tokens = new Map<string, { node: string; action: NodeAction; until: number }>();
   private seq = 0;
@@ -1466,6 +1468,130 @@ export class MockFleet {
       return { status: 200, body: { contract_version: v, controller: { id: 'c-3dmock0c0n7r', name: `TandemApp on ${this.f.host.name}`, fingerprint: '7c'.repeat(32), since: this.t0 - 60 * D }, audit: this.audit } };
     }
     if (method === 'POST' && parts[0] === 'pair') return this.pair(parts.slice(1), body, now);
+    if (parts.length >= 3 && parts[0] === 'nodes' && parts[2] === 'engine-update') {
+      const id = decodeURIComponent(parts[1]);
+      const n = this.f.nodes.find((x) => x.node.id === id && x.node.since <= now);
+      if (!n) return bad(404, 'not_found', `no node ${id}`);
+      const tail = parts.slice(3);
+      const curVer = n.node.version || '0.24.0';
+      const curCommit = '11223344556677889900aabbccddeeff00112233';
+      const latestTag = 'v0.25.0';
+      const mainSha = 'abcdef0123456789abcdef0123456789abcdef01';
+      const deps = this.f.deps
+        .filter((d) => d.dep.members.includes(id))
+        .map((d) => ({ id: d.dep.id, name: d.dep.name, type: d.dep.type, status: 'serving', covered_elsewhere: d.dep.members.length > 1 ? 'another member' : null }));
+      if (!tail.length && method === 'GET') {
+        return {
+          status: 200,
+          body: {
+            contract_version: v,
+            node: { id, alias: n.node.alias },
+            detected: true,
+            repo: 'TandemLLM/TandemEngine',
+            checked_at: now,
+            check_error: null,
+            current: {
+              version: curVer,
+              commit: curCommit,
+              short_commit: curCommit.slice(0, 8),
+              engine_api: '1.9',
+              ctl_version: '1.1',
+              engine_state: 'healthy',
+              model: deps[0]?.name ?? null,
+              control_kind: n.node.pairing.state === 'local' ? 'local' : 'ssh',
+              can_upgrade: true,
+              why_not: null,
+            },
+            channels: {
+              release: {
+                available: true,
+                tag: latestTag,
+                version: '0.25.0',
+                published_at: '2026-12-20T12:00:00Z',
+                notes_url: `https://github.com/TandemLLM/TandemEngine/releases/tag/${latestTag}`,
+                update_available: curVer !== '0.25.0',
+                ready: true,
+                why_not: null,
+              },
+              main: {
+                available: true,
+                branch: 'main',
+                commit: mainSha,
+                short_commit: mainSha.slice(0, 8),
+                committed_at: '2026-12-22T18:00:00Z',
+                message: 'Improve speculative draft acceptance on long prompts',
+                url: `https://github.com/TandemLLM/TandemEngine/commit/${mainSha}`,
+                update_available: true,
+                ready: true,
+                why_not: null,
+              },
+            },
+            inflight: 0,
+            deployments: deps,
+            job: this.engineJobs.get(id) ?? null,
+          },
+        };
+      }
+      if (tail.length === 1 && tail[0] === 'plan' && method === 'POST') {
+        const b = (body as { channel?: 'release' | 'main'; ref?: string }) || {};
+        const ch = b.channel === 'main' ? 'main' : 'release';
+        const ref = b.ref || (ch === 'main' ? mainSha : latestTag);
+        return {
+          status: 200,
+          body: {
+            contract_version: v,
+            node: { id, alias: n.node.alias },
+            channel: ch,
+            ref,
+            target_label: ch === 'main' ? `main (${mainSha.slice(0, 8)})` : latestTag,
+            plan: {
+              from: { commit: curCommit, version: curVer, engine_api: '1.9', ctl: '1.1', lock: 'aaa', venv_lock: 'aaa' },
+              to: { source: 'ref', ref, commit: ch === 'main' ? mainSha : '99887766554433221100ffeeddccbbaa99887766', version: ch === 'main' ? '0.25.1-dev' : '0.25.0', engine_api: '1.9', ctl: '1.1', lock: 'aaa' },
+              venv: 'kept',
+              keeps: ['Downloaded model weights', 'Engine settings and overlay', 'SSH pairing keys'],
+              steps: [`Fetch ${ref}`, 'Check out target revision', 'Restart engine and verify /health'],
+              rollback: `Automatic rollback to ${curCommit.slice(0, 8)} if health check fails.`,
+              warnings: [],
+              confirm: '0123456789abcdef',
+            },
+            inflight: 0,
+            deployments: deps,
+            default_when: 'now',
+          },
+        };
+      }
+      if (tail.length === 1 && tail[0] === 'apply' && method === 'POST') {
+        const b = (body as { ref?: string; confirm?: string; when?: 'idle' | 'now' }) || {};
+        if (b.confirm !== '0123456789abcdef') return bad(409, 'confirm_mismatch', 'confirm token does not match the current plan');
+        const ref = b.ref || latestTag;
+        n.node = { ...n.node, version: ref === latestTag ? '0.25.0' : '0.25.1-dev' };
+        const job = {
+          id: '20261223T120000-abcdef',
+          kind: 'upgrade' as const,
+          state: 'done' as const,
+          phase: 'verified',
+          when: { mode: b.when || ('idle' as const) },
+          created_at: new Date(now * 1000).toISOString(),
+          ended_at: new Date(now * 1000).toISOString(),
+          message: `Upgraded to ${ref}`,
+          waiting_for: null,
+          upgrade: { source: 'ref' as const, ref, from_commit: curCommit, from_version: curVer, venv: 'kept' as const, version: n.node.version },
+          rolled_back: null,
+        };
+        this.engineJobs.set(id, job);
+        return {
+          status: 200,
+          body: {
+            contract_version: v,
+            node: { id, alias: n.node.alias },
+            ref,
+            when: b.when || 'idle',
+            job,
+          },
+        };
+      }
+      return bad(404, 'not_found', `no route ${method} ${path}`);
+    }
     if (parts.length === 4 && parts[0] === 'nodes' && parts[2] === 'actions' && (method === 'GET' || method === 'POST')) {
       const id = decodeURIComponent(parts[1]);
       if (!this.f.nodes.some((x) => x.node.id === id && x.node.since <= now)) return bad(404, 'not_found', `no node ${id}`);

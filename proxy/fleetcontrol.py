@@ -51,6 +51,8 @@ def discover_local_engine_dir(env: dict | None = None, *,
     home = os.path.expanduser("~")
     candidates.extend([
         os.path.join(home, ".tandemllm", "engine"),
+        os.path.join(home, "tandem-engine", "current"),
+        os.path.join(home, "tandem-engine"),
         os.path.join(home, "tandem"),
         os.path.join(home, "TandemLLM"),
         *DEFAULT_ENGINE_DIRS,

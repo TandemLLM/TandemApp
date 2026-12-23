@@ -302,11 +302,12 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `address_in_use` | 409 | the pairing window cannot listen there: {...} | `proxy/nodeagent.py` |
 | `api_error` | in the body |   | `proxy/relay.py`, `proxy/service.py` |
 | `archive_too_large` | 502 | download exceeded {...} MiB limit | `proxy/appupdate.py` |
+| `auth_refused` | 409 |   | `proxy/engineupdate.py` |
 | `bad_archive` | 502 | Could not extract archive: {...} | `proxy/appupdate.py` |
 | `bad_arguments` | 400 | {...}: {...} | `proxy/pluginhost.py` |
 | `bad_bundle` | 502 | Release dashboard bundle failed verification:  | `proxy/appupdate.py` |
 | `bad_commit` | 502 | Invalid commit SHA: {...} | `proxy/appupdate.py` |
-| `bad_config` | 400 | TANDEM\_APP\_UPDATE\_API must be an https:// URL (or loopback for tests) | `proxy/appupdate.py` |
+| `bad_config` | 400 | TANDEM\_APP\_UPDATE\_API must be an https:// URL (or loopback for tests) | `proxy/appupdate.py`, `proxy/engineupdate.py` |
 | `bad_password` | 400 |   | `proxy/accounts.py` |
 | `bad_tag` | 502 | Invalid release tag: {...} | `proxy/appupdate.py` |
 | `bad_value` | 422 | {...} has no unset: set a value | `proxy/hooksettings.py`, `proxy/pluginsettings.py` and 4 more |
@@ -345,7 +346,7 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `gone` | 409 | node {...} left the fleet during the update | `proxy/config_api.py`, `proxy/fleetupdate.py` |
 | `grant_confirm_required` | 428 | {...}: prompts and answers would go to a destination outside the LAN; send the plan's confirm\_grant as well | `proxy/appsettings.py`, `proxy/settings.py` |
 | `hash_mismatch` | 422, 502 | {...}: sha256 {...}… is not the manifest's {...}… | `proxy/nodeweights.py` |
-| `host_key_changed` | 409 | the host key of {...} changed; refused | `proxy/addspark.py`, `proxy/settingsengine.py` |
+| `host_key_changed` | 409 | the host key of {...} changed; refused | `proxy/addspark.py`, `proxy/engineupdate.py` and 1 more |
 | `host_key_unconfirmed` | 409 | confirm the host key first (read it with .../hostkey and compare it on the node) | `proxy/addspark.py` |
 | `identity_mismatch` | 502 | the stages do not fit each other: {...} | `proxy/splitrun.py` |
 | `incomplete` | 409 | {...} files have not arrived (the first: {...}) | `proxy/nodeweights.py` |
@@ -380,8 +381,10 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `not_managed` | 409 | {...} has no active manager and does not answer | `proxy/deployments.py`, `proxy/nodeengines.py` and 3 more |
 | `not_ours` | 409 | {...} has no stop command and was not started by this agent | `proxy/nodeengines.py` |
 | `not_owned` | 409 | chatd is not this controller's: start it with `tandem-app serve --chat own` (TANDEM\_CHAT=own) | `proxy/appchat.py`, `proxy/nodechat.py` |
+| `not_paired` | 409 |   | `proxy/engineupdate.py` |
 | `not_ready` | 409 |   | `proxy/appupdate.py` |
 | `not_requested` | 422 | {...} asks trust {...}, not {...} | `proxy/pluginstore.py` |
+| `not_supported` | 409 |   | `proxy/engineupdate.py` |
 | `not_updatable` | 409 | git is not installed on PATH. | `proxy/appupdate.py` |
 | `own_account` | 409 | change your own password with the current one | `proxy/authapi.py` |
 | `owned` | 409 | owned by {...} (sha256 {...}); `tandem node takeover` moves it to another TandemApp, or release it there | `proxy/nodeagent.py` |
@@ -431,6 +434,7 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `unavailable` | 503 | the config database is not open | `proxy/hookstore.py`, `proxy/pluginapi.py` and 3 more |
 | `unknown_key` | 422 | not a key of the {...} scope: {...} | `proxy/settings.py`, `proxy/settingscopes.py` and 1 more |
 | `unmapped_route` | 403 | no permission is defined for this route | `proxy/accounts.py` |
+| `unsupported` | 409 |   | `proxy/engineupdate.py` |
 | `unsupported_media_type` | 415 | the body is the wheel's bytes (Content-Type: application/octet-stream) | `proxy/pluginapi.py` |
 | `unsupported_parameter` | in the body |   | `proxy/translate/anthropic.py` |
 | `update_timeout` | 504 | {...} does not run {...} after {...} s | `proxy/fleetupdate.py` |

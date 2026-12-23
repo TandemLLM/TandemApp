@@ -806,7 +806,9 @@ class Handler(BaseHTTPRequestHandler):
         the configuration's, pairing, release, forget, a lease's release and the wizard's
         connect, check and install under `fleet_trust` (server/auth.py), and the controller's
         own sign-in at /v1/fleet/session."""
-        sub = path.rstrip("/").split("/")[3:]
+        # Match proxy/fleet.py's exact path normalization so percent-encoded or empty segments
+        # cannot bypass RBAC route-kind or same_origin_json checks.
+        sub = [unquote(p) for p in path[len("/v1/fleet"):].split("/") if p]
         if method != "GET":
             # a write from another site or origin is refused before anything reads it: the
             # session cookie is SameSite=Strict, but trusted-local and an open controller need no
@@ -819,8 +821,8 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and len(sub) == 2 and sub[0] == "ledger":
             return self._fleet_ledger(sub[1])
         if len(sub) >= 4 and sub[0] == "nodes" and sub[2] == "setup":
-            return self._fleet_setup(method, unquote(sub[1]), [unquote(x) for x in sub[3:]], raw)
-        if path.rstrip("/") == "/v1/fleet/plugins/upload":
+            return self._fleet_setup(method, sub[1], sub[3:], raw)
+        if sub == ["plugins", "upload"]:
             # SRV-857: a wheel's bytes, not JSON (proxy/pluginapi.py)
             from proxy import pluginapi
             return pluginapi.handle_upload(self, STATE["svc"], method, raw)
@@ -831,32 +833,32 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, RecursionError) as exc:
                 return self._json(400, {"error": {"type": "bad_request",
                                                   "message": f"bad json: {exc}"}})
-        if path.rstrip("/") == "/v1/fleet/session":
+        if sub == ["session"]:
             return self._session(method, body, fleet=True)
-        parts = path.rstrip("/").split("/")[3:]
+        parts = sub
         if parts[:1] == ["hooks"]:
             # SRV-849: the hooks' admin API (proxy/hookapi.py), its own rights
             from proxy import hookapi
-            return hookapi.handle(self, STATE["svc"], method, [unquote(x) for x in parts[1:]],
-                                  body)
+            return hookapi.handle(self, STATE["svc"], method, parts[1:], body)
         if parts[:1] == ["decision-providers"]:
             # SRV-851: the decision providers' admin API (proxy/providerapi.py)
             from proxy import providerapi
-            return providerapi.handle(self, STATE["svc"], method,
-                                      [unquote(x) for x in parts[1:]], body)
+            return providerapi.handle(self, STATE["svc"], method, parts[1:], body)
         if parts[:1] == ["plugins"]:
             # SRV-857: the plugins' admin API (proxy/pluginapi.py), its own rights
             from proxy import pluginapi
-            return pluginapi.handle(self, STATE["svc"], method, [unquote(x) for x in parts[1:]],
-                                    body)
+            return pluginapi.handle(self, STATE["svc"], method, parts[1:], body)
         if parts[:1] == ["plugin-trust"]:
             # SEC-18: the trusted publisher keys and the signature policy (proxy/pluginapi.py)
             from proxy import pluginapi
-            return pluginapi.handle_keys(self, STATE["svc"], method,
-                                         [unquote(x) for x in parts[1:]], body)
+            return pluginapi.handle_keys(self, STATE["svc"], method, parts[1:], body)
         if parts == ["app", "password"]:
             return self._app_password(method, body)
         if parts[:1] == ["app"] and method == "POST":
+            bad = auth_mod.same_origin_json(self.headers)
+            if bad is not None:
+                return self._json(bad[0], {"error": {"type": bad[1], "message": bad[2]}})
+        if len(parts) >= 3 and parts[0] == "nodes" and parts[2] == "engine-update" and method == "POST":
             bad = auth_mod.same_origin_json(self.headers)
             if bad is not None:
                 return self._json(bad[0], {"error": {"type": bad[1], "message": bad[2]}})
@@ -903,6 +905,8 @@ class Handler(BaseHTTPRequestHandler):
             route = "fleet_trust"
         elif (method == "POST" and parts[:1] == ["pair"]) or (method == "DELETE"
                                                               and parts[:1] == ["nodes"]) or \
+                (method == "POST" and len(parts) >= 3 and parts[0] == "nodes"
+                 and parts[2] == "engine-update") or \
                 (method == "POST" and len(parts) == 4 and parts[2] == "actions"
                  and parts[3] in ("forget", "release-lease")):
             route = "fleet_trust"
