@@ -118,6 +118,7 @@ import secrets
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from proxy import affinity, canary as canary_mod, nodesource, splitrun
@@ -531,26 +532,102 @@ class Deployments:
             return "starting", why
         return "down", why
 
+    def _backend_port(self, bid: str | None) -> int | None:
+        b = self.cfg.backend(bid) if bid else None
+        if not b or not b.get("url"):
+            return None
+        try:
+            u = urllib.parse.urlsplit(b["url"])
+            port = u.port
+        except ValueError:
+            return None
+        if port is not None:
+            return port
+        return 443 if u.scheme == "https" else (80 if u.scheme == "http" else None)
+
+    @staticmethod
+    def _model_keys(*values) -> set[str]:
+        out: set[str] = set()
+        for v in values:
+            if isinstance(v, str) and v:
+                out.add(v)
+                out.add(v.lower())
+        return out
+
+    def _coverage(self, ctx: dict, recs: list[dict],
+                  members_by_rec: dict[str, list[dict]] | None = None) -> dict:
+        """Index every backend, node engine, port and model alias covered by deployment records."""
+        probe_kind = {p.id: p.kind for n in ctx["nodes"].values() for p in n["probes"]}
+        cov = {"pairs": set(), "by_engine": set(), "by_port": set(), "backends": set(),
+               "tandem_backends": set(), "tandem_engines": set(), "tandem_ports": set()}
+        for r in recs:
+            o = r.get("options") or {}
+            base_keys = self._model_keys(r.get("model"), o.get("api_id"), r.get("id"))
+            active = r.get("state") != "stopped" and not (
+                r.get("type") == "split" and self.split.plan_of(r) is None)
+            ms = members_by_rec[r["id"]] if (members_by_rec is not None and r["id"] in members_by_rec) \
+                else self.members(r, ctx)
+            for m in ms:
+                bid = m.get("backend")
+                if not bid:
+                    continue
+                cov["backends"].add(bid)
+                nid = m.get("node")
+                eid = m.get("engine")
+                port = self._backend_port(bid)
+                keys = base_keys | self._model_keys(m.get("model"))
+                for k in keys:
+                    cov["pairs"].add((bid, k))
+                    if nid and eid:
+                        cov["by_engine"].add((nid, eid, k))
+                    if nid and port is not None:
+                        cov["by_port"].add((nid, port, k))
+                if active:
+                    b = self.cfg.backend(bid)
+                    kind = (b or {}).get("kind") or probe_kind.get(bid)
+                    if kind == "tandemllm":
+                        cov["tandem_backends"].add(bid)
+                        if nid and eid:
+                            cov["tandem_engines"].add((nid, eid))
+                        if nid and port is not None:
+                            cov["tandem_ports"].add((nid, port))
+        return cov
+
+    @staticmethod
+    def _is_covered(cov: dict, *, bid: str, nid: str | None, via: str | None,
+                    port: int | None, keys: set[str], single_tandem: bool = False) -> bool:
+        if any((bid, k) in cov["pairs"] for k in keys):
+            return True
+        if nid and via and any((nid, via, k) in cov["by_engine"] for k in keys):
+            return True
+        if nid and port is not None and any((nid, port, k) in cov["by_port"] for k in keys):
+            return True
+        if single_tandem:
+            if bid in cov["tandem_backends"]:
+                return True
+            if nid and via and (nid, via) in cov["tandem_engines"]:
+                return True
+            if nid and port is not None and (nid, port) in cov["tandem_ports"]:
+                return True
+        return False
+
     def all(self) -> list[dict]:
         """Every deployment: the records, then the derived Singles."""
         ctx = self._context()
         recs = self.records()
         out = [self.view(r, ctx) for r in recs]
-        covered = set()
-        for r in recs:
-            for m in self.members(r, ctx):
-                if m["backend"]:
-                    covered.add((m["backend"], m["model"]))
-        out += self._derived(ctx, covered, {d["api_id"] for d in out} | {d["id"] for d in out})
+        cov = self._coverage(ctx, recs)
+        out += self._derived(ctx, cov, {d["api_id"] for d in out} | {d["id"] for d in out})
         self._reindex(ctx, out)
         return out
 
-    def _derived(self, ctx: dict, covered: set, taken: set) -> list[dict]:
+    def _derived(self, ctx: dict, cov: dict, taken: set) -> list[dict]:
         """What an engine on a node serves that no record covers: a Single each."""
         now = self.clock()
         snap = self.svc.table.snapshot()["by_backend"]
         fronts = self.split.fronts(ctx)
         items = []
+        seen_derived: set[tuple] = set()
         for nid, n in ctx["nodes"].items():
             for p in n["probes"]:
                 if p.id in fronts:               # a Split's front stage: never a model
@@ -564,10 +641,17 @@ class Deployments:
                     got = [({"id": m, "name": m, "model": m, "pack": "",
                              "ctx": r["context_length"], "loaded": True}, r)
                            for m, r in sorted(rows.items())]
-                e = n["agent"].get(getattr(p, "via", None))
+                via = getattr(p, "via", None)
+                port = self._backend_port(p.id)
+                e = n["agent"].get(via)
                 why = _api_why(e)
-                for card, row in got:
-                    if row is None or (p.id, row["model"]) in covered:
+                present = [(c, r) for c, r in got if r is not None]
+                single_tandem = p.kind == "tandemllm" and len(present) == 1
+                for card, row in present:
+                    keys = self._model_keys(row.get("model"), row.get("public_id"),
+                                            card.get("id"), card.get("model"))
+                    if self._is_covered(cov, bid=p.id, nid=nid, via=via, port=port,
+                                        keys=keys, single_tandem=single_tandem):
                         continue
                     if why is not None:
                         st, txt = "down", why
@@ -577,11 +661,16 @@ class Deployments:
                     elif h["state"] == "down":
                         # When a deployment record already covers this down backend, do not project
                         # stale cached cards as additional phantom derived deployments.
-                        if any(bid == p.id for bid, _ in covered):
+                        if p.id in cov["backends"]:
                             continue
                         st, txt = "down", f"down · {h['last_error'] or 'no answer'}"
                     else:
                         st, txt = "starting", "waiting for the first health check"
+                    if port is not None:
+                        dkey = (nid, port, (card.get("model") or row["model"]).lower())
+                        if dkey in seen_derived:
+                            continue
+                        seen_derived.add(dkey)
                     dv = self.fleet.ops.drain_view(n["row"], n["src"]) if n["row"]["drain"] else None
                     maint = dv["state"] if dv else "active"
                     if n["row"]["drain"] and st == "serving":
@@ -616,10 +705,19 @@ class Deployments:
         by_backend = {bid: (nid, ctx["nodes"][nid]["row"]["alias"])
                       for bid, nid in ctx["by_backend"].items()}
         by_model = {}
+        deps_for_backend: dict[str, list[str]] = {}
         for d in deps:
             for m in d["member_states"]:
                 if m["backend"]:
                     by_model[(m["backend"], m["model"])] = d["id"]
+                    deps_for_backend.setdefault(m["backend"], [])
+                    if d["id"] not in deps_for_backend[m["backend"]]:
+                        deps_for_backend[m["backend"]].append(d["id"])
+        snap = self.svc.table.snapshot()["by_backend"]
+        for bid, dids in deps_for_backend.items():
+            if len(dids) == 1:
+                for upstream in (snap.get(bid) or {}):
+                    by_model.setdefault((bid, upstream), dids[0])
         self._index = (time.monotonic(), self.cfg.generation, by_backend, by_model)
 
     # ------------------------------------------------------------------ the gateway
@@ -876,12 +974,12 @@ class Deployments:
         a backend that reaches its front stage lists nothing."""
         ctx = self._context(CTX_TTL_S)
         fronts = self.split.fronts(ctx)
-        out, covered, ids = [], set(), set()
-        for rec in self.records():
-            ms = self.members(rec, ctx)
-            for m in ms:
-                if m["backend"]:
-                    covered.add((m["backend"], m["model"]))
+        recs = self.records()
+        members_by_rec = {rec["id"]: self.members(rec, ctx) for rec in recs}
+        cov = self._coverage(ctx, recs, members_by_rec)
+        out, ids = [], set()
+        for rec in recs:
+            ms = members_by_rec[rec["id"]]
             if rec["state"] == "stopped" or (rec["type"] == "split"
                                              and self.split.plan_of(rec) is None):
                 continue
@@ -894,8 +992,32 @@ class Deployments:
                                    "pack": rec["pack"], "context_length": o.get("ctx") or None,
                                    "nodes": [m["alias"] for m in ms if m["state"] != "leaving"],
                                    "cloud": False}})
-        for bid, upstream, m in self.svc.table.listing_rows(created):
-            if (bid, upstream) in covered or bid in fronts:
+        probe_by_id = {p.id: (nid, p) for nid, n in ctx["nodes"].items() for p in n["probes"]}
+        rows = list(self.svc.table.listing_rows(created))
+        row_counts: dict[str, int] = {}
+        for bid, _upstream, _m in rows:
+            row_counts[bid] = row_counts.get(bid, 0) + 1
+        card_map: dict[tuple[str, str], dict] = {}
+        for bid, (_nid, p) in probe_by_id.items():
+            if p.kind == "tandemllm":
+                # Read already-cached probe cards only so GET /v1/models never blocks on network I/O.
+                cached = getattr(p, "_cards", None)
+                if isinstance(cached, list):
+                    for c in cached:
+                        if isinstance(c, dict) and isinstance(c.get("id"), str):
+                            card_map[(bid, c["id"])] = c
+        for bid, upstream, m in rows:
+            if bid in fronts:
+                continue
+            nid, p = probe_by_id.get(bid, (None, None))
+            via = getattr(p, "via", None) if p is not None else None
+            port = self._backend_port(bid)
+            card = card_map.get((bid, upstream)) or {}
+            keys = self._model_keys(upstream, m.get("id"), (m.get("tandem") or {}).get("model"),
+                                    card.get("id"), card.get("model"))
+            single_tandem = (p is not None and p.kind == "tandemllm" and row_counts.get(bid) == 1)
+            if self._is_covered(cov, bid=bid, nid=nid, via=via, port=port,
+                                keys=keys, single_tandem=single_tandem):
                 continue
             if m["id"] in ids:
                 m = dict(m, id=f"{m['owned_by']}/{m['id']}")

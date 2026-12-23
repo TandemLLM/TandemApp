@@ -1069,6 +1069,22 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
 
+    def _dashboard_metrics(self) -> None:
+        from proxy import dashboard_engine
+        proxy_text = STATE["registry"].render()
+        eng_text = dashboard_engine.fetch_metrics(STATE["svc"], STATE.get("fleet"))
+        merged = dashboard_engine.merge_prometheus(eng_text, proxy_text) if eng_text else proxy_text
+        raw = merged.encode()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", metrics_mod.CONTENT_TYPE)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+
     # ----------------------------------------------------------------- the dashboard's API
     def _dashboard_get(self, path: str) -> None:
         if path == "/v1/dashboard/session":
@@ -1076,7 +1092,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._allowed("dashboard"):
             return
         if path == "/v1/dashboard/metrics":
-            return self._metrics()
+            return self._dashboard_metrics()
         if path == "/v1/dashboard/logs/export":
             # the whole ring as one text file (SRV-803). The proxy has no commit of its own and
             # no --log-content flag, so the header says "unknown" for both.
@@ -1139,13 +1155,21 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _live(self, q: dict) -> None:
-        reg = STATE["live"]
+        from proxy import dashboard_engine
+        svc, fleet = STATE["svc"], STATE.get("fleet")
         if q.get("follow", "1") in ("0", "false", "no"):
-            return self._json(200, reg.snapshot(), extra_headers=(("Cache-Control", "no-store"),))
+            raw = dashboard_engine.fetch_live_snapshot(svc, fleet)
+            if raw is not None:
+                return self._raw_json(200, raw, extra_headers=(("Cache-Control", "no-store"),))
+            return self._json(200, STATE["live"].snapshot(),
+                              extra_headers=(("Cache-Control", "no-store"),))
+        reg = STATE["live"]
         if not reg.subscribe():
             raise dashboard_api.ApiError(429, "too_many",
                                          f"at most {live_mod.MAX_STREAMS} live streams at once")
         try:
+            if dashboard_engine.stream_live(self, svc, fleet, lambda: STATE.get("draining")):
+                return
             self._sse_head()
             sent, data = reg.first_event()
             self.wfile.write(data)

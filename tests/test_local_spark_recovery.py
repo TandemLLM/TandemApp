@@ -517,5 +517,392 @@ def test_readiness_hierarchy_idle_maintenance_setup_healthy():
         eng.close()
 
 
+# ---------------------------------------------------------------------------- 7. Duplicate managed + derived suppression
+
+def test_no_duplicate_derived_card_on_model_id_alias_or_same_port():
+    """A single running TandemLLM engine whose /v1/models id differs from tandem.model (e.g.
+    stale QSE_MODEL_ID in serve.env), or is referenced by a second local backend on the same port,
+    must produce ONE managed card and ONE /v1/models entry — never a duplicate derived ghost card."""
+    import http.server
+    import threading
+
+    model_card = {
+        "object": "list",
+        "data": [{
+            "id": "qwen3.8-27b-tandem",
+            "object": "model",
+            "owned_by": "tandemllm",
+            "context_length": 1048576,
+            "tandem": {
+                "kind": "engine",
+                "model": "nemochonk-nano-95b-a7b",
+                "label": "NemoChonk-Nano-95B-A7B",
+                "pack": "nemochonk-exl3-h2-mxfp4",
+                "context_length": 1048576,
+                "loaded": True,
+            },
+        }],
+    }
+
+    class AliasEngineHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path.startswith("/v1/models"):
+                raw = json.dumps(model_card).encode()
+            elif self.path.startswith("/health"):
+                raw = b'{"status":"ok","engine_api":"1.9"}'
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), AliasEngineHandler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    root = fake_gx10_root()
+    try:
+        with Proxy(env=backend_env(port)) as px:
+            hdr = owner(px)
+            cfg, f = build_fleet(px, backend_port=port, root=root)
+            px.svc.health.check(cfg.backends()[0])
+            px.sync()
+            nid = cfg.nodes()[0]["id"]
+
+            # Create managed deployment record under canonical model name (nemochonk-nano-95b-a7b)
+            # while the engine advertises /v1/models id = qwen3.8-27b-tandem.
+            st, dep = send(px, "POST", "/v1/fleet/deployments", {
+                "id": "nemochonk-nano-95b-a7b",
+                "name": "NemoChonk-Nano-95B-A7B",
+                "model": "nemochonk-nano-95b-a7b",
+                "api_id": "nemochonk-nano-95b-a7b",
+                "type": "single",
+                "members": [{"node": nid, "backend": "engine", "model": "nemochonk-nano-95b-a7b"}],
+                "pack": "nemochonk-exl3-h2-mxfp4",
+                "ctx": 1048576,
+            }, headers=hdr)
+            assert st in (200, 201), dep
+            f.deps._ctx = None
+
+            # 1) Exactly 1 card (managed), no ghost derived card for qwen3.8-27b-tandem
+            st, deps = get(px, "/v1/fleet/deployments", headers=hdr)
+            assert st == 200, deps
+            assert len(deps["deployments"]) == 1, deps["deployments"]
+            assert deps["deployments"][0]["record"] is True
+            assert deps["deployments"][0]["id"] == "nemochonk-nano-95b-a7b"
+
+            # 2) /v1/models lists only the deployment once, not the stale alias
+            st, _, raw = px.get("/v1/models", hdr)
+            assert st == 200
+            mids = [m["id"] for m in json.loads(raw)["data"]]
+            assert mids == ["nemochonk-nano-95b-a7b"], mids
+
+            # 3) Adding a duplicate local backend row pointing to the same port still yields 1 card
+            cfg.create_backend({
+                "id": "engine-dup",
+                "kind": "tandemllm",
+                "url": f"http://localhost:{port}/v1",
+                "enabled": True,
+            })
+            px.svc.health.check(cfg.backend("engine-dup"))
+            px.sync()
+            f.deps._ctx = None
+            st, deps2 = get(px, "/v1/fleet/deployments", headers=hdr)
+            assert st == 200, deps2
+            assert len(deps2["deployments"]) == 1, deps2["deployments"]
+            st, _, raw2 = px.get("/v1/models", hdr)
+            assert st == 200 and [m["id"] for m in json.loads(raw2)["data"]] == [
+                "nemochonk-nano-95b-a7b"], raw2
+
+            # 4) locate() maps the upstream alias id back to the covering deployment
+            loc = f.deps.locate("engine", "qwen3.8-27b-tandem")
+            assert loc is not None and loc[2] == "nemochonk-nano-95b-a7b", loc
+
+            # 5) A stopped deployment for a DIFFERENT model must NOT hide the currently serving
+            # model in /v1/fleet/deployments or /v1/models (single_tandem applies to active records)
+            cfg.delete_backend("engine-dup", who="operator")
+            px.sync()
+            cfg.delete_deployment("nemochonk-nano-95b-a7b", who="operator")
+            cfg.put_deployment({
+                "id": "old-stopped-model",
+                "name": "Old Stopped Model",
+                "model": "other-model-old",
+                "pack": "",
+                "type": "single",
+                "members": [{"node": nid, "backend": "engine", "engine": None,
+                             "model": "other-model-old"}],
+                "stages": [],
+                "options": {"api_id": "other-model-old", "ctx": 4096},
+                "state": "stopped",
+            }, who="operator")
+            f.deps._ctx = None
+            st, deps3 = get(px, "/v1/fleet/deployments", headers=hdr)
+            assert st == 200, deps3
+            derived_ids = [d["id"] for d in deps3["deployments"] if not d["record"]]
+            assert derived_ids == ["qwen3.8-27b-tandem"], deps3["deployments"]
+            st, _, raw3 = px.get("/v1/models", hdr)
+            assert st == 200 and "qwen3.8-27b-tandem" in [m["id"] for m in json.loads(raw3)["data"]], raw3
+
+            # 6) Malformed port in a backend URL must not crash _backend_port or deployments
+            cfg.create_backend({
+                "id": "bad-port",
+                "kind": "generic",
+                "url": "http://127.0.0.1:99999/v1",
+                "enabled": True,
+            })
+            assert f.deps._backend_port("bad-port") is None
+            st, deps4 = get(px, "/v1/fleet/deployments", headers=hdr)
+            assert st == 200, deps4
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# ---------------------------------------------------------------------------- 8. Performance -> Live engine bridge
+
+def test_merge_prometheus_unit():
+    """Engine families replace proxy duplicates while proxy-only families stay intact."""
+    from proxy import dashboard_engine
+
+    eng = (
+        "# HELP qse_time_to_first_token_seconds TTFT\n"
+        "# TYPE qse_time_to_first_token_seconds histogram\n"
+        'qse_time_to_first_token_seconds_bucket{le="0.5"} 10\n'
+        'qse_time_to_first_token_seconds_bucket{le="+Inf"} 10\n'
+        "qse_time_to_first_token_seconds_sum 2.5\n"
+        "qse_time_to_first_token_seconds_count 10\n"
+        "# HELP qse_spec_accept_per_block Tokens accepted per block\n"
+        "# TYPE qse_spec_accept_per_block histogram\n"
+        'qse_spec_accept_per_block_bucket{le="4.0"} 8\n'
+        'qse_spec_accept_per_block_bucket{le="+Inf"} 10\n'
+        "qse_spec_accept_per_block_sum 38.5\n"
+        "qse_spec_accept_per_block_count 10\n"
+        "# TYPE qse_spec_decode_num_draft_tokens_total counter\n"
+        "qse_spec_decode_num_draft_tokens_total 500\n"
+        "# TYPE qse_spec_decode_num_accepted_tokens_total counter\n"
+        "qse_spec_decode_num_accepted_tokens_total 385\n"
+        "#\tTYPE\tfoo\tgauge\n"
+        "foo 1\r\n"
+    )
+    proxy = (
+        "# HELP qse_time_to_first_token_seconds Proxy TTFT\n"
+        "# TYPE qse_time_to_first_token_seconds histogram\n"
+        'qse_time_to_first_token_seconds_bucket{le="0.5"} 1\n'
+        'qse_time_to_first_token_seconds_bucket{le="+Inf"} 1\n'
+        "qse_time_to_first_token_seconds_sum 0.4\n"
+        "qse_time_to_first_token_seconds_count 1\n"
+        "# HELP foo_count Unrelated proxy counter whose name ends with _count\n"
+        "# TYPE foo_count counter\n"
+        "foo_count 42\n"
+        "# HELP qse_backend_requests_total Proxy backend requests\n"
+        "# TYPE qse_backend_requests_total counter\n"
+        'qse_backend_requests_total{backend="vllm",note="a}b"} 7\n'
+    )
+    merged = dashboard_engine.merge_prometheus(eng, proxy)
+    assert merged.count("# TYPE qse_time_to_first_token_seconds histogram") == 1, merged
+    assert "qse_time_to_first_token_seconds_count 10" in merged
+    assert "qse_time_to_first_token_seconds_count 1\n" not in merged
+    assert "qse_spec_accept_per_block_sum 38.5" in merged
+    assert "qse_spec_decode_num_accepted_tokens_total 385" in merged
+    assert "foo_count 42" in merged, merged
+    assert "\r\nfoo_count" not in merged, repr(merged)
+    assert 'qse_backend_requests_total{backend="vllm",note="a}b"} 7' in merged
+
+
+def test_dashboard_live_and_metrics_bridge_local_tandemllm_engine():
+    """/v1/dashboard/live (snapshot + SSE) and /v1/dashboard/metrics bridge the local TandemLLM
+    engine so Performance -> Live shows real decode, prefill, active requests, and speculation
+    metrics even for direct-to-engine traffic, while /metrics stays proxy-only and engine
+    outages degrade cleanly to proxy fallback."""
+    import http.client
+    import http.server
+    import threading
+    from proxy import dashboard_engine
+
+    live_payload = {
+        "contract_version": "1.1",
+        "generated_at": "2026-12-23T14:00:00Z",
+        "interval_s": 1.0,
+        "seq": 42,
+        "engine": {"model": "nemochonk-nano-95b-a7b", "version": "0.21.0", "draining": False},
+        "now": {"decode_tps": 76.4, "prefill_tps": 1850.0, "prefilling": False,
+                "last_prefill_ms_ago": 900.0},
+        "counts": {"in_flight": 1, "queued": 0, "prefilling": 0, "decoding": 1,
+                   "completed_1m": 14, "served": 2274, "errors": 0, "refused": 0},
+        "requests": [{"request_id": "req-live-1", "phase": "decode", "tokens": 120,
+                      "decode_tps": 76.4, "tokens_per_block": 3.85}],
+        "recent": [],
+        "sample": {"t": T0, "tokens": 50000, "running": 1, "waiting": 0},
+    }
+    eng_metrics = (
+        "# HELP qse_time_to_first_token_seconds TTFT\n"
+        "# TYPE qse_time_to_first_token_seconds histogram\n"
+        'qse_time_to_first_token_seconds_bucket{le="0.25"} 4\n'
+        'qse_time_to_first_token_seconds_bucket{le="+Inf"} 4\n'
+        "qse_time_to_first_token_seconds_sum 0.6\n"
+        "qse_time_to_first_token_seconds_count 4\n"
+        "# HELP qse_spec_accept_per_block Tokens accepted per block\n"
+        "# TYPE qse_spec_accept_per_block histogram\n"
+        'qse_spec_accept_per_block_bucket{le="4.0"} 10\n'
+        'qse_spec_accept_per_block_bucket{le="+Inf"} 10\n'
+        "qse_spec_accept_per_block_sum 38.5\n"
+        "qse_spec_accept_per_block_count 10\n"
+        "# TYPE qse_spec_decode_num_draft_tokens_total counter\n"
+        "qse_spec_decode_num_draft_tokens_total 400\n"
+        "# TYPE qse_spec_decode_num_accepted_tokens_total counter\n"
+        "qse_spec_decode_num_accepted_tokens_total 310\n"
+    ).encode()
+
+    live_mode = {"sse": "ok"}
+
+    class LiveEngineHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path.startswith("/health"):
+                raw = b'{"status":"ok","engine_api":"1.9"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            elif self.path.startswith("/v1/models"):
+                raw = json.dumps({"object": "list", "data": [{"id": "nemochonk-nano-95b-a7b"}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            elif self.path == "/metrics":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+                self.send_header("Content-Length", str(len(eng_metrics)))
+                self.end_headers()
+                self.wfile.write(eng_metrics)
+            elif self.path == "/v1/dashboard/live?follow=0":
+                raw = json.dumps(live_payload).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            elif self.path.startswith("/v1/dashboard/live"):
+                if live_mode["sse"] == "429":
+                    body = b'{"error":{"type":"too_many","message":"at most 4 streams"}}'
+                    self.send_response(429)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                frame = f"event: live\ndata: {json.dumps(live_payload)}\n\n".encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                self.wfile.write(frame)
+                self.wfile.flush()
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), LiveEngineHandler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    root = fake_gx10_root()
+    dashboard_engine.clear_cache()
+    try:
+        with Proxy(env=backend_env(port)) as px:
+            hdr = owner(px)
+            cfg, _f = build_fleet(px, backend_port=port, root=root)
+            px.svc.health.check(cfg.backends()[0])
+
+            # 1) /v1/dashboard/live?follow=0 returns real engine live state
+            st, snap = get(px, "/v1/dashboard/live?follow=0", headers=hdr)
+            assert st == 200, snap
+            assert snap["counts"]["served"] == 2274 and snap["counts"]["in_flight"] == 1, snap
+            assert snap["now"]["decode_tps"] == 76.4 and snap["now"]["prefill_tps"] == 1850.0, snap
+
+            # 2) /v1/dashboard/live?follow=1 streams engine SSE frames
+            conn = http.client.HTTPConnection("127.0.0.1", px.port, timeout=5.0)
+            try:
+                conn.request("GET", "/v1/dashboard/live?follow=1", headers=hdr)
+                resp = conn.getresponse()
+                assert resp.status == 200
+                assert "text/event-stream" in (resp.getheader("Content-Type") or "").lower()
+                sse_body = resp.read().decode("utf-8", "replace")
+                assert "event: live" in sse_body and '"decode_tps": 76.4' in sse_body, sse_body
+            finally:
+                conn.close()
+
+            # 3) /v1/dashboard/metrics merges engine speculation + TTFT families cleanly
+            st, _, raw = px.get("/v1/dashboard/metrics", hdr)
+            assert st == 200
+            dm = raw.decode("utf-8", "replace")
+            assert "qse_spec_accept_per_block_sum 38.5" in dm, dm
+            assert "qse_spec_decode_num_draft_tokens_total 400" in dm, dm
+            assert "qse_spec_decode_num_accepted_tokens_total 310" in dm, dm
+            assert dm.count("# TYPE qse_time_to_first_token_seconds histogram") == 1, dm
+
+            # 4) /metrics stays proxy-only (no engine speculation families injected)
+            st, _, raw_p = px.get("/metrics", hdr)
+            assert st == 200
+            pm = raw_p.decode("utf-8", "replace")
+            assert "qse_spec_accept_per_block" not in pm, pm
+
+            # 4b) Engine 429 on SSE stream propagates 429 instead of silently falling back to zeros
+            live_mode["sse"] = "429"
+            conn429 = http.client.HTTPConnection("127.0.0.1", px.port, timeout=5.0)
+            try:
+                conn429.request("GET", "/v1/dashboard/live?follow=1", headers=hdr)
+                resp429 = conn429.getresponse()
+                assert resp429.status == 429, resp429.status
+                resp429.read()
+            finally:
+                conn429.close()
+            live_mode["sse"] = "ok"
+
+            # 4c) Multi-Spark remote controller (0 local engines, >1 remote tandemllm) selects None
+            class _RemoteCfg:
+                default_backend = None
+                @staticmethod
+                def backends():
+                    return [
+                        {"id": "spark-a", "kind": "tandemllm", "cloud": False,
+                         "url": "http://198.51.100.10:8000/v1", "enabled": True},
+                        {"id": "spark-b", "kind": "tandemllm", "cloud": False,
+                         "url": "http://198.51.100.11:8000/v1", "enabled": True},
+                    ]
+            class _RemoteSvc:
+                cfg = _RemoteCfg()
+                health = px.svc.health
+            assert dashboard_engine.select_backend(_RemoteSvc(), None) is None
+
+            # 5) When the engine stops, /v1/dashboard/live and /v1/dashboard/metrics fall back cleanly
+            srv.shutdown()
+            srv.server_close()
+            dashboard_engine.clear_cache()
+            st, fb_snap = get(px, "/v1/dashboard/live?follow=0", headers=hdr)
+            assert st == 200 and fb_snap["counts"]["served"] == 0, fb_snap
+            st, _, fb_m = px.get("/v1/dashboard/metrics", hdr)
+            assert st == 200 and b"qse_spec_accept_per_block" not in fb_m
+    finally:
+        dashboard_engine.clear_cache()
+        try:
+            srv.shutdown()
+            srv.server_close()
+        except Exception:
+            pass
+
+
 if __name__ == "__main__":
     run(globals())
