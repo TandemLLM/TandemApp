@@ -144,6 +144,7 @@ The proxy, the collector and the plugins read `TANDEM_*` variables. TandemApp's 
 | `QSE_CHAT_URL` | `ops/chatd.sh, packaging/linux/chatd.env.example, packaging/tandemapp_install.py` and 6 more |
 | `QSE_DASHBOARD_LOGIN` | `proxy/authlegacy.py` |
 | `QSE_DISK_CACHE` | `proxy/nodeengines.py` |
+| `QSE_ENGINE_DIR` | `proxy/fleetcontrol.py` |
 | `QSE_EXT` | `proxy/settingsengine.py, tandemapp/engine_ext.py` |
 | `QSE_K8S_EGRESS_PORT` | `proxy/pluginrt.py` |
 | `QSE_LIVE_DECODE_WARMUP_TOKENS` | `tandemapp/live.py` |

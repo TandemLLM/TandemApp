@@ -1675,6 +1675,17 @@ class Server(ThreadingHTTPServer):
         except (ssl.SSLError, OSError) as exc:
             reason = getattr(exc, "reason", None) or type(exc).__name__
             self.agent.log(f"[node] refused TLS from {client_address[0]}: {reason}")
+            # Under TLS 1.3 a client can pipeline its first request before seeing a fatal
+            # client-cert alert; half-closing and briefly draining prevents Linux loopback
+            # from sending a TCP RST that discards the alert before the peer reads it.
+            if isinstance(exc, ssl.SSLError):
+                try:
+                    request.shutdown(socket.SHUT_WR)
+                    request.settimeout(0.05)
+                    while request.recv(4096):
+                        pass
+                except OSError:
+                    pass
             return
         with self._live:
             self.live.add(tls)

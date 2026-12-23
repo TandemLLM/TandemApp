@@ -364,7 +364,7 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `not_answering` | 500 | {...} answers but has no certificate at {...} yet | `proxy/nodeagent.py` |
 | `not_built` | 409, 501 | setting link addresses with sudo comes with the rented pair (step 7): set the fabric up by hand, then test it here | `proxy/addspark.py` |
 | `not_empty` | 409 | this controller has a fleet of its own: an import lands only on an empty one | `proxy/ctlmove.py`, `proxy/nodeagent.py` |
-| `not_managed` | 409 | {...} is not managed by TandemNode and does not answer | `proxy/deployments.py`, `proxy/nodeengines.py` and 3 more |
+| `not_managed` | 409 | {...} has no active manager and does not answer | `proxy/deployments.py`, `proxy/nodeengines.py` and 3 more |
 | `not_ours` | 409 | {...} has no stop command and was not started by this agent | `proxy/nodeengines.py` |
 | `not_owned` | 409 | chatd is not this controller's: start it with `tandem-app serve --chat own` (TANDEM\_CHAT=own) | `proxy/appchat.py`, `proxy/nodechat.py` |
 | `not_requested` | 422 | {...} asks trust {...}, not {...} | `proxy/pluginstore.py` |
@@ -402,7 +402,7 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `stage_mismatch` | 502 | {...} started {...}, not the {...} stage {...} | `proxy/splitrun.py` |
 | `stale_plan` | 409 | the state changed since this plan, or the confirm is not its: plan again | `proxy/appparts.py`, `proxy/settings.py` and 1 more |
 | `start_failed` | 502 | {...}: {...} | `proxy/deployments.py`, `proxy/splitrun.py` |
-| `start_timeout` | 504 | {...} is not up after {...} s | `proxy/deployments.py`, `proxy/splitrun.py` |
+| `start_timeout` | 504 | local engine on {...} is not up after {...} s | `proxy/deployments.py`, `proxy/splitrun.py` |
 | `stop_failed` | 502 | {...}: {...} | `proxy/deployments.py`, `proxy/splitrun.py` |
 | `stop_timeout` | 504 | {...} still answers | `proxy/deployments.py`, `proxy/splitrun.py` |
 | `stopped` | 409 | the copy was stopped | `proxy/nodeweights.py` |
