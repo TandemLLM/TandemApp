@@ -2673,16 +2673,52 @@
 <td><code>proxy/relay.py</code>, <code>proxy/service.py</code></td>
 </tr>
 <tr>
+<td><code>archive_too_large</code></td>
+<td>502</td>
+<td>download exceeded {...} MiB limit</td>
+<td><code>proxy/appupdate.py</code></td>
+</tr>
+<tr>
+<td><code>bad_archive</code></td>
+<td>502</td>
+<td class="..">Could not extract archive:</td>
+<td><code>proxy/appupdate.py</code></td>
+</tr>
+<tr>
 <td><code>bad_arguments</code></td>
 <td>400</td>
 <td class="..">{...}:</td>
 <td><code>proxy/pluginhost.py</code></td>
 </tr>
 <tr>
+<td><code>bad_bundle</code></td>
+<td>502</td>
+<td>Release dashboard bundle failed verification:</td>
+<td><code>proxy/appupdate.py</code></td>
+</tr>
+<tr>
+<td><code>bad_commit</code></td>
+<td>502</td>
+<td class="..">Invalid commit SHA:</td>
+<td><code>proxy/appupdate.py</code></td>
+</tr>
+<tr>
+<td><code>bad_config</code></td>
+<td>400</td>
+<td>TANDEM_APP_UPDATE_API must be an https:// URL (or loopback for tests)</td>
+<td><code>proxy/appupdate.py</code></td>
+</tr>
+<tr>
 <td><code>bad_password</code></td>
 <td>400</td>
 <td></td>
 <td><code>proxy/accounts.py</code></td>
+</tr>
+<tr>
+<td><code>bad_tag</code></td>
+<td>502</td>
+<td class="..">Invalid release tag:</td>
+<td><code>proxy/appupdate.py</code></td>
 </tr>
 <tr>
 <td><code>bad_value</code></td>
@@ -2695,6 +2731,12 @@
 <td>422</td>
 <td>not a wheel (a zip archive)</td>
 <td><code>proxy/pluginapi.py</code></td>
+</tr>
+<tr>
+<td><code>build_failed</code></td>
+<td>500</td>
+<td>Dashboard build failed:</td>
+<td><code>proxy/appupdate.py</code></td>
 </tr>
 <tr>
 <td><code>chat_config</code></td>
@@ -2713,6 +2755,12 @@
 <td>502</td>
 <td>chatd has not started on this box yet (no forward key)</td>
 <td><code>tandemapp/chat_forward.py</code></td>
+</tr>
+<tr>
+<td><code>checksum_mismatch</code></td>
+<td>502</td>
+<td>SHA-256 verification failed for {...} (expected {...}, got {...})</td>
+<td><code>proxy/appupdate.py</code></td>
 </tr>
 <tr>
 <td><code>confirm_invalid</code></td>
@@ -2739,16 +2787,34 @@
 <td><code>proxy/fleetweights.py</code></td>
 </tr>
 <tr>
+<td><code>dirty_worktree</code></td>
+<td>409</td>
+<td>This git checkout has uncommitted changes; commit or stash them first.</td>
+<td><code>proxy/appupdate.py</code></td>
+</tr>
+<tr>
 <td><code>disabled</code></td>
 <td>409</td>
 <td>{...} is disabled: enable it first</td>
 <td><code>proxy/pluginhost.py</code>, <code>proxy/pluginstore.py</code></td>
 </tr>
 <tr>
+<td><code>disallowed_url</code></td>
+<td>400</td>
+<td class="..">refused update URL:</td>
+<td><code>proxy/appupdate.py</code></td>
+</tr>
+<tr>
 <td><code>downgrade</code></td>
 <td>409</td>
 <td>{...} is older than the installed {...}: install with allow_downgrade true to go back</td>
 <td><code>proxy/pluginstore.py</code></td>
+</tr>
+<tr>
+<td><code>download_failed</code></td>
+<td>502</td>
+<td class="..">Download failed:</td>
+<td><code>proxy/appupdate.py</code></td>
 </tr>
 <tr>
 <td><code>drain_timeout</code></td>
@@ -2841,6 +2907,18 @@
 <td><code>proxy/plugintrust.py</code></td>
 </tr>
 <tr>
+<td><code>git_error</code></td>
+<td>500</td>
+<td>Could not read current git HEAD.</td>
+<td><code>proxy/appupdate.py</code></td>
+</tr>
+<tr>
+<td><code>git_fetch_failed</code></td>
+<td>502</td>
+<td>git fetch tag {...} failed: {...}</td>
+<td><code>proxy/appupdate.py</code></td>
+</tr>
+<tr>
 <td><code>gone</code></td>
 <td>409</td>
 <td>node {...} left the fleet during the update</td>
@@ -2886,7 +2964,7 @@
 <td><code>install_failed</code></td>
 <td>500, 502</td>
 <td class="..">{...}:</td>
-<td><code>proxy/fleetupdate.py</code>, <code>proxy/nodeupdate.py</code></td>
+<td><code>proxy/appupdate.py</code>, <code>proxy/fleetupdate.py</code> and 1 more</td>
 </tr>
 <tr>
 <td><code>integrity</code></td>
@@ -3069,10 +3147,22 @@
 <td><code>proxy/appchat.py</code>, <code>proxy/nodechat.py</code></td>
 </tr>
 <tr>
+<td><code>not_ready</code></td>
+<td>409</td>
+<td></td>
+<td><code>proxy/appupdate.py</code></td>
+</tr>
+<tr>
 <td><code>not_requested</code></td>
 <td>422</td>
 <td>{...} asks trust {...}, not {...}</td>
 <td><code>proxy/pluginstore.py</code></td>
+</tr>
+<tr>
+<td><code>not_updatable</code></td>
+<td>409</td>
+<td>git is not installed on PATH.</td>
+<td><code>proxy/appupdate.py</code></td>
 </tr>
 <tr>
 <td><code>own_account</code></td>
