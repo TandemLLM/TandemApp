@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import Ajv2020 from 'ajv/dist/2020';
 import { describe, expect, it } from 'vitest';
 import { MockParallel } from '../mock/parallel';
-import { backendOrder, barScale, Colors, jointWords, mergeSeries, Slots, slotWord, stack, stateLine, stateTone, tokenBar, windowWord, type Lane, type Parallel } from '../src/lib/parallel';
+import { backendOrder, barScale, Colors, groupDecodeRate, jointWords, mergeSeries, Slots, slotWord, stack, stateLine, stateTone, tokenBar, windowWord, type Lane, type Parallel } from '../src/lib/parallel';
 
 const DIR = join(__dirname, '..', '..', 'contracts', 'dashboard-v1');
 const schema = JSON.parse(readFileSync(join(DIR, 'parallel.schema.json'), 'utf8'));
@@ -158,5 +158,19 @@ describe("the engine's sequence slots (server --parallel N)", () => {
     expect(windowWord(512)).toBe('512');
     expect(jointWords({ '4': 3, '2': 10, '3': 0 })).toBe('2-way 10 · 4-way 3');
     expect(jointWords(null)).toBe('none yet');
+  });
+});
+
+describe('request group throughput', () => {
+  const row = { ...example.backends[0], id: 'engine', in_flight: 3, decode_tps: 32 };
+  const three = ['a', 'b', 'c'].map((id) => lane(id, { backend: 'engine', decode_now: 10.6 }));
+  it('uses the server counter for a whole backend despite rounding and retained completions', () => {
+    expect(groupDecodeRate([...three, lane('old', { state: 'done', decode_now: 92 })], [row])).toBe(32);
+    expect(groupDecodeRate(three, [{ ...row, decode_tps: 0 }])).toBe(0);
+  });
+  it('limits a partial view to its own rates and preserves unknowns', () => {
+    expect(groupDecodeRate(three.slice(1), [row])).toBe(21.2);
+    expect(groupDecodeRate([{ ...three[0], decode_now: null }], [row])).toBeNull();
+    expect(groupDecodeRate([{ ...three[0], decode_now: 0 }], [row])).toBe(0);
   });
 });

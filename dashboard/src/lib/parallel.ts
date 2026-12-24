@@ -380,3 +380,28 @@ export function jointWords(h: Record<string, number> | null | undefined): string
     .map(([k, v]) => `${k}-way ${v}`);
   return parts.length ? parts.join(' · ') : 'none yet';
 }
+
+/** Use a backend's independent counter only when the group covers the entire
+ * backend. Partial groups can only sum the measured rates of their own lanes. */
+export function groupDecodeRate(lanes: Lane[], backends: BackendRow[]): number | null {
+  const members = new Map<string, Lane[]>();
+  for (const lane of lanes) {
+    if (lane.state === 'done') continue;
+    const rows = members.get(lane.backend) ?? [];
+    rows.push(lane);
+    members.set(lane.backend, rows);
+  }
+  let total = 0;
+  for (const [id, rows] of members) {
+    const backend = backends.find((b) => b.id === id);
+    if (backend && rows.length === backend.in_flight && backend.decode_tps != null) {
+      total += backend.decode_tps;
+      continue;
+    }
+    for (const lane of rows) {
+      if (lane.decode_now != null) total += lane.decode_now;
+      else if (['think', 'write', 'tool'].includes(stateTone(lane))) return null;
+    }
+  }
+  return members.size ? total : null;
+}

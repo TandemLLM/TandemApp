@@ -23,7 +23,7 @@ import { api, describeError } from '../api/client';
 import { colorVar } from '../charts/chart-base';
 import '../charts/stack';
 import { compact, exact, money, ms, pct } from '../lib/format';
-import { barScale, backendOrder, Colors, inFlightWords, jointWords, kindLabel, mergeSeries, Slots, slotWord, sourceWord, stallLine, stateLine, stateTone, tokenBar, windowWord, type BackendRow, type EngineSlots, type Lane, type Parallel, type Sample, type Slot } from '../lib/parallel';
+import { barScale, backendOrder, Colors, groupDecodeRate, inFlightWords, jointWords, kindLabel, mergeSeries, Slots, slotWord, sourceWord, stallLine, stateLine, stateTone, tokenBar, windowWord, type BackendRow, type EngineSlots, type Lane, type Parallel, type Sample, type Slot } from '../lib/parallel';
 import { poll, type Poller } from '../lib/poll';
 import { LightElement } from '../ui/base';
 import { errorState, skeleton } from '../ui/bits';
@@ -276,7 +276,7 @@ export class QseParallel extends LightElement {
         )}
       </div>
       <div class="par-slots-foot" title="verify passes the decoding requests shared (one read of the weights for all of them), by how many blocks were in the pass">
-        shared passes: <span class="num">${jointWords(es.joint_hist)}</span>${es.admission && es.admission.waits ? html` · <span title="requests that waited for memory (admission by bytes)">${es.admission.waits} waited for memory</span>` : nothing}
+        shared passes: <span class="num">${es.joint_hist == null ? NR : jointWords(es.joint_hist)}</span>${es.admission && es.admission.waits ? html` · <span title="requests that waited for memory (admission by bytes)">${es.admission.waits} waited for memory</span>` : nothing}
       </div>
     </div>`;
   }
@@ -301,7 +301,7 @@ export class QseParallel extends LightElement {
         </div>
         ${slots.length ? nothing : html`<div class="par-empty">Nothing in flight. Requests appear here the moment they arrive, on every backend.</div>`}
         ${this.grouped
-          ? this.renderGroups(lanes)
+          ? this.renderGroups(lanes, d.backends)
           : repeat(
               slots.map((s, i) => [s, i] as [Slot, number]),
               ([, i]) => i,
@@ -317,19 +317,20 @@ export class QseParallel extends LightElement {
 
   /** VIS-254: the lanes by deployment, then Spark, in their slots' order within a group; the scope
    *  keeps its own */
-  private renderGroups(lanes: Lane[]): TemplateResult {
+  private renderGroups(lanes: Lane[], backends: BackendRow[]): TemplateResult {
     const f = this.grouped!;
     const groups = groupByPlace(lanes.filter((l) => this.shown(l)), (l) => this.where(l), f);
     const hidden = lanes.length - groups.reduce((a, g) => a + g.items.length, 0);
     return html`${groups.map((g) => {
-      const tps = g.items.reduce((a, l) => a + (l.decode_now ?? 0), 0);
+      const active = g.items.filter((l) => l.state !== 'done');
+      const tps = groupDecodeRate(active, backends);
       return html`<div class="par-group" role="row" data-group=${g.key}>
           <span role="cell" class="par-group-h">
             ${g.deployment ? html`${typeBadge(g.deployment)} <b>${g.deployment.name}</b>` : g.node ? html`<b>outside any deployment</b>` : html`<b>on no Spark</b> <span class="muted">a cloud API or another backend</span>`}
             ${g.node ? html`<span class="par-group-at muted">on</span>${nodeChip(g.node)}` : nothing}
             ${g.deployment?.type === 'replicas' && g.node ? html`<span class="muted xs">member ${g.deployment.members.indexOf(g.node.id) + 1} of ${g.deployment.members.length}</span>` : nothing}
             <span class="grow"></span>
-            <span class="num muted">${g.items.length} in flight · ${rate(tps)} tok/s</span>
+            <span class="num muted">${active.length} in flight · ${tps == null ? NR : `${rate(tps)} tok/s`}</span>
           </span>
         </div>
         ${repeat(
@@ -364,19 +365,19 @@ export class QseParallel extends LightElement {
     else cache = '—';
     let cost: TemplateResult | string = '—';
     if (l.cost_micros != null && !(l.cost_partial && l.cost_micros === 0)) cost = l.cost_partial ? html`<span title="completion tokens so far at the output price; the prompt's part comes with the usage">${money(l.cost_micros)}+</span>` : money(l.cost_micros);
-    const tokens = l.tokens != null ? exact(l.tokens) : l.frames ? html`<span class="par-nr" title=${sourceWord(l)}>${exact(l.frames)} frames</span>` : '0';
+    const tokens = l.tokens != null ? exact(l.tokens) : l.frames ? html`<span class="par-nr" title=${sourceWord(l)}>${exact(l.frames)} frames</span>` : NR;
     return html`<div class="par-row tone-${tone} ${done ? 'is-done' : ''}" role="row" data-lane=${l.id} data-backend=${l.backend} data-state=${l.state} style="--bk:${col}">
       <span class="par-who" role="cell">
         <span class="par-who-top"><span class="par-bk-tag">${l.backend}</span><span class="par-model">${l.model ?? ''}</span></span>
-        <span class="par-who-sub">${l.slot != null ? html`<span class="par-slot-tag" title="the engine's sequence slot">slot ${l.slot}</span> · ` : nothing}${l.via === 'engine' ? html`<span class="par-via" title="the engine's own live count, state and prefill (it files this request under the proxy's id)">engine view</span> · ` : nothing}${l.client.kind}${who && who !== l.client.kind ? html` · <span class="par-sess">${who}</span>` : nothing}</span>
+        <span class="par-who-sub">${l.slot != null ? html`<span class="par-slot-tag" title="the engine's sequence slot">slot ${l.slot}</span> · ` : nothing}${l.via === 'engine' ? html`<span class="par-via" title="The engine reports this request’s counts, state and timing">engine view</span> · ` : nothing}${l.client.kind}${who && who !== l.client.kind ? html` · <span class="par-sess">${who}</span>` : nothing}</span>
       </span>
       <span class="par-state" role="cell" title=${l.memory?.lines?.join('\n') ?? ''}><span class="par-dot tone-${tone} ${live && tone !== 'wait' ? 'is-live' : ''}"></span><span class="par-state-word">${l.state === 'waiting_memory' && l.memory ? stateLine(l) : l.label ?? stateLine(l)}</span></span>
       <span class="par-tokens" role="cell" title=${sourceWord(l)}>
         <span class="par-bar">${bar ? html`<span class="par-bar-think" style="width:${(bar.think * 100).toFixed(2)}%"></span><span class="par-bar-out" style="width:${(bar.out * 100).toFixed(2)}%"></span>` : html`<span class="par-bar-unknown"></span>`}</span>
         <span class="par-tok-num num">${tokens}${l.thinking_tokens ? html`<span class="par-think-n"> · ${exact(l.thinking_tokens)} think</span>` : nothing}${l.tool_chars ? html`<span class="par-think-n"> · ${compact(l.tool_chars)} chars of call</span>` : nothing}</span>
       </span>
-      <span class="par-fig r num ${nowCell === NR ? 'par-nr' : ''}" role="cell" data-cell="now"><span class="par-fig-k">now</span>${nowCell}</span>
-      <span class="par-fig r num ${avgCell === NR ? 'par-nr' : ''}" role="cell" data-cell="avg"><span class="par-fig-k">avg</span>${avgCell}</span>
+      <span class="par-fig r num ${nowCell === NR ? 'par-nr' : ''}" role="cell" title="Generated tokens per second in the latest sample" data-cell="now"><span class="par-fig-k">now</span>${nowCell}</span>
+      <span class="par-fig r num ${avgCell === NR ? 'par-nr' : ''}" role="cell" title="Average tokens per second since the first token" data-cell="avg"><span class="par-fig-k">avg</span>${avgCell}</span>
       <span class="par-fig r num" role="cell" data-cell="ttft"><span class="par-fig-k">TTFT</span>${ttft}</span>
       <span class="par-fig r num" role="cell" data-cell="prefill"><span class="par-fig-k">prefill</span>${prefill}</span>
       <span class="par-fig r num" role="cell" data-cell="cache"><span class="par-fig-k">cache</span>${cache}</span>
