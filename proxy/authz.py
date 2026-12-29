@@ -109,6 +109,7 @@ ROUTES: tuple = (
     # the page's reads
     (GET, "prefix", "/plugin-panels", "read"),
     (GET, "prefix", "/v1/dashboard", "read"),
+    (GET, "exact", "/v1/telemetry/live", "read"),  # the Live Cockpit's unified telemetry
     (GET, "exact", "/metrics", "metrics:read"),
     # inference, through a session now and a token later
     (POST, "exact", GATEWAY, "inference"),

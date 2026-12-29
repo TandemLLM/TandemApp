@@ -159,6 +159,13 @@
       "probe": "GET /v1/dashboard/summary"
     },
     {
+      "prefix": "/v1/telemetry",
+      "owner": "controller",
+      "match": "prefix",
+      "what": "the unified TelemetryHub: one live snapshot of inference and hardware for the Live Cockpit",
+      "probe": "GET /v1/telemetry/live?range=15m"
+    },
+    {
       "prefix": "/v1/conductor",
       "owner": "both",
       "match": "prefix",

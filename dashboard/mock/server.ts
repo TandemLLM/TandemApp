@@ -1201,6 +1201,89 @@ export function createMockMiddleware(opts: MockOptions = {}): Middleware {
         const ta = accountsOf(req) === 'on' ? fleetFor(req).auth : null;
         return ledgerAnswer(res, q, own[1], ta ? { ...rowsFor(), tokenOf: (r) => ta.tokenOf(r.id), own: ownOf(ta), me: ta.account(ta.caller)?.username ?? null } : rowsFor());
       }
+      if (path === '/v1/telemetry/live') {
+        const range = (q.get('range') === '1h' || q.get('range') === '24h' ? q.get('range') : '15m') as '15m' | '1h' | '24h';
+        const node = q.get('node') || 'all';
+        const nowMs = Date.now();
+        const nowS = nowMs / 1000;
+        const lv = live.snapshot(nowMs, true) as unknown as {
+          now?: { decode_tps?: number; prefill_tps?: number };
+          counts?: { active?: number; queued?: number };
+          requests?: unknown[];
+          recent?: unknown[];
+          engine?: Record<string, unknown>;
+        };
+        const step = range === '24h' ? 3600 : range === '1h' ? 240 : 60;
+        const mkSeries = (base: number, amp: number, n = 16) =>
+          Array.from({ length: n }, (_, i) => ({
+            t: Math.round(nowS - (n - 1 - i) * step),
+            v: +(base + Math.sin(i * 0.65) * amp + ((i % 3) - 1) * (amp * 0.25)).toFixed(2),
+          }));
+        const dec = +(lv.now?.decode_tps ?? 84.6).toFixed(1);
+        const pre = +(lv.now?.prefill_tps ?? 3120).toFixed(1);
+        return json(res, 200, {
+          ts: nowS,
+          range,
+          node,
+          sources: ['engine', 'host', 'proxy'],
+          inference: {
+            decode_tps: dec,
+            prefill_tps: pre,
+            active_requests: lv.counts?.active ?? (lv.requests?.length ?? 0),
+            queued_requests: lv.counts?.queued ?? 0,
+            tokens_per_block: 4.18,
+            draft_acceptance_pct: 84.2,
+            ttft_p50_s: 0.14,
+            kv_reuse_pct: 78.4,
+            verify_round_ms: 11.4,
+            engine: lv.engine ?? {},
+          },
+          hardware: {
+            mem_used_gib: 89.6,
+            mem_total_gib: 128.0,
+            mem_free_gib: 38.4,
+            mem_weights_gib: 42.1,
+            mem_kv_gib: 24.4,
+            mem_cache_gib: 9.8,
+            mem_other_gib: 6.1,
+            mem_page_gib: 7.2,
+            gpu_util_pct: 86,
+            gpu_clock_mhz: 2415,
+            gpu_temp_c: 64,
+            gpu_throttle: 'None',
+            fan_rpm: 2340,
+            nvme_temp_c: 44,
+            power_w: 142,
+            cpu_util_pct: 22,
+            load_1m: 3.1,
+            mem_bw_gbs: 218,
+            swap_used_gib: 0.0,
+            disk_free_gb: 2410,
+            nvme_io_mbs: 412,
+            link_rtt_ms: 0.21,
+          },
+          requests: lv.requests ?? [],
+          recent: lv.recent ?? [],
+          series: {
+            decode_tps: mkSeries(dec || 84, 8),
+            prefill_tps: mkSeries(pre || 3100, 340),
+            ttft_p50_s: mkSeries(0.14, 0.03),
+            draft_acceptance_pct: mkSeries(84.2, 2.2),
+            kv_reuse_pct: mkSeries(78.4, 4.0),
+            active_requests: mkSeries(Math.max(1, lv.counts?.active ?? 2), 1),
+            verify_round_ms: mkSeries(11.4, 0.8),
+            stream_ok_pct: mkSeries(100, 0),
+            gpu_util_pct: mkSeries(86, 6),
+            gpu_temp_c: mkSeries(64, 3),
+            fan_rpm: mkSeries(2340, 110),
+            power_w: mkSeries(142, 12),
+            cpu_util_pct: mkSeries(22, 4),
+            mem_bw_gbs: mkSeries(218, 16),
+            nvme_io_mbs: mkSeries(412, 85),
+            link_rtt_ms: mkSeries(0.21, 0.03),
+          },
+        });
+      }
       if (path === '/v1/dashboard/system') {
         return json(res, 200, sysSnapshot());
       }

@@ -42,7 +42,8 @@ import { registerWorker } from './lib/pwa';
 import { knownJob, rememberStatusPort } from './lib/restart';
 import { browserTz } from './lib/time';
 import { isTypingTarget, splitTabs } from './lib/phone';
-import { PHONE_BAR, SCOPED, crumb, firstVisible, menuNow, sectionHref, sectionOf, setRights, setViews, subPages, visible, type MenuItem, type Section } from './lib/menu';
+import { PHONE_BAR, SCOPED, crumb, firstVisible, menuForMode, sectionHref, sectionOf, setRights, setViews, subPagesForMode, visible, type MenuItem, type Section } from './lib/menu';
+import { getWorkspaceMode, isHomeSection, onWorkspaceMode, setWorkspaceMode, type WorkspaceMode } from './lib/workspace-mode';
 import { CHAT_RAIL_MIN, CTX_W, RAIL_W, currentWidthClass, type WidthClass } from './lib/layout';
 import { clearSelection, contextFor, currentSelection, onContext, pageKey, panelFor, setDefaultContext, setPage, setSidebarControl, sidebarsChanged } from './lib/context';
 import { flush, onWorkspace, openWindowMenu, setTray, shownLayout, showPage, trayOpen, windowMenu, change, currentLayout, savedLayouts } from './lib/workspace';
@@ -141,6 +142,7 @@ export class QseApp extends LightElement {
   private authAccount: string | null = null;
   @state() private authLocal = false;
   @state() private route: Route = (fixHash(), parseHash());
+  @state() private workspaceMode: WorkspaceMode = getWorkspaceMode();
   @state() private theme: Theme = currentTheme();
   @state() private summary: Loadable<Summary> = { state: 'loading' };
   @state() private offline = false;
@@ -205,10 +207,17 @@ export class QseApp extends LightElement {
     setPage(pageKey(this.route.view, this.route.path));
     showPage(sectionOf(this.route.view), this.wclass, window.innerWidth);
     this.enter();
+    if (!isHomeSection(sectionOf(this.route.view)) && this.workspaceMode === 'home') {
+      this.workspaceMode = setWorkspaceMode('datacenter');
+    }
     this.unsub.push(
+      onWorkspaceMode((m) => (this.workspaceMode = m)),
       onRoute((r) => {
         const page = r.view !== this.route.view || r.path.join('/') !== this.route.path.join('/');
         this.route = r;
+        if (this.workspaceMode === 'home' && !isHomeSection(sectionOf(r.view))) {
+          this.workspaceMode = setWorkspaceMode('datacenter');
+        }
         if (this.setupMode && r.view !== 'setup') navigate('setup');
         // a setup in progress keeps every role on the Setup Guide, shown or not
         else if (!this.setupMode && !visible(sectionOf(r.view))) return navigate(firstVisible());
@@ -671,6 +680,21 @@ export class QseApp extends LightElement {
     return this.setupMode ? '#/models/serve' : sectionHref(id);
   }
 
+  private switchWorkspace(next: WorkspaceMode): void {
+    if (this.workspaceMode === next) return;
+    this.workspaceMode = setWorkspaceMode(next);
+    if (next === 'home' && !isHomeSection(sectionOf(this.route.view))) {
+      navigate('overview');
+    }
+  }
+
+  private wsSwitch(extra = ''): TemplateResult {
+    return html`<div class="ws-switch ${extra}" role="tablist" aria-label="Workspace mode" data-workspace-switch>
+      <button type="button" class="ws-btn ws-home ${this.workspaceMode === 'home' ? 'is-on' : ''}" role="tab" aria-selected=${this.workspaceMode === 'home'} data-mode="home" @click=${() => this.switchWorkspace('home')}><i class="ws-dot" aria-hidden="true"></i>Local / Home</button>
+      <button type="button" class="ws-btn ws-dc ${this.workspaceMode === 'datacenter' ? 'is-on' : ''}" role="tab" aria-selected=${this.workspaceMode === 'datacenter'} data-mode="datacenter" @click=${() => this.switchWorkspace('datacenter')}><i class="ws-dot" aria-hidden="true"></i>Datacenter</button>
+    </div>`;
+  }
+
   render() {
     // the sign-in's screens stand in for the page; #/account itself only in local mode, where it
     // is the step that sets the first password (signed in, it is a page of its own: SRV-875)
@@ -711,10 +735,11 @@ export class QseApp extends LightElement {
       ${live ? html`<span title="uptime">up ${duration(live.uptime_s)}</span>` : nothing}`;
     const c = crumb(this.route.view);
     return html`
-      <div class=${cls} data-view=${this.route.view} data-w=${this.wclass} style="--lw:${this.railW()}px;--cw:${layout.ctx.w}px">
+      <div class=${cls} data-view=${this.route.view} data-mode=${this.workspaceMode} data-w=${this.wclass} style="--lw:${this.railW()}px;--cw:${layout.ctx.w}px">
         <header class="topbar">
           <button type="button" class="icon-btn side-btn" data-side="left" aria-pressed=${railOpen} aria-label="Show or hide the menu" title="Menu" @click=${(e: Event) => this.toggleSide('rail', e)}>${icon(desk ? 'side-left' : 'menu')}</button>
           <a class="brand" href="#/overview" aria-label="TandemApp home"><span class="brand-mark" aria-hidden="true"><i></i><i></i></span><span class="brand-name">TandemApp</span></a>
+          ${this.wsSwitch()}
           <a class="pill pill-${pill.tone}${pill.readiness === 'restarting' ? ' pill-restarting' : ''}" href=${pill.href} data-status=${pill.readiness} role="status" title=${st === 'setup' ? S.setupModeBanner : pill.detail}>${st === 'setup' ? S.setupModePill : pill.label}</a>
           ${live?.conductor ? html`<a class="pill pill-monitor is-${live.conductor.mode}" href="#/conductor?screen=monitor" data-monitor-mode=${live.conductor.mode} title="the session monitor's mode on this server (--conductor)">${modeWord(live.conductor)}</a>` : nothing}
           <nav class="crumb" aria-label="You are here">${c.group ? html`<span>${c.group}</span><span class="crumb-sl" aria-hidden="true">/</span>` : nothing}<b>${c.label}</b></nav>
@@ -728,7 +753,7 @@ export class QseApp extends LightElement {
         <div class="body">
           ${this.renderNav(section, meta)}
           <div class="center">
-            ${SCOPED.includes(section) && this.route.view !== 'setup' && this.route.path[0] !== 'place' && this.fleet?.nodes.length && !this.setupMode
+            ${SCOPED.includes(section) && !(this.workspaceMode === 'home' && section === 'overview') && this.route.view !== 'setup' && this.route.path[0] !== 'place' && this.fleet?.nodes.length && !this.setupMode
               ? html`<qse-scope-bar class="scopebar" .nodes=${this.fleet.nodes} .deployments=${this.fleet.deployments} ?phone=${this.wclass === 'phone'} ?usage=${section === 'usage'}></qse-scope-bar>`
               : nothing}
             <main class="content ${this.entering ? 'is-entering' : ''}" id="main">
@@ -752,7 +777,7 @@ export class QseApp extends LightElement {
             <h2>Menu</h2>
             <button type="button" class="btn btn-ghost btn-icon" aria-label="Close" @click=${() => this.closeMore()}>${icon('x')}</button>
           </header>
-          ${menuNow().map(
+          ${menuForMode(this.workspaceMode).map(
             (g) => html`${g.label ? html`<div class="eyebrow more-g">${g.label}</div>` : nothing}
               <nav class="more-grid" aria-label=${g.label ?? 'Chat'}>${g.items.map((it) => this.link(it, 'more-item', section))}</nav>`,
           )}
@@ -793,23 +818,26 @@ export class QseApp extends LightElement {
 
   private renderNav(section: Section, meta: TemplateResult): TemplateResult {
     const own = panelFor(this.route.view);
-    const subs = subPages(this.route, sparksOf(this.fleet?.nodes));
+    const activeSection: Section = this.workspaceMode === 'home' && section === 'health' ? 'events' : section;
+    const subs = subPagesForMode(this.workspaceMode, this.route, sparksOf(this.fleet?.nodes));
+    const groups = menuForMode(this.workspaceMode);
     const leftInert = this.wclass === 'phone' && this.drawer !== 'left';
     const panelInert = this.wclass !== 'desk' ? this.drawer !== 'left' : !shownLayout().rail.open;
     const stripInert = !own && ((this.wclass === 'desk' && shownLayout().rail.open) || (this.wclass !== 'desk' && this.drawer === 'left'));
     return html`<nav class="lnav" aria-label="Main" ?inert=${leftInert}>
       <div class="istrip" ?inert=${stripInert}>
         <i class="ind" aria-hidden="true"></i>
-        ${menuNow().map((g, i) => html`${i ? html`<span class="gsep" aria-hidden="true"></span>` : nothing}${g.items.map((it) => this.link(it, 'strip-i', section))}`)}
+        ${groups.map((g, i) => html`${i ? html`<span class="gsep" aria-hidden="true"></span>` : nothing}${g.items.map((it) => this.link(it, 'strip-i', activeSection))}`)}
       </div>
       <div class="lpanel" ?inert=${panelInert}>
         <div class="lpanel-in">
           <div class="lp-scroll">
+            ${this.wsSwitch('ws-switch-panel')}
             ${own ??
-            menuNow().map(
+            groups.map(
               (g) => html`${g.label ? html`<div class="nav-g eyebrow">${g.label}</div>` : nothing}
                 ${g.items.map(
-                  (it) => html`${this.link(it, 'nav-i', section)}${it.id === section && subs.length && !this.setupMode
+                  (it) => html`${this.link(it, 'nav-i', activeSection)}${it.id === activeSection && subs.length && !this.setupMode
                     ? html`<div class="nav-sub">${subs.map((s) => html`<a href=${s.href} class=${s.on ? 'is-on' : ''} aria-current=${s.on ? 'page' : nothing}>${s.label}</a>`)}</div>`
                     : nothing}`,
                 )}`,
@@ -852,7 +880,7 @@ export class QseApp extends LightElement {
   }
 
   private renderBottomBar(section: Section): TemplateResult {
-    const split = splitTabs(menuNow().flatMap((g) => g.items), PHONE_BAR, section);
+    const split = splitTabs(menuForMode(this.workspaceMode).flatMap((g) => g.items), PHONE_BAR, section);
     const wins = shownLayout().windows.filter((w) => w.at !== 'min').length;
     return html`<nav class="bottombar" aria-label="Main">
       ${split.bar.map((it) => this.link(it, 'bb-i', section))}
@@ -906,7 +934,14 @@ export class QseApp extends LightElement {
         return html`<qse-access .view=${this.route.view} .path=${this.route.path} .params=${this.route.params}></qse-access>`;
       default:
         void loadFleetPages();
-        return html`<qse-fleet-page .view=${this.route.view} .path=${this.route.path} .summary=${this.summary}></qse-fleet-page>`;
+        return html`${this.workspaceMode === 'home' && (this.route.view === 'events' || this.route.view === 'health')
+          ? html`<div class="perf-tabs eh-tabs" role="tablist" aria-label="Events and Health">
+              <div class="seg">
+                <a class="seg-btn ${this.route.view === 'events' ? 'is-on' : ''}" role="tab" aria-selected=${this.route.view === 'events'} href="#/events">Events &amp; Alerts</a>
+                <a class="seg-btn ${this.route.view === 'health' ? 'is-on' : ''}" role="tab" aria-selected=${this.route.view === 'health'} href="#/health">System Health</a>
+              </div>
+            </div>`
+          : nothing}<qse-fleet-page .view=${this.route.view} .path=${this.route.path} .summary=${this.summary} .workspaceMode=${this.workspaceMode}></qse-fleet-page>`;
     }
   }
 }

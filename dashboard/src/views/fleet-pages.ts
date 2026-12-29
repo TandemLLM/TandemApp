@@ -12,11 +12,13 @@ import { html, nothing } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import type { Summary } from '../api/types';
 import type { View } from '../lib/router';
+import type { WorkspaceMode } from '../lib/workspace-mode';
 import { LightElement, type Loadable } from '../ui/base';
 import { icon } from '../ui/bits';
 import '../styles/monitor.css';
 import '../styles/sparks.css';
 import './monitor/overview';
+import './monitor/cockpit';
 import './monitor/hardware';
 import './monitor/events';
 import './fleet/sparks';
@@ -70,8 +72,13 @@ export class QseFleetPage extends LightElement {
   @property({ attribute: false }) path: string[] = [];
   /** the shell's summary: Overview's requests today */
   @property({ attribute: false }) summary: Loadable<Summary> | null = null;
+  @property({ type: String }) workspaceMode: WorkspaceMode = 'home';
   render() {
-    if (this.view === 'overview') return html`<qse-overview .summary=${this.summary}></qse-overview>`;
+    if (this.view === 'overview') {
+      return this.workspaceMode === 'home'
+        ? html`<qse-cockpit .summary=${this.summary}></qse-cockpit>`
+        : html`<qse-overview .summary=${this.summary}></qse-overview>`;
+    }
     if (this.view === 'hardware') return html`<qse-hardware></qse-hardware>`;
     if (this.view === 'events') return html`<qse-events></qse-events>`;
     if (this.view === 'health') {

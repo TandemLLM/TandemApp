@@ -48,6 +48,7 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `GET` `/` | open | Redirects to the dashboard. *Answer:* 302 to `/dashboard/`. |
 | `GET` `/dashboard/` | open | The dashboard's static files. *Answer:* the page. |
 | `GET` `/v1/dashboard/{view}` | read | summary, usage, requests, system, live, logs, metrics, parallel and session, as on the engine; the engine-only panels answer 404. *Answer:* as on the engine. |
+| `GET` `/v1/telemetry/live` | read | The unified TelemetryHub snapshot behind the Live Cockpit: inference, hardware, requests and recent, plus the 15m/1h/24h rings (query: range=15m\|1h\|24h, node=all\|&lt;id&gt;). *Answer:* the snapshot JSON. |
 | `POST` `/v1/dashboard/session` | open | As on the engine. *Body:* `{token}`. *Answer:* the session. |
 | `*` `/v1/config/*` | read | The Backends and Setup screens ([the configuration routes](#the-configuration-routes-v1config)). |
 | `GET` `/v1/fleet/*` | read | TandemApp's fleet ([the fleet](../proxy.md#the-fleet-v1fleet)): nodes, links, topology, deployments, per-node metrics, memory, logs, events, alerts, rules and a page's window layout, as app/contracts/fleet-v1 says. *Answer:* the contract's JSON. |

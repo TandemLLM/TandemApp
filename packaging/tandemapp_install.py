@@ -19,8 +19,9 @@ WHAT IT DOES, in order (each step says what it did; `--dry-run` says what it wou
      (secrets.key, 32 random bytes, mode 0600) unless one is there or app.env names
      TANDEM_SECRETS_KEY; app.env (mode 0600) on the first run with the address and port and
      nothing else running (OPS-288, bare: TANDEM_CHAT=off, TANDEM_CONDUCTOR=off, no TandemNode
-     agent; Chat and the conductor are switched on in Settings, App, What runs here, or with
-     --chat own); later runs change only the address, port and --chat they are given. An address
+     agent unless the engine is installed too (4b); Chat and the conductor are switched on in
+     Settings, App, What runs here, or with --chat own); later runs change only the address, port
+     and --chat they are given. An address
      that is not loopback (--listen) gets no secret in app.env (SEC-28): while no owner exists
      the summary prints a one-time setup code that makes the first owner. An address that is not
      loopback, and --behind-proxy, write TANDEM_LOCAL_MODE=off, so this machine's browser is
@@ -28,6 +29,16 @@ WHAT IT DOES, in order (each step says what it did; `--dry-run` says what it wou
      like) are left as they are: the release before reads them after a way back, and the
      controller reports each one on its health page. chatd.env (2 GiB and 2 running
      sandboxes) when there is none: read only once Chat is on.
+  4b the engine, when asked for it (--with-engine; on a terminal the installer asks, default Yes;
+     without a terminal TandemApp only unless --with-engine): TandemEngine's own install.sh at the
+     engine commit contracts/engine-api-v1/PIN names, run with --setup --no-assistant --no-corpus
+     --no-pair --yes --no-start: its code and Python environment, in setup mode, with NO model
+     weights downloaded. Then its setup mode is started (the Setup API, no model), the state dir's
+     local.json (0600) points TandemApp's auto-link at it, and this machine's TandemNode agent
+     (tandem-node, from this venv) is started on 127.0.0.1:7700 so the Setup Guide reaches the
+     engine; app.env names the agent (TANDEM_NODE_AGENT, TANDEM_NODE_SECRET). A TandemEngine already
+     in the target folder (or answering on the port) is kept. A failed engine install does not stop
+     TandemApp: the summary says so.
   5  --with-sandbox (Linux, with sudo): ops/sandbox/install.sh, rootless Podman under its own user
      with its socket, egress table and the ACLs on chatd's folders; chatd.env gets its socket.
      It switches nothing on: the sandboxes are used once Chat is on.
@@ -60,6 +71,7 @@ unit or plist, the same release): idempotent. Old releases stay; the summary say
         [--behind-proxy]
         [--service auto|systemd|launchd|process|none] [--unit NAME] [--launchd-label LABEL]
         [--chat off|own|external]
+        [--with-engine | --no-engine] [--engine-dir DIR] [--engine-port N]
         [--with-sandbox] [--venv DIR]
         [--wheels DIR] [--bundle-url URL --bundle-sha256 HEX | --build-page] [--python PY]
         [--wait S] [--dry-run]
@@ -376,7 +388,15 @@ CHAT_LINE = {
 }
 
 
-def app_env_text(host: str, port: int, chat: str) -> str:
+def app_env_text(host: str, port: int, chat: str, *, node_agent: bool = False,
+                 node_secret: str | None = None) -> str:
+    if node_agent:
+        node = ("# the local TandemNode agent (tandemnode.service), installed with the engine: the\n"
+                "# Setup Guide and the fleet read this machine's engine through it\n"
+                f"TANDEM_NODE_AGENT=http://127.0.0.1:7700\n"
+                + (f"TANDEM_NODE_SECRET={node_secret}\n" if node_secret else ""))
+    else:
+        node = "# no TandemNode agent on this machine\nTANDEM_NODE_AGENT=off\n"
     return (f"# TandemApp's controller (packaging/install.sh, {time.strftime('%Y-%m-%d')}): one "
             f"KEY=VALUE a line, mode 0600.\n"
             f"# packaging/app.env.example lists every variable; run the installer again with "
@@ -386,8 +406,7 @@ def app_env_text(host: str, port: int, chat: str) -> str:
             f"TANDEM_CHAT={chat}\n"
             f"# a bare engine: the conductor is switched on in Settings, App, What runs here\n"
             f"TANDEM_CONDUCTOR=off\n"
-            f"# no TandemNode agent on this machine\n"
-            f"TANDEM_NODE_AGENT=off\n")
+            f"{node}")
 
 
 CHATD_ENV = ("# chatd on TandemApp's host (packaging/install.sh): packaging/linux/chatd.env.example "
@@ -426,7 +445,9 @@ def ensure_state(state: str, a, dry: bool) -> dict:
     os.makedirs(os.path.join(state, "logs"), mode=0o700, exist_ok=True)
     changed = False
     if new:
-        write_private(envf, app_env_text(host, port, a.chat or "off"))
+        write_private(envf, app_env_text(host, port, a.chat or "off",
+                                         node_agent=bool(getattr(a, "node_agent", False)),
+                                         node_secret=getattr(a, "node_secret", None)))
         changed = True
         say(f"wrote {envf}")
     else:
@@ -437,6 +458,10 @@ def ensure_state(state: str, a, dry: bool) -> dict:
             want["TANDEM_PORT"] = str(port)
         if a.chat and cur.get("TANDEM_CHAT") != a.chat:
             want["TANDEM_CHAT"] = a.chat
+        if getattr(a, "node_agent", False) and cur.get("TANDEM_NODE_AGENT") in (None, "off"):
+            want["TANDEM_NODE_AGENT"] = "http://127.0.0.1:7700"
+            if getattr(a, "node_secret", None):
+                want["TANDEM_NODE_SECRET"] = a.node_secret
         if want and set_env(envf, want):
             changed = True
             say(f"app.env: {', '.join(f'{k}={v}' for k, v in want.items())}")
@@ -932,6 +957,252 @@ def switch(prefix: str, rid: str) -> str | None:
 
 
 # ======================================================================================== main
+# ---------------------------------------------------------------- TandemEngine + local agent
+ENGINE_INSTALL_URL = "https://raw.githubusercontent.com/TandemLLM/TandemEngine/main/install.sh"
+ENGINE_DIR = "~/TandemLLM"
+ENGINE_PORT = 8000
+NODE_AGENT_URL = "http://127.0.0.1:7700"
+NODE_UNIT = "tandemnode"
+
+
+def engine_ref(root: str) -> str | None:
+    """The TandemEngine release this TandemApp pairs with: TANDEM_ENGINE_REF, else the engine_commit
+    in contracts/engine-api-v1/PIN; None when neither names one (the engine installer's default)."""
+    given = (os.environ.get("TANDEM_ENGINE_REF") or "").strip()
+    if given:
+        return given
+    try:
+        with open(os.path.join(root, "contracts", "engine-api-v1", "PIN"), encoding="utf-8") as fh:
+            for line in fh:
+                bits = line.split()
+                if len(bits) == 2 and bits[0] == "engine_commit":
+                    return bits[1]
+    except OSError:
+        pass
+    return None
+
+
+def engine_wanted(a, dry: bool) -> bool:
+    """Whether TandemEngine is installed too: --with-engine/--no-engine; on a terminal the
+    installer asks, default Yes; without a terminal the default is TandemApp only."""
+    if a.with_engine and a.no_engine:
+        raise Stop("--with-engine and --no-engine are exclusive", 2)
+    if a.with_engine:
+        return True
+    if a.no_engine:
+        return False
+    if dry:
+        say("would ask: Install TandemEngine (the model engine) on this machine too? [Y/n] "
+            "(default: Yes)")
+        return True
+    if not sys.stdin.isatty():
+        say("no terminal: installing TandemApp only; pass --with-engine to install TandemEngine too")
+        return False
+    say("TandemEngine (the model engine) can be installed on this machine too, in setup mode:")
+    say("its code and Python environment, no model weights. Pick a model in the Setup Guide;")
+    say("Wren (~4.3 GB) downloads when you turn Chat on.")
+    while True:
+        try:
+            ans = input("Install TandemEngine too? [Y/n] ").strip().lower()
+        except EOFError:
+            ans = ""
+        if ans in ("", "y", "yes"):
+            return True
+        if ans in ("n", "no"):
+            return False
+        say("answer y or n")
+
+
+def http_status(url: str, timeout: float = 1.5) -> int:
+    """The HTTP status at url, 0 when nothing answers."""
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return int(r.status)
+    except urllib.error.HTTPError as exc:
+        return int(exc.code)
+    except (OSError, ValueError):
+        return 0
+
+
+def _engine_installer(state: str, dry: bool) -> tuple[str | None, str | None]:
+    """(the engine's install.sh path, a note): TANDEM_ENGINE_INSTALL_SH, else TANDEM_ENGINE_INSTALL_URL
+    (TandemEngine main) fetched into the state dir."""
+    given = (os.environ.get("TANDEM_ENGINE_INSTALL_SH") or "").strip()
+    if given:
+        p = os.path.abspath(os.path.expanduser(given))
+        if not os.path.isfile(p):
+            return None, f"TANDEM_ENGINE_INSTALL_SH={given}: no such file"
+        return p, None
+    if dry:
+        return None, None
+    url = (os.environ.get("TANDEM_ENGINE_INSTALL_URL") or ENGINE_INSTALL_URL).strip()
+    dest = os.path.join(state, "engine-install.sh")
+    try:
+        with urllib.request.urlopen(url, timeout=30) as r:
+            data = r.read()
+    except (OSError, ValueError) as exc:
+        return None, f"could not fetch the TandemEngine installer ({url}): {exc}"
+    if not data.startswith(b"#!"):
+        return None, f"{url}: not a shell script"
+    os.makedirs(state, mode=0o700, exist_ok=True)
+    write_private(dest, data.decode("utf-8", "replace"))
+    return dest, None
+
+
+def _start_setup(engine_dir: str) -> tuple[bool, str | None]:
+    """Start the engine's setup mode with its own launcher (no model is loaded, so the launcher's
+    model-load memory check does not apply). (ok, a note)."""
+    script = os.path.join(engine_dir, "run", "ops", "start.sh")
+    if not os.path.isfile(script):
+        return False, f"no {script}"
+    try:
+        r = subprocess.run(["bash", script, "--setup", "--host", "127.0.0.1"], timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"setup mode did not start ({exc})"
+    if r.returncode != 0:
+        return False, "setup mode did not start (see above)"
+    return True, None
+
+
+def install_engine(a, root: str, state: str, dry: bool) -> dict:
+    """TandemEngine in setup mode (no model downloads) on this machine, started; see step 4b.
+    {"installed": bool, "note": str|None, "dir": str, "port": int}."""
+    engine_dir = os.path.abspath(os.path.expanduser(a.engine_dir))
+    port = int(a.engine_port)
+    out = {"installed": False, "note": None, "dir": engine_dir, "port": port}
+    if os.path.isfile(os.path.join(engine_dir, "run", "ops", "serve.env")):
+        out["installed"] = True
+        out["note"] = f"TandemEngine is already installed in {engine_dir}; kept"
+        if not dry and http_status(f"http://127.0.0.1:{port}/health") != 200 and \
+                os.path.isfile(os.path.join(engine_dir, "src", "run", "setup-pending")):
+            ok, note = _start_setup(engine_dir)
+            if ok:
+                out["note"] = (f"TandemEngine in setup mode at http://127.0.0.1:{port} "
+                               f"(already installed; kept)")
+            else:
+                out["installed"] = False
+                out["note"] = f"TandemEngine is installed in {engine_dir}, but {note}"
+        return out
+    if http_status(f"http://127.0.0.1:{port}/health") == 200:
+        out["installed"] = True
+        out["note"] = (f"a TandemEngine already answers at http://127.0.0.1:{port}; not installing "
+                       f"another")
+        return out
+    if dry:
+        say(f"would install TandemEngine in setup mode in {engine_dir} (port {port}): its code and "
+            f"Python environment, no model downloads, then start the Setup API")
+        return out
+    installer, note = _engine_installer(state, dry)
+    if installer is None:
+        out["note"] = note or "no TandemEngine installer"
+        return out
+    try:
+        with open(installer, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError as exc:
+        out["note"] = f"{installer}: {exc}"
+        return out
+    if "--no-assistant" not in text:
+        out["note"] = ("the TandemEngine installer here has no --no-assistant flag (it would download "
+                       "a model); use a newer installer or pass --no-engine")
+        return out
+    ref = engine_ref(root)
+    cmd = ["bash", installer, "--dir", engine_dir, "--port", str(port), "--setup",
+           "--no-assistant", "--no-corpus", "--no-pair", "--yes", "--no-start"]
+    if ref:
+        cmd += ["--ref", ref]
+    say("installing TandemEngine in setup mode (no model downloads): " + engine_dir)
+    say("  " + " ".join(shlex.quote(c) for c in cmd))
+    try:
+        r = subprocess.run(cmd, timeout=3600)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        out["note"] = f"the TandemEngine installer did not finish ({exc}); TandemApp is still installed"
+        return out
+    if r.returncode != 0:
+        out["note"] = ("the TandemEngine installer failed (its messages are above); TandemApp is still "
+                       "installed. Fix the error and run the installer again, or add an engine later")
+        return out
+    ok, note = _start_setup(engine_dir)
+    if not ok:
+        out["note"] = f"TandemEngine installed, but {note}"
+        return out
+    out["installed"] = True
+    out["note"] = f"TandemEngine in setup mode at http://127.0.0.1:{port} (no model yet)"
+    return out
+
+
+def write_local_descriptor(state: str, port: int) -> str:
+    """<state>/local.json (0600): the same-machine engine TandemApp's auto-link reads on startup."""
+    path = os.path.join(state, "local.json")
+    if not os.path.exists(path):
+        write_private(path, json.dumps({"url": f"http://127.0.0.1:{port}/v1",
+                                        "label": "Local TandemEngine"}, indent=2) + "\n")
+    return path
+
+
+def install_node_agent(a, prefix: str, venv: str, state: str, engine_dir: str, mgr: str,
+                       dry: bool) -> dict:
+    """This machine's TandemNode agent (tandem-node, in TandemApp's venv) so the Setup Guide and
+    the fleet reach the local engine: a systemd user unit when systemd is here, else a detached
+    process (not started at boot). {"started": bool, "note": str}."""
+    node_bin = os.path.join(venv, "bin", "tandem-node")
+    node_state = os.path.join(state, "node")
+    if dry:
+        say(f"would start TandemNode (the local node agent) on 127.0.0.1:7700 for {engine_dir}")
+        return {"started": False, "note": "would start the TandemNode agent on 127.0.0.1:7700"}
+    if not os.path.isfile(node_bin):
+        # the release venv carries the dependencies only: a launcher from prefix/current
+        py = os.path.join(venv, "bin", "python")
+        current = os.path.join(prefix, "current")
+        try:
+            os.makedirs(os.path.dirname(node_bin), exist_ok=True)
+            with open(node_bin, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\n# TandemNode (the local node agent) from TandemApp's current "
+                         "release\n"
+                         f"PYTHONPATH={shlex.quote(current)}${{PYTHONPATH:+:$PYTHONPATH}} "
+                         f"exec {shlex.quote(py)} -m proxy.nodeagent \"$@\"\n")
+            os.chmod(node_bin, 0o755)
+        except OSError as exc:
+            return {"started": False,
+                    "note": f"could not make {node_bin} ({exc}); the Setup Guide will not see the local engine"}
+    if http_status(f"{NODE_AGENT_URL}/node/identity", timeout=0.6):
+        return {"started": True, "note": "a TandemNode agent already answers on 127.0.0.1:7700; kept"}
+    args = ["--host", "127.0.0.1", "--port", "7700", "--state-dir", node_state,
+            "--tandem-dir", engine_dir]
+    if mgr == "systemd":
+        r = subprocess.run([node_bin, "unit", *args], capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            return {"started": False, "note": "could not make the TandemNode unit: "
+                                              + (r.stderr or "").strip()[:200]}
+        unit = os.path.join(os.path.expanduser("~"), ".config", "systemd", "user",
+                            f"{NODE_UNIT}.service")
+        if os.path.exists(unit):
+            try:
+                with open(unit, encoding="utf-8", errors="replace") as fh:
+                    have = fh.read()
+            except OSError:
+                have = ""
+            if node_state not in have:
+                return {"started": False,
+                        "note": f"another TandemNode unit exists at {unit}; kept"}
+        os.makedirs(os.path.dirname(unit), exist_ok=True)
+        write_private(unit, r.stdout)
+        subprocess.run(["systemctl", "--user", "daemon-reload"], timeout=60)
+        r2 = subprocess.run(["systemctl", "--user", "enable", "--now", f"{NODE_UNIT}.service"],
+                            capture_output=True, text=True, timeout=60)
+        if r2.returncode != 0:
+            return {"started": False, "note": "the TandemNode unit did not start: "
+                                              + (r2.stderr or "").strip()[:200]}
+        return {"started": True, "note": f"{NODE_UNIT}.service on 127.0.0.1:7700"}
+    log = os.path.join(state, "logs", "tandemnode.log")
+    os.makedirs(os.path.dirname(log), exist_ok=True)
+    with open(log, "ab") as fh:
+        subprocess.Popen([node_bin, "serve", *args], stdin=subprocess.DEVNULL, stdout=fh,
+                         stderr=subprocess.STDOUT, start_new_session=True)
+    return {"started": True, "note": f"TandemNode agent started on 127.0.0.1:7700 "
+                                     f"(log: {log}; not started at boot)"}
+
+
 def parser() -> argparse.ArgumentParser:
     data = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local",
                                                            "share")
@@ -963,6 +1234,15 @@ def parser() -> argparse.ArgumentParser:
                          "changes app.env")
     ap.add_argument("--with-sandbox", action="store_true",
                     help="Linux: rootless Podman for chatd's sandboxes (sudo once)")
+    ap.add_argument("--with-engine", action="store_true",
+                    help="also install TandemEngine on this machine, in setup mode (no model "
+                         "weights are downloaded); on a terminal the installer asks, default Yes")
+    ap.add_argument("--no-engine", action="store_true",
+                    help="TandemApp only, even when asked (the default without a terminal)")
+    ap.add_argument("--engine-dir", default=ENGINE_DIR,
+                    help="where TandemEngine is installed (default: %(default)s)")
+    ap.add_argument("--engine-port", type=int, default=ENGINE_PORT,
+                    help="the engine's API port (default: %(default)s)")
     ap.add_argument("--venv", default=None, help="use this venv (Python 3.11+, cryptography, "
                                                  "psutil) instead of making one")
     ap.add_argument("--wheels", default=None, help="install the venv offline from these wheels")
@@ -1020,6 +1300,7 @@ def install(a) -> int:
     version = read_version(src)
     say(f"TandemApp {version} on {osname} {arch}, Python {sys.version.split()[0]}"
         + (" (dry run: nothing changes)" if dry else ""))
+    want_engine = engine_wanted(a, dry)
     manifest = ensure_page(src, a, dry)
     files = release_files(src)
     if "proxy/__main__.py" not in files or "packaging/linux/tandem-app.sh" not in files:
@@ -1042,7 +1323,14 @@ def install(a) -> int:
             tmp = f"{link}.tmp-{os.getpid()}"
             os.symlink(venv, tmp)
             os.replace(tmp, link)
+    eng = install_engine(a, src, state, dry) if want_engine else \
+        {"installed": False, "note": None, "dir": None, "port": 0}
+    a.node_agent = bool(eng.get("installed"))
+    a.node_secret = os.path.join(state, "node", "secret")
     st = ensure_state(state, a, dry)
+    if not dry and eng.get("installed"):
+        write_local_descriptor(state, eng["port"])
+        eng["agent"] = install_node_agent(a, prefix, venv, state, eng["dir"], mgr, dry)
     if a.with_sandbox:
         sandbox(rel if os.path.isdir(rel) else src, state, a, dry)
     if dry:
@@ -1088,6 +1376,15 @@ def install(a) -> int:
     if (read_env(os.path.join(state, "app.env")).get("TANDEM_CHAT") or "external") == "off":
         print("  Runs:    the gateway only; Chat and the conductor are switched on in Settings, "
               "App" + (" (the sandboxes are ready for Chat)" if a.with_sandbox else ""))
+    if want_engine:
+        if eng.get("installed"):
+            print(f"  Engine:  {eng.get('note')}")
+            print("           No model weights were downloaded: pick a model in the Setup Guide;")
+            print("           Wren, the Setup Guide's assistant (~4.3 GB), downloads when you turn Chat on.")
+            if eng.get("agent"):
+                print(f"  Agent:   {eng['agent'].get('note')}")
+        else:
+            print(f"  Engine:  not installed — {eng.get('note') or 'skipped'}")
     print(f"  State:   {state}  (app.env, the databases, the master key secrets.key)")
     print(f"  Release: {os.path.join(prefix, 'current')} -> releases/{rid}"
           + (f"  ({len(olds)} older kept)" if olds else ""))

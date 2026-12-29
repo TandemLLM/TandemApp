@@ -15,6 +15,12 @@ its own page with the steps.
 
 All three run the same code and the same page, and start the same way: bare.
 
+The one-command installer can also install **TandemEngine** on the same machine (it asks on a
+terminal, default Yes; `--with-engine` or `--no-engine` for scripts). It installs the engine's code
+and Python environment in setup mode and links it to TandemApp on the same machine without a pairing
+code. **No model weights are downloaded by the install**: pick a model in the Setup Guide, and
+Wren, the Setup Guide's assistant (Qwen3.5-2B, about 4.3 GB), downloads when Chat is turned on.
+
 ## From a checkout
 
 ```sh
@@ -56,6 +62,14 @@ A new TandemApp runs only the gateway in front of the engines you pair (OPS-288)
 - the conductor off: no profiles, router, packages, notes or decision model in front of the
   backends;
 - no MCP server, no hook, no plugin.
+
+With `--with-engine` (or answering Yes to the installer's question) the same run also installs
+TandemEngine on this machine: its code and Python environment, started in setup mode (the Setup
+API, no model). It is linked to TandemApp at the controller's start through
+`<state dir>/local.json`, and the machine's TandemNode agent runs on 127.0.0.1:7700 so the Setup
+Guide reaches it. No model weights are downloaded by the install; the Setup Guide's model step
+picks them. A TandemEngine already in the target folder (`~/TandemLLM`) or answering on its port is
+kept. If the engine cannot be installed, TandemApp is still installed and the summary says so.
 
 Each part is switched on from the page: **Settings → App → What runs here**. Every switch first
 shows what it changes and asks to confirm. The switch is stored in the controller's config
@@ -134,6 +148,7 @@ controller takes it from loopback only, and a proxy there connects from loopback
 | `/v1/cache/release` | both | when a deployment routes the cache | as peek |
 | `/v1/cache` and below | an engine | never | an engine's cache routes; clear is the engine's only |
 | `/v1/dashboard` and below | both | always | summary, usage, requests, live, logs, metrics, the page's sign-in: TandemApp's own ledger (a page whose /v1/dashboard reaches an engine reads TandemApp's under /v1/fleet/ledger, proxy.md) |
+| `/v1/telemetry` and below | TandemApp | always | the unified TelemetryHub: one live snapshot of inference and hardware for the Live Cockpit |
 | `/v1/conductor` and below | both | when its conductor is on | the conductor's documents, journal, sessions and memory notes; an engine answers it only through the extension that runs the conductor in its process, and the engine-only screens are /v1/engine |
 | `/v1/library` and below | both | when its conductor is on | the package library |
 | `/v1/laya` and below | both | when its conductor is on and the decider role names a Laya endpoint | Laya for scripts |

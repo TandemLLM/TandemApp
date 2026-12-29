@@ -276,6 +276,28 @@ def fetch_live_snapshot(svc, fleet=None, *, timeout: float = LIVE_TIMEOUT_S) -> 
     return raw
 
 
+def fetch_system_snapshot(svc, fleet=None, *, timeout: float = LIVE_TIMEOUT_S) -> dict | None:
+    """Fetch `/v1/dashboard/system` from the selected TandemLLM engine so the System view and
+    unified TelemetryHub report real engine memory, GPU, cache, and queue figures instead of
+    the standalone proxy placeholder."""
+    b = select_backend(svc, fleet)
+    if b is None or _skip_known_down(svc, b):
+        return None
+    try:
+        st, raw = chatengine.call(svc, b, "GET", "/v1/dashboard/system", timeout=timeout)
+    except (OSError, http.client.HTTPException, ValueError):
+        return None
+    if st != 200 or not raw:
+        return None
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(doc, dict) or not isinstance(doc.get("engine"), dict):
+        return None
+    return doc
+
+
 def _pipe_live(resp, conn, sock, write, gone, *,
                read_timeout: float = LIVE_READ_TIMEOUT_S, every: float = 1.0) -> None:
     """Stream SSE chunks with a bounded read timeout (engine pings every 15 s) and fast

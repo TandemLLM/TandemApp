@@ -7,6 +7,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const base = process.env.PW_BASE ?? 'http://localhost:4173/dashboard/';
+const origin = new URL(base).origin;
 const usePreview = !process.env.PW_BASE;
 
 export default defineConfig({
@@ -26,6 +27,13 @@ export default defineConfig({
     colorScheme: 'dark',
     locale: 'en-GB',
     timezoneId: 'Europe/Berlin',
+    // The existing specs were written for the full Datacenter console. The app's default is now
+    // the Local / Home workspace, so pin the former default here; home-workspace.spec.ts clears
+    // it to exercise the real default (and the switcher).
+    storageState: {
+      cookies: [],
+      origins: [{ origin, localStorage: [{ name: 'tandem.workspaceMode', value: 'datacenter' }] }],
+    },
   },
   projects: [
     { name: 'chromium-desktop', testIgnore: /(shots|setup-gate)\.spec\.ts/, use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } } },

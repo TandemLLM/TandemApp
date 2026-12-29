@@ -457,7 +457,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_empty(302, (("Location", "/dashboard/"),))
         if self._auth_api("GET", path, None):
             return
-        if path.startswith("/v1/dashboard/"):
+        if path.startswith("/v1/dashboard/") or path == "/v1/telemetry/live":
             return self._dashboard_get(path)
         if path == "/v1/config" or path.startswith("/v1/config/"):
             return config_api.handle(self, STATE["svc"], "GET", path, None)
@@ -1108,6 +1108,14 @@ class Handler(BaseHTTPRequestHandler):
                                        log_content=None)
         q = {k: v[-1] for k, v in parse_qs(urlsplit(self.path).query).items()}
         try:
+            if path == "/v1/telemetry/live":
+                from proxy import telemetry as telemetry_mod
+                out = telemetry_mod.snapshot(
+                    STATE,
+                    range_key=q.get("range") or "15m",
+                    node=q.get("node") or "all",
+                )
+                return self._json(200, out, extra_headers=(("Cache-Control", "no-store"),))
             if path == "/v1/dashboard/live":
                 return self._live(q)
             if path == "/v1/dashboard/parallel":
@@ -1119,13 +1127,25 @@ class Handler(BaseHTTPRequestHandler):
             fn = {"/v1/dashboard/summary": api.summary,
                   "/v1/dashboard/usage": lambda q: api.usage(q, own, me),
                   "/v1/dashboard/requests": lambda q: api.requests(q, own, me),
-                  "/v1/dashboard/system": lambda _q: api.system()}.get(path)
+                  "/v1/dashboard/system": lambda _q: self._system_bridged(api)}.get(path)
             if fn is None:
                 return self._json(404, {"error": {"type": "not_found",
                                                   "message": f"no route {path}"}})
             return self._json(200, fn(q), extra_headers=(("Cache-Control", "no-store"),))
         except dashboard_api.ApiError as exc:
             return self._json(exc.status, exc.body())
+
+    def _system_bridged(self, api) -> dict:
+        """Bridge `/v1/dashboard/system` to the selected TandemLLM engine when available, merging
+        the proxy's local host figures so System and Live Cockpit stay in sync."""
+        from proxy import dashboard_engine
+        proxy_sys = api.system()
+        eng_sys = dashboard_engine.fetch_system_snapshot(STATE["svc"], STATE.get("fleet"))
+        if eng_sys is None:
+            return proxy_sys
+        if not eng_sys.get("hosts") and proxy_sys.get("hosts"):
+            eng_sys = dict(eng_sys, hosts=proxy_sys["hosts"])
+        return eng_sys
 
     def _session(self, method: str, body=None, fleet: bool = False) -> None:
         """/v1/dashboard/session and /v1/fleet/session, kept one release over the accounts'
@@ -1576,6 +1596,14 @@ class AppSide:
             chat_forward.switch_off(False)
             rc, msg = chat.run_action("start")
             chat.start_watcher()
+            # Wren, the Setup Guide's assistant, is the one model a fresh install leaves out
+            # (TandemEngine --setup --no-assistant): the Chat switch is the explicit ask that
+            # downloads it (about 4.3 GB), in the background; a fresh install downloads nothing.
+            try:
+                from proxy import wren_assistant
+                wren_assistant.ensure_wren(STATE.get("svc"), STATE.get("fleet"))
+            except Exception:                                        # noqa: BLE001
+                pass
             return f"chatd {msg}" if rc == 0 else \
                 f"chatd did not start ({msg}); its watcher tries again"
         chat = STATE.get("chat")
@@ -1727,6 +1755,15 @@ def serve(args) -> None:
                              say=lambda m: print(m, flush=True))
     svc.plugin_host.own_url = gateway_url(args.host, srv.server_address[1])
     svc.start()
+    try:
+        from proxy import local_autolink
+        linked = local_autolink.autolink_local_engine(
+            svc.cfg, local_file=os.path.join(os.path.dirname(svc.cfg.path), "local.json"))
+        if linked is not None:
+            print(f"[proxy] auto-linked local TandemEngine {linked['id']} at {linked['url']} "
+                  f"(chat stays off by default; no models auto-downloaded)", flush=True)
+    except Exception:                                                # noqa: BLE001
+        pass
     STATE["fleet"].start()
     led = STATE.get("ledger")
     print(f"[proxy] {version()} on {args.host}:{args.port}, config {svc.cfg.path} "

@@ -8,8 +8,10 @@
 # the ones before, writes the state dir (~/.tandemllm) with a fresh master key and app.env, starts
 # the controller as a user service on 127.0.0.1:8080 and prints the URL; the first page is the
 # setup wizard. Run it again to update: a new release is switched to and restarted, the old one
-# stays (and is switched back to when the new one does not come up). Every option, and what each
-# step does: `bash packaging/install.sh --help` (packaging/tandemapp_install.py).
+# stays (and is switched back to when the new one does not come up). On a terminal it also asks
+# whether to install TandemEngine on this machine too (default Yes): TandemEngine in setup mode,
+# with no model weights downloaded, linked to TandemApp. Every option, and what each step does:
+# `bash packaging/install.sh --help` (packaging/tandemapp_install.py).
 #
 # This file only finds the Python: --python PY, else TANDEM_INSTALL_PYTHON, else the first of
 # python3.13, python3.12, python3.11 and python3 (PATH, then Homebrew's) that is 3.11 or newer.

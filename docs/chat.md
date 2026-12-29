@@ -87,7 +87,13 @@ confirm. Switched on, the controller starts chatd with `<state dir>/chatd.env` a
 no sandbox runtime chat works without its sandbox tools, and the page and the health page say so.
 Switched off, chatd stops as a hand stop and every chat route answers 503 `chat_off`. The switch is
 kept in the controller's config database and wins over `TANDEM_CHAT` once used
-([install.md](install.md)). The rest of this section is about an engine box.
+([install.md](install.md)).
+
+Turning Chat on is also the one explicit ask that downloads Wren, the Setup Guide's assistant
+(Qwen3.5-2B, about 4.3 GB): the engine fetches it on demand (`POST /v1/setup/assistant/install`)
+and TandemApp waits for it and loads it (`POST /v1/setup/assistant/load`) in the background, so a
+fresh install downloads no model and the Setup Guide works before Wren's model is there. A Chat
+switch does not wait for the download. The rest of this section is about an engine box.
 
 chatd runs beside the engine, and on an engine box TandemNode, TandemApp's agent there, owns it
 (SRV-823). Since engine API 1.7 the engine has no chatd launcher: `ops/start.sh`,

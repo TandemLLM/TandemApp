@@ -3613,3 +3613,76 @@ mark {
     animation: none;
   }
 }
+
+/* Workspace mode switcher (Local / Home vs Datacenter) */
+.ws-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--bg-inset, rgba(0, 0, 0, 0.25));
+  border: 1px solid var(--rule-strong, var(--rule));
+  flex-shrink: 0;
+}
+.ws-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: 600 12px/1 var(--font-sans);
+  padding: 6px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s, color 0.14s, box-shadow 0.14s;
+}
+.ws-btn:hover {
+  color: var(--ink);
+}
+.ws-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.5;
+}
+.ws-btn.ws-home.is-on {
+  background: var(--cobalt-wash, rgba(79, 134, 247, 0.16));
+  color: var(--cobalt-hi, var(--cobalt));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cobalt) 55%, transparent);
+}
+.ws-btn.ws-dc.is-on {
+  background: color-mix(in srgb, var(--violet, #a48bfa) 18%, transparent);
+  color: var(--violet, #a48bfa);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--violet, #a48bfa) 55%, transparent);
+}
+.ws-btn.is-on .ws-dot {
+  opacity: 1;
+}
+/* Narrow layouts: the topbar has no room for the switch (it pushed the context button off-screen
+   at 375 px), so the same switch rides at the top of the menu panel instead. */
+.ws-switch-panel {
+  display: none;
+  margin: 0 0 10px;
+}
+.eh-tabs {
+  margin-bottom: 12px;
+}
+@media (max-width: 1100px) {
+  .topbar .ws-switch {
+    display: none;
+  }
+  .ws-switch-panel {
+    display: inline-flex;
+  }
+}
+@media (max-width: 720px) {
+  .ws-btn {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+}
+

@@ -403,6 +403,7 @@ above:
     location ^~ /v1/auth         { include snippets/tandemapp-data-plane.conf; }
     location ^~ /v1/chat-app     { include snippets/tandemapp-data-plane.conf; }
     location ^~ /v1/collect      { include snippets/tandemapp-data-plane.conf; }
+    location ^~ /v1/telemetry    { include snippets/tandemapp-data-plane.conf; }
     location ^~ /plugin-panels   { include snippets/tandemapp-data-plane.conf; }
     location ^~ /chat-engine     { return 404; }
     location ^~ /plugin-backends { return 404; }

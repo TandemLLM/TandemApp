@@ -5,6 +5,7 @@
 
 import type { Route, View } from './router';
 import { currentScope, scopeParams } from './scope';
+import type { WorkspaceMode } from './workspace-mode';
 
 export type Section = 'chat' | 'overview' | 'performance' | 'usage' | 'hardware' | 'events' | 'health' | 'sparks' | 'models' | 'ocr' | 'api' | 'conductor' | 'playground' | 'dev' | 'add-engine' | 'add-spark' | 'start' | 'app' | 'account' | 'access';
 
@@ -106,6 +107,41 @@ export function menuNow(): MenuGroup[] {
   if (!r) return MENU;
   const add = ACCOUNT_MENU.filter((x) => r.includes(x.right)).map(({ id, label }) => ({ id, label }));
   return MENU.map((g) => ({ ...g, items: [...g.items.filter((it) => visible(it.id)), ...(g.label === 'Settings' ? add : [])] })).filter((g) => g.items.length);
+}
+
+/** Simplified 6-item sidebar for Local / Home mode (1–8 rigs, zero datacenter clutter). */
+export const HOME_MENU: MenuGroup[] = [
+  {
+    label: 'Local Workspace',
+    items: [
+      { id: 'overview', label: 'Live Cockpit' },
+      { id: 'chat', label: 'Chat' },
+      { id: 'models', label: 'Models' },
+      { id: 'sparks', label: 'My Machines' },
+      { id: 'events', label: 'Events & Health' },
+      { id: 'app', label: 'Settings' },
+    ],
+  },
+];
+
+/** Active menu for the selected workspace mode. */
+export function menuForMode(mode: WorkspaceMode): MenuGroup[] {
+  if (mode === 'datacenter') return menuNow();
+  return HOME_MENU.map((g) => ({ ...g, items: g.items.filter((it) => visible(it.id)) })).filter((g) => g.items.length);
+}
+
+/** Sub-pages for the active workspace mode: Local / Home keeps the sidebar flat except for
+ *  Events & Health where both Events & Alerts and System Health stay 1 click away. */
+export function subPagesForMode(mode: WorkspaceMode, r: Route, nodes: { id: string; alias: string }[] = []): SubPage[] {
+  if (mode === 'datacenter') return subPages(r, nodes);
+  const s = sectionOf(r.view);
+  if (s === 'events' || s === 'health') {
+    return [
+      { label: 'Events & Alerts', href: '#/events', on: s === 'events' },
+      { label: 'System Health', href: '#/health', on: s === 'health' },
+    ];
+  }
+  return [];
 }
 
 /** the pages that watch the fleet: the scope bar stands above them and their links keep the scope */
