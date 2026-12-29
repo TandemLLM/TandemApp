@@ -46,6 +46,48 @@ TandemApp runs no model itself. The engine is a separate project,
 OpenAI-compatible server, over HTTP. The engine API it expects is
 [contracts/engine-api-v1](contracts/engine-api-v1/README.md).
 
+## Local / Home workspace and the Live Cockpit
+
+The dashboard has two workspace modes, remembered per browser. **Local / Home** is the default:
+six flat sidebar items (Live Cockpit, Chat, Models, My Machines, Events & Health, Settings) for a
+rig of one to eight Sparks. **Datacenter** is the full console, with every existing section one
+click away. A route outside Home switches the mode, and the mode switcher sits in the top bar on
+desktop and at the top of the menu panel at 1100 px and below.
+
+The **Live Cockpit** is the Home overview: live decode and prefill throughput, six inference tiles
+(TTFT, draft acceptance, KV cache reuse, queued and active requests, verify round, stream health),
+the unified memory split, eight hardware tiles (GPU compute and clock, temperature and throttle,
+fan and NVMe, power, CPU and load, memory bandwidth, NVMe free space and I/O, engine link RTT), a
+global `15m | 1h | 24h` range switcher with hoverable mini-charts on every tile, and Active
+Requests / Last 20 Requests / History & Usage tabs.
+
+Behind it is the unified TelemetryHub, `GET /v1/telemetry/live?range=15m|1h|24h&node=...`: one
+normalised snapshot that merges the selected TandemLLM engine's live snapshot, Prometheus metrics
+and `/v1/dashboard/system` with the controller's own host figures, and keeps a 24-hour in-memory
+ring for the charts. `/v1/dashboard/system` is bridged to the engine the same way.
+
+A TandemEngine on the same machine links itself on startup: TandemApp reads
+`<state dir>/local.json` (mode 0600) or probes `127.0.0.1:8000`, and registers the engine as a
+loopback `tandemllm` backend; remote engines keep the pairing wizard. `TANDEM_LOCAL_AUTOLINK=0`
+turns the same-machine link off.
+
+The one-command installer can install TandemEngine on the same machine too: on a terminal it asks
+(default Yes; `--with-engine` / `--no-engine` for scripts), installs the engine in setup mode and
+links it, with **no model weights downloaded by the install**. The Setup Guide picks a model;
+Wren, the Setup Guide's assistant (Qwen3.5-2B, about 4.3 GB), downloads when Chat is turned on.
+Chat stays off and nothing downloads until you switch it on.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/screenshots/live-cockpit.png" width="100%" alt="The Live Cockpit: live inference and hardware health on one screen"><br><sub>Live Cockpit: inference and hardware health on one screen.</sub></td>
+    <td width="50%" valign="top"><img src="docs/screenshots/last-20-requests.png" width="100%" alt="Last 20 Requests inside the Live Cockpit"><br><sub>Last 20 Requests inside the Live Cockpit.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/screenshots/events-health.png" width="100%" alt="Events, Alerts and System Health in Local / Home mode"><br><sub>Events, Alerts and System Health in Local / Home mode.</sub></td>
+    <td width="50%" valign="top"><img src="docs/screenshots/datacenter-mode.png" width="100%" alt="Datacenter mode: the full fleet console"><br><sub>Datacenter mode: the full fleet console, one click away.</sub></td>
+  </tr>
+</table>
+
 ## Hy4.1-flash setup card and standalone EXL3 3.56 pack (v0.21.0 + TandemEngine v0.26.0)
 
 ![Hy4.1-flash in TandemEngine v0.26.0 and TandemApp v0.21.0](docs/media/release-v0.26.0-hero.png)
