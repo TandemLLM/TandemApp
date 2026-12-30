@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import collections
 from concurrent.futures import ThreadPoolExecutor
+import io
 import json
 import math
 import queue
@@ -63,6 +64,7 @@ from chatd.tools import PathError, Result, ToolError
 MAX_CALL_TOOL_STEPS = 6
 MAX_CALL_IMAGES = 6          # Strict ceiling well below engine SRV_MAX_IMGS = 16
 MAX_ACTIVE_TURN_FRAMES = 1   # Single freshest keyframe on active turn for low-latency ViT prefill
+MAX_CALL_FRAME_DIM = 448     # Cap Turn-Based live call keyframes at 448px to avoid multi-tile ViT prefill
 MAX_PRIOR_TURN_FRAMES = 0    # Keep text history, send only the current frame
 MAX_CALL_AUDIOS = 1          # Current turn only; never resend historical audio blobs
 MAX_HISTORY_MESSAGES = 24    # Recent branch text history carried into live calls
@@ -71,6 +73,36 @@ READ_PARALLEL = 4
 PERMISSION_TIMEOUT_S = 120.0
 _CALL_ID_RE = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 _LIVE_MODES = ("input_mode", "interruption_mode", "location_mode", "turn_pace", "duplex_sensitivity")
+
+
+def _cap_call_frame_jpeg(jpeg: bytes, max_dim: int = MAX_CALL_FRAME_DIM) -> bytes:
+    """Downscale oversized live call JPEGs so max(width, height) <= max_dim.
+
+    No-op fallback when Pillow is unavailable, bytes are not a decodable image,
+    or the frame already fits within max_dim.
+    """
+    if not jpeg or max_dim <= 0:
+        return jpeg
+    try:
+        from PIL import Image
+    except Exception:                                       # noqa: BLE001
+        return jpeg
+    try:
+        with Image.open(io.BytesIO(jpeg)) as img:
+            w, h = img.size
+            longest = max(w, h)
+            if longest <= max_dim or w <= 0 or h <= 0:
+                return jpeg
+            scale = max_dim / float(longest)
+            nw = min(max_dim, max(2, int(round(w * scale)) & ~1))
+            nh = min(max_dim, max(2, int(round(h * scale)) & ~1))
+            resample = getattr(getattr(Image, "Resampling", Image), "BILINEAR", 2)
+            out_img = img.convert("RGB").resize((nw, nh), resample)
+            buf = io.BytesIO()
+            out_img.save(buf, format="JPEG", quality=80)
+            return buf.getvalue()
+    except Exception:                                       # noqa: BLE001
+        return jpeg
 
 
 def _turn_totals(turns):
@@ -2378,7 +2410,7 @@ class CallSession:
             prior_frames_list = list(self._recent_turn_frames)
 
         active_b64_frames = (
-            [base64.b64encode(f["jpeg"]).decode("ascii") for f in turn.frames[:MAX_ACTIVE_TURN_FRAMES]]
+            [base64.b64encode(_cap_call_frame_jpeg(f["jpeg"])).decode("ascii") for f in turn.frames[:MAX_ACTIVE_TURN_FRAMES]]
             if (vision_ok and turn.include_video and turn.frames and frames_valid)
             else []
         )
