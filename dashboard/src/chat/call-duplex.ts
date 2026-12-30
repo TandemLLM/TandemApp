@@ -11,7 +11,7 @@ export type DuplexEvent =
   | { type: 'duplex.state' | 'duplex.unit_done'; state?: 'listening' | 'speaking' | 'tool_call' | 'paused';
       gen_epoch?: number; p_speak?: number; unit_seq?: number; kv_pos?: number; kv_max?: number;
       prefill_ms?: number; first_pcm_ms?: number }
-  | { type: 'duplex.text.delta'; gen_epoch?: number; delta?: string; text?: string }
+  | { type: 'duplex.text.delta' | 'duplex.thinking.delta'; gen_epoch?: number; delta?: string; text?: string }
   | { type: 'duplex.error' | 'duplex.context_limit'; message?: string };
 
 /** Unit headers follow the native little-endian wire. Flags apply to one unit only. */
@@ -58,23 +58,31 @@ export class DuplexUnitFramer {
 /** Unit acknowledgements may contain timing only. Preserve the last decision in that case. */
 export function duplexUpdate(event: DuplexEvent, s: CallSnapshot): Partial<CallSnapshot> {
   const epoch = ('gen_epoch' in event && event.gen_epoch != null) ? event.gen_epoch : s.epoch;
+  const liveThinking = epoch === s.epoch ? s.liveThinking : '';
   switch (event.type) {
     case 'duplex.context_limit':
       return { mediaNotice: 'Realtime context was full. Starting a fresh context.' };
     case 'duplex.error':
       return { mediaNotice: event.message || 'Realtime audio unavailable.' };
+    case 'duplex.thinking.delta': {
+      const delta = event.delta ?? event.text;
+      if (!delta) return {};
+      return { epoch, liveThinking: liveThinking + delta, phase: s.phase === 'listening' ? 'thinking' : s.phase };
+    }
     case 'duplex.text.delta': {
       const previous = s.duplexCaptionEpoch === epoch ? s.liveCaptions : '';
       const delta = event.delta ?? event.text ?? '';
       const gap = /[.!?]$/.test(previous) && /^[\p{L}\p{N}]/u.test(delta) ? ' ' : '';
-      return { epoch, duplexCaptionEpoch: epoch, liveCaptions: (previous + gap + delta).slice(-2000) };
+      return { epoch, liveThinking, duplexCaptionEpoch: epoch, liveCaptions: (previous + gap + delta).slice(-2000) };
     }
-    default:
+    default: {
+      const idle = event.state === 'listening' || event.state === 'paused';
       return {
         epoch,
+        liveThinking: idle ? '' : liveThinking,
         // Keep completed captions visible until the next response. Its first delta
         // can arrive before the speaking decision, even within the same epoch.
-        duplexCaptionEpoch: event.state === 'listening' || event.state === 'paused' ? undefined : s.duplexCaptionEpoch,
+        duplexCaptionEpoch: idle ? undefined : s.duplexCaptionEpoch,
         ...(epoch !== s.epoch || (event.state === 'speaking' && s.duplexCaptionEpoch !== epoch)
           ? { liveCaptions: '' } : {}),
         pSpeak: event.p_speak ?? s.pSpeak,
@@ -82,5 +90,6 @@ export function duplexUpdate(event: DuplexEvent, s: CallSnapshot): Partial<CallS
           event.state === 'speaking' ? 'speaking' : 'listening',
         detail: event.state === 'paused' ? 'Paused' : null,
       };
+    }
   }
 }

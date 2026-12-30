@@ -287,6 +287,28 @@ def test_duplex_keeps_tool_steps_in_order_across_idle_units_and_new_generation(t
         assert call.view()["stats"]["tool_calls_total"] == 1
 
 
+def test_duplex_thinking_tracks_generation_without_becoming_speech(tmp_path):
+    with _native_call(tmp_path) as (call, bridge):
+        events = []
+        call._send_json = events.append
+        kind = "duplex.thinking.delta"
+        bridge.event(dict(type=kind, delta="Checking", gen_epoch=1))
+        assert events == [dict(type=kind, delta="Checking", gen_epoch=0)]
+        assert call.state == "listening"
+        bridge.event(dict(type="duplex.text.delta", delta="First.", gen_epoch=1))
+        bridge.event(dict(type=kind, text="Next thought", gen_epoch=2))
+        assert events[-1] == dict(type=kind, text="Next thought", gen_epoch=1)
+        bridge.event(dict(type=kind, delta="stale", gen_epoch=1))
+        bridge.event(dict(type=kind, delta=42, gen_epoch=2))
+        bridge.event(dict(type="duplex.text.delta", delta="Second.", gen_epoch=2))
+        bridge.event(dict(type="duplex.state", state="listening", gen_epoch=2))
+        done = [e for e in events if e["type"] == "turn.done"]
+        assert [(e["text"], e["reasoning"]) for e in done] == [("First.", ""), ("Second.", "")]
+        call.cancel_turn()
+        bridge.event(dict(type=kind, delta="interrupted", gen_epoch=2))
+        assert len([e for e in events if e["type"] == kind]) == 2
+
+
 def test_duplex_interrupt_and_hangup_flush_once_without_late_deltas(tmp_path):
     with _native_call(tmp_path) as (call, bridge):
         browser = call.ws
@@ -311,8 +333,8 @@ def test_duplex_task_waits_for_listening_then_injects_without_tts(tmp_path):
         bridge.ws.send.side_effect = lambda op, data: sent.put(json.loads(data))
         call._send_json = lambda event: visual.set() if event["type"] == "task.done" else None
         bridge.event(dict(type="duplex.state", state="speaking"))
-        job = Job(call, "Search", "Search", call.model, started=0, status="done", finished=True,
-                  summary="Two places nearby.", elapsed=30)
+        job = Job(call, "Search", "Search", call.model, status="done", finished=True,
+                  summary="Two places nearby.", elapsed=1)
         call.manager.tasks._publish(job)
         assert visual.wait(2) and sent.empty() and job.task_id in call.progress.pending
         bridge.event(dict(type="duplex.state", state="listening"))

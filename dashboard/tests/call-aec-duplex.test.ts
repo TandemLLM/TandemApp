@@ -59,6 +59,27 @@ describe('playback-reference AEC', () => {
 });
 
 describe('native realtime wire', () => {
+  it('keeps thinking separate from speech and resets it between responses', () => {
+    let s = { phase: 'listening', epoch: 1, liveCaptions: '', liveThinking: '' } as CallSnapshot;
+    const update = (event: DuplexEvent) => { s = { ...s, ...duplexUpdate(event, s) }; };
+    update({ type: 'duplex.thinking.delta', delta: 'Check', gen_epoch: 1 });
+    update({ type: 'duplex.unit_done', unit_seq: 1 });
+    update({ type: 'duplex.thinking.delta', text: ' forecast' });
+    expect(s).toMatchObject({ phase: 'thinking', liveThinking: 'Check forecast', liveCaptions: '' });
+    update({ type: 'duplex.state', state: 'speaking' });
+    update({ type: 'duplex.text.delta', delta: 'Sunny.' });
+    update({ type: 'duplex.thinking.delta', delta: ' again' });
+    expect(s).toMatchObject({ phase: 'speaking', liveThinking: 'Check forecast again', liveCaptions: 'Sunny.' });
+    update({ type: 'duplex.unit_done', state: 'listening' });
+    update({ type: 'duplex.thinking.delta', delta: 'Next', gen_epoch: 1 });
+    expect(s).toMatchObject({ phase: 'thinking', liveThinking: 'Next' });
+    update({ type: 'duplex.thinking.delta', delta: 'Fresh', gen_epoch: 2 });
+    expect(s.liveThinking).toBe('Fresh');
+    update({ type: 'duplex.state', state: 'paused' });
+    update({ type: 'duplex.state', state: 'speaking' });
+    expect(s.liveThinking).toBe('');
+  });
+
   it('separates clauses and resets captions once per response, including early deltas', () => {
     let s = { phase: 'listening', epoch: 1, liveCaptions: '' } as CallSnapshot;
     const update = (event: DuplexEvent) => { s = { ...s, ...duplexUpdate(event, s) }; };
@@ -137,6 +158,8 @@ describe('native realtime wire', () => {
       await ctrl.start('v');
       socket.onopen?.();
       event({ type: 'session.ready', ...view });
+      event({ type: 'duplex.thinking.delta', gen_epoch: 7, delta: 'Checking' });
+      expect(ctrl.snapshot).toMatchObject({ phase: 'thinking', liveThinking: 'Checking', canListen: true });
       event({ type: 'duplex.state', state: 'speaking', gen_epoch: 7, p_speak: 0.81 });
       expect(ctrl.snapshot).toMatchObject({ phase: 'speaking', pSpeak: 0.81, canListen: true });
       const audio = new Uint8Array([3, 7, 0, 0, 0, 192, 93, 0, 0, 42, 0]);
@@ -145,6 +168,8 @@ describe('native realtime wire', () => {
       expect(send.mock.calls[0][0].length).toBe(32017);
       flush.mockClear();
       ctrl.interrupt();
+      event({ type: 'duplex.thinking.delta', gen_epoch: 7, delta: 'Stale' });
+      expect(ctrl.snapshot).toMatchObject({ phase: 'listening', liveThinking: '' });
       expect(flush).toHaveBeenCalledOnce();
       expect(JSON.parse(send.mock.calls[1][0])).toEqual({ type: 'duplex.interrupt', reason: 'user_interrupt' });
       socket.onmessage?.({ data: audio.buffer });
@@ -161,8 +186,11 @@ describe('native realtime wire', () => {
       expect(send.mock.calls[5][0][5] & 1).toBe(1);
       event({ type: 'duplex.context_limit' });
       expect(JSON.parse(send.mock.calls[6][0]).type).toBe('duplex.reset');
+      event({ type: 'duplex.thinking.delta', delta: 'Another response' });
+      expect(ctrl.snapshot.liveThinking).toBe('Another response');
       event({ type: 'session.ready', ...view, call_mode: 'turn_based', mode_notice: 'Using turns' });
-      expect(ctrl.snapshot).toMatchObject({ callMode: 'turn_based', mediaNotice: 'Using turns' });
+      event({ type: 'duplex.thinking.delta', delta: 'Late' });
+      expect(ctrl.snapshot).toMatchObject({ callMode: 'turn_based', mediaNotice: 'Using turns', liveThinking: '' });
     } finally {
       await ctrl.end();
       vi.unstubAllGlobals();

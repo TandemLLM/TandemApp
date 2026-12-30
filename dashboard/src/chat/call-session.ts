@@ -532,7 +532,7 @@ export class CallSessionController {
     s.vadFinishing = this.vad.finishing;
     if (s.activeTurnId === null) this.activeCommitId = null;
     s.turnBusy = this.pendingCommit !== null || s.activeTurnId !== null ||
-      (!!this.duplex && (s.phase === 'speaking' || s.phase === 'tool_running'));
+      (!!this.duplex && (s.phase === 'thinking' || s.phase === 'speaking' || s.phase === 'tool_running'));
     s.outputBusy = s.assistantAudioActive || this.echoTailActive;
     s.canListen = this.micAvailable && (!!this.duplex || (!s.turnBusy && !s.outputBusy));
     s.aec = this.audio.aec?.metrics;
@@ -1043,7 +1043,7 @@ export class CallSessionController {
     if (frame.epoch < this.minValidEpoch) return;
     if (this.duplex) this.advanceEpoch(frame.epoch);
     if (frame.epoch > this.snap.epoch) {
-      this.patch({ epoch: frame.epoch });
+      this.patch({ epoch: frame.epoch, ...(this.duplex && { liveThinking: '' }) });
     }
     // The local queue can drain between chunks of a single TTS utterance.
     const continuation = this.ttsState === 'streaming';
@@ -1088,6 +1088,7 @@ export class CallSessionController {
       case 'duplex.state':
       case 'duplex.unit_done':
       case 'duplex.text.delta':
+      case 'duplex.thinking.delta':
       case 'duplex.context_limit':
       case 'duplex.error': {
         if (!this.duplex) return;
@@ -1121,7 +1122,8 @@ export class CallSessionController {
             if (unit.length > 32017) this.patch({ framesSent: this.snap.framesSent + 1 });
           }) : undefined;
           this.patch({ epoch: this.minValidEpoch, phase: 'listening', activeTurnId: null, pSpeak: undefined,
-            pttActive: false, pendingPermission: null, detail: null, liveCaptions: '', duplexCaptionEpoch: undefined, liveTools: [] });
+            pttActive: false, pendingPermission: null, detail: null,
+            liveThinking: '', liveCaptions: '', duplexCaptionEpoch: undefined, liveTools: [] });
         }
         if (!msg.video_enabled) this.duplex?.setVideo();
         this.audio.aec?.configure(msg.aec_mode ?? this.snap.aecMode, !!this.duplex || !this.snap.autoBargeIn);
@@ -1521,6 +1523,7 @@ export class CallSessionController {
     this.patch({
       epoch: nextEpoch,
       phase: 'listening',
+      ...(this.duplex && { liveThinking: '' }),
       activeTurnId: null,
       detail: null,
       pendingPermission: null,

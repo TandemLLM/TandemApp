@@ -3173,6 +3173,44 @@ def test_live_call_tool_budget_and_explicit_selection(tmp_path):
         svc.close()
 
 
+def test_live_call_search_runs_directly_with_delegation(tmp_path):
+    svc, cid, _ = _in_process_call(tmp_path)
+    requests = []
+
+    def search():
+        tc = {"id": "lookup", "index": 0, "type": "function", "function": {
+            "name": "web_search", "arguments": '{"query":"weather"}'}}
+        yield "data", {"choices": [{"delta": {"tool_calls": [tc]}, "finish_reason": "tool_calls"}]}
+        yield "done", None
+
+    def stream(body, *args, **kwargs):
+        requests.append(json.loads(body))
+        if len(requests) == 1:
+            return SimpleNamespace(events=search, close=lambda: None)
+        return _call_stream(["Sunny."])
+
+    svc.engine.stream = stream
+    svc.run_web_search = lambda _cid, query, limit: {
+        "query": query, "provider": "duckduckgo", "results": [
+            {"title": "Forecast", "url": "https://example.com/", "snippet": "Sunny today"}]}
+    try:
+        svc.patch_omni_settings(dict(background_model="other-omni", delegation_enabled=True))
+        session = svc.calls.by_id[svc.calls.start(cid, {})["call_id"]]
+        session._enqueue_tts = lambda *a: None
+        session._commit_input({"text": "Check the weather"})
+        session._turn_thread.join(3)
+        first, followup = requests
+        assert {"get_client_location", "web_search", "delegate_task"} <= {
+            t["function"]["name"] for t in first["tools"]}
+        prompt = first["messages"][0]["content"]
+        assert "call get_client_location first" in prompt and "use web_search directly" in prompt
+        assert "building websites" in prompt and "call delegate_task" in prompt
+        assert "Sunny today" in followup["messages"][-1]["content"]
+        assert first["model"] == followup["model"] == session.model and not session.jobs
+    finally:
+        svc.close()
+
+
 def test_call_compact_tools_preserve_schema_and_permissions(tmp_path):
     from chatd.store import dumps
 

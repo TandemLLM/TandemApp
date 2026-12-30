@@ -406,9 +406,12 @@ def _voice_system_prompt(*, has_video: bool, has_audio: bool, tools_enabled: boo
     if tools_enabled and "get_client_location" in tool_names:
         rules.append("For 'near me', nearby restaurants, local weather, or directions, "
                      "call get_client_location first before searching the web.")
+    if tools_enabled and "web_search" in tool_names:
+        rules.append("For quick lookups like restaurants, weather, or facts, use web_search directly.")
     if tools_enabled and "delegate_task" in tool_names:
-        rules.append("For coding, file edits, bash, or heavy research, call delegate_task to run "
-                     "a background worker while we keep talking.")
+        rules.append("For building websites, live previews, coding, file edits, shell commands, "
+                     "MCP tools, multi-page research, or other complex tasks, call delegate_task "
+                     "to run a background worker while we keep talking.")
     parts.append(" ".join(rules))
     return "\n\n".join(parts)
 

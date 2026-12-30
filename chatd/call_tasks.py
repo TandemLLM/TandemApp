@@ -45,15 +45,17 @@ class Progress:
         self.pending[tid] = (started, line, bool(view.get("permission") or view["finished"]))
 
     def due(self, now, busy):
-        if busy or self.playing or now - self.last_input < 2.5 or now - self.last < self.interval:
+        if busy or self.playing or now - self.last_input < 2.5:
             return None
-        for tid, (start, line, _) in sorted(self.pending.items(), key=lambda p: not p[1][2]):
-            if now - start >= 20:
-                del self.pending[tid]
+        for tid, (start, line, urgent) in sorted(self.pending.items(), key=lambda p: not p[1][2]):
+            if not urgent:
+                if now - start < 20 or now - self.last < self.interval:
+                    continue
                 if self.last != -float("inf"):
                     self.interval = min(180, self.interval * 1.5)
-                self.last = now
-                return line
+            del self.pending[tid]
+            self.last = now
+            return line
         return None
 
 

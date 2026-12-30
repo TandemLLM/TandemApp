@@ -164,8 +164,16 @@ def test_compact_tools_and_settings(live):
             svc.patch_omni_settings(patch)
     svc.mcp.tools_for = lambda *a: pytest.fail("foreground attempted MCP discovery")
     names = {t["name"] for t in call.available_tools()}
-    expected = {"delegate_task", "get_task_status", "cancel_task", "get_client_location", "retrieve_memory"}
+    expected = {"delegate_task", "get_task_status", "cancel_task", "get_client_location",
+                "web_search", "retrieve_memory"}
     assert expected <= names <= expected | {"glob", "grep", "read_file"}
+    svc.update_settings(call.conversation_id, {"web_search": {"provider": "off"}})
+    assert {t["name"] for t in call.available_tools()} == names - {"web_search"}
+    svc.update_settings(call.conversation_id, {"web_search": None, "tools_off": ["web_search"]})
+    assert {t["name"] for t in call.available_tools()} == names - {"web_search"}
+    svc.update_settings(call.conversation_id, {"tools_off": []})
+    svc.set_tool("web_search", {"enabled": False})
+    assert {t["name"] for t in call.available_tools()} == names - {"web_search"}
     with pytest.raises(ToolError):
         tasks.cancel(call, "unrelated")
     svc.patch_omni_settings({"progress_mode": "quiet", "delegation_enabled": False})
@@ -191,14 +199,32 @@ def test_progress_budget_and_speech_suppression():
     p.last_input = 21
     assert p.due(23.49, False) is None
     assert "step 1" in p.due(23.5, False)
-    p.update(dict(task, permission={"id": "p"}), 0, "important")
-    assert p.due(63.49, False) is None
-    assert "approval" in p.due(63.5, False)
+    for step, delay in enumerate((40, 60, 90, 135, 180, 180), 2):
+        p.update(dict(task, step=step), 0, "conversational")
+        assert p.due(p.last + delay - .01, False) is None
+        assert f"step {step}" in p.due(p.last + delay, False)
+
+
+def test_urgent_progress_waits_only_for_quiet_and_defers_chatter():
+    p = Progress()
+    task = dict(task_id="a", title="Build", finished=False, summary="Ready. More.", step=1,
+                status="running")
+    p.update(dict(task, task_id="other"), 0, "conversational")
+    p.update(dict(task, permission={"id": "p"}), 20, "important")
+    assert p.due(20, True) is None
+    p.playing = True
+    assert p.due(21, False) is None
+    p.playing = False
+    p.last_input = 21
+    assert p.due(23.49, False) is None
+    assert "approval" in p.due(23.5, False)
     done = dict(task, status="done", finished=True)
-    p.update(done, 0, "important")
-    assert p.due(123, False) is None
-    assert p.due(123.5, False) == "Build is done. Ready."
-    p.update(done, 0, "quiet")
+    p.update(done, 20, "important")
+    assert p.due(24, False) == "Build is done. Ready."
+    assert p.last == 24 and p.interval == 40
+    assert p.due(63.99, False) is None
+    assert "step 1" in p.due(64, False)
+    p.update(done, 20, "quiet")
     assert p.due(500, False) is None
 
 
@@ -476,11 +502,8 @@ def test_proactive_summary_uses_call_speech_without_chat_turn(live):
     svc.engine.speech = speech
     svc.engine.stream = lambda *a, **k: _call_stream([REPORT])
     call._handle_text(b'{"type":"call.playback","active":true}')
-    tid = tasks.delegate(call, "Check build", title="Build")["task_id"]
+    tasks.delegate(call, "Check build", title="Build")
     wait_for(lambda: not tasks.active)
-    with tasks.lock:
-        call.jobs[tid].started -= 21
-        tasks._publish(call.jobs[tid])
     wait_for(lambda: not call.progress.outbox)
     assert not spoken
     call._handle_text(b'{"type":"call.playback","active":false}')

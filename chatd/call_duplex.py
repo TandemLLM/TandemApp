@@ -327,20 +327,23 @@ class DuplexBridge:
             return
         c = self.call
         kind = event.get("type")
+        is_delta = kind in ("duplex.text.delta", "duplex.thinking.delta")
         if kind == "session.ready":
             event = dict(event, type="duplex.state", state="listening")
-        elif kind not in ("duplex.tool_call", "duplex.state", "duplex.text.delta", "duplex.unit_done",
-                          "duplex.context_limit", "duplex.error"):
+        elif not is_delta and kind not in ("duplex.tool_call", "duplex.state", "duplex.unit_done",
+                                           "duplex.context_limit", "duplex.error"):
             return
-        delta = event.get("delta", event.get("text")) if kind == "duplex.text.delta" else ""
+        delta = event.get("delta", event.get("text")) if is_delta else ""
         if not isinstance(delta, str):
             return
-        state = "speaking" if delta else event.get("state")
+        # Thinking follows the same generation as speech but stays out of the transcript.
+        spoken = kind == "duplex.text.delta" and bool(delta)
+        state = "speaking" if spoken else event.get("state")
         with c.lock:
             epoch = event.get("gen_epoch", self._upstream_epoch)
             if not self._active() or (epoch is not None and (type(epoch) is not int or epoch < 0)):
                 return
-            if self._interrupt_seq is not None and kind in ("duplex.tool_call", "duplex.text.delta"):
+            if self._interrupt_seq is not None and (is_delta or kind == "duplex.tool_call"):
                 return
             finished = c.state == "speaking" and state in ("listening", "paused")
             if kind == "session.ready":
@@ -352,7 +355,7 @@ class DuplexBridge:
             elif epoch is not None:
                 if self._upstream_epoch is not None and epoch < self._upstream_epoch:
                     return
-                if kind in ("duplex.state", "duplex.unit_done", "duplex.text.delta"):
+                if is_delta or kind in ("duplex.state", "duplex.unit_done"):
                     if (self._upstream_epoch is not None and epoch > self._upstream_epoch
                             and self._interrupt_seq is None and c.state == "speaking"):
                         # A new generation can start without an intervening listening decision.
@@ -379,7 +382,7 @@ class DuplexBridge:
                 return
             if finished:
                 self._finish_turn()
-            if delta:
+            if spoken:
                 self._current_turn()
                 if self._turn_text.endswith((".", "!", "?")) and delta[0].isalnum():
                     self._turn_text += " "

@@ -402,6 +402,13 @@ class AgentMixin:
             ok.append(t)
         return ok
 
+    def _filter_web_search(self, out, settings):
+        if any(t.needs == "web_search" for t in out) and \
+                self.web_search_settings(settings)["provider"] == "off":
+            # SRV-469: no provider for this chat, no search tool in its request
+            return [t for t in out if t.needs != "web_search"]
+        return out
+
     def tools_for(self, settings: dict, info: dict, cid: str | None = None,
                   listing: bool = True, agents: bool = False) -> list:
         """The chat's tools, in the fixed order: built-ins, MCP servers by name, then imported
@@ -418,10 +425,12 @@ class AgentMixin:
                 settings.get("tools_off") or ()):
             enabled.add("get_client_location")
         if settings.get("_delegate"):
-            light = ("get_client_location", "read_file", "glob", "grep")
-            return [*tools_mod.CALL_TASK_TOOLS, tools_mod.BY_NAME["retrieve_memory"],
-                    *(tools_mod.BY_NAME[name] for name in light if name in enabled and
-                      (prefs.get(name) or {}).get("enabled") != 0)]
+            light = ("get_client_location", "web_search", "read_file", "glob", "grep")
+            enabled.difference_update(settings.get("tools_off") or ())
+            out = [*tools_mod.CALL_TASK_TOOLS, tools_mod.BY_NAME["retrieve_memory"],
+                   *(tools_mod.BY_NAME[name] for name in light if name in enabled and
+                     (prefs.get(name) or {}).get("enabled") != 0)]
+            return self._filter_web_search(out, settings)
         if settings.get("_call"):
             # New chats inherit every available built-in. Keep file permissions usable
             # for a focused per-chat selection without inheriting the coding toolset.
@@ -434,10 +443,7 @@ class AgentMixin:
                (prefs.get(t.name) is None or prefs[t.name]["enabled"] in (None, 1))]
         if settings.get("_call"):
             out.append(tools_mod.BY_NAME["retrieve_memory"])
-        if any(t.needs == "web_search" for t in out) and \
-                self.web_search_settings(settings)["provider"] == "off":
-            # SRV-469: no provider for this chat, no search tool in its request
-            out = [t for t in out if t.needs != "web_search"]
+        out = self._filter_web_search(out, settings)
         if any(t.needs == "vision_helper" for t in out) and (
                 info.get("vision") or
                 self.vision_helper_for(settings, info, require_loaded=False) is None):
