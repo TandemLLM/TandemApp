@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CallEchoCanceller } from '../src/chat/call-aec';
-import { DuplexUnitFramer } from '../src/chat/call-duplex';
+import { DuplexUnitFramer, duplexUpdate, type DuplexEvent } from '../src/chat/call-duplex';
 import { decodeServerBinary, encodeTtsAudio } from '../src/chat/call-wire';
-import { CallSessionController, type CallSocket } from '../src/chat/call-session';
+import { CallSessionController, type CallSnapshot, type CallSocket } from '../src/chat/call-session';
 import type { ChatBackend } from '../src/chat/backend';
 
 describe('playback-reference AEC', () => {
@@ -59,6 +59,38 @@ describe('playback-reference AEC', () => {
 });
 
 describe('native realtime wire', () => {
+  it('separates clauses and resets captions once per response, including early deltas', () => {
+    let s = { phase: 'listening', epoch: 1, liveCaptions: '' } as CallSnapshot;
+    const update = (event: DuplexEvent) => { s = { ...s, ...duplexUpdate(event, s) }; };
+    const delta = (delta: string, gen_epoch = 1) => update({ type: 'duplex.text.delta', delta, gen_epoch });
+    update({ type: 'duplex.state', state: 'speaking' });
+    delta('Near');
+    update({ type: 'duplex.unit_done', unit_seq: 1 });
+    delta('by.');
+    update({ type: 'duplex.state', state: 'speaking' });
+    delta("I'm ready!");
+    delta('2 options?');
+    delta(' Yes.');
+    expect(s.liveCaptions).toBe("Nearby. I'm ready! 2 options? Yes.");
+    update({ type: 'duplex.unit_done', state: 'listening' });
+    expect(s.liveCaptions).toContain('Yes.');
+    update({ type: 'duplex.state', state: 'speaking' });
+    expect(s.liveCaptions).toBe('');
+    delta('New');
+    delta(' reply');
+    expect(s.liveCaptions).toBe('New reply');
+    update({ type: 'duplex.state', state: 'paused' });
+    delta('Early');
+    update({ type: 'duplex.state', state: 'speaking' });
+    delta(' words');
+    expect(s.liveCaptions).toBe('Early words');
+    delta('Fresh', 2);
+    expect(s.liveCaptions).toBe('Fresh');
+    update({ type: 'duplex.state', state: 'speaking', gen_epoch: 3 });
+    update({ type: 'duplex.text.delta', text: 'Again' });
+    expect(s.liveCaptions).toBe('Again');
+  });
+
   it('frames continuous arbitrary chunks with exact PCM boundaries, latest JPEG and one-shot flags', () => {
     const units: Uint8Array[] = [];
     const f = new DuplexUnitFramer(u => units.push(u));

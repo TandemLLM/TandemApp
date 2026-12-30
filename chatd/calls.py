@@ -393,13 +393,16 @@ def _voice_system_prompt(*, has_video: bool, has_audio: bool, tools_enabled: boo
     rules = ["You're in a live call. Speak naturally in the user's language. "
              "Answer simple questions immediately and briefly. Avoid markdown, URLs and code unless asked."]
     if has_audio:
-        rules.append("Always answer what the user actually asks in their voice. If audio is unclear, "
+        rules.append("Answer the user's spoken message directly. If audio is unclear, "
                      "silent or just background noise, briefly ask them to repeat instead of guessing "
                      "or describing the camera.")
     if has_video:
-        rules.append("Use camera or screen frames only as passive context when the user refers to "
+        rules.append("Use camera or screen frames only if relevant to the user's question about "
                      "something visible ('this', 'look', 'what am I holding?', 'what do you see?'). "
                      "Never narrate their chair, clothes, room, background or people unprompted.")
+    if tools_enabled and tool_names:
+        rules.append("When you need a tool, including location or web search, call it immediately. "
+                     "Never say 'Let me check' without making the tool call.")
     if tools_enabled and "get_client_location" in tool_names:
         rules.append("For 'near me', nearby restaurants, local weather, or directions, "
                      "call get_client_location first before searching the web.")
@@ -718,7 +721,7 @@ class CallSession:
         self.model = model_meta["id"]
         self.node = model_meta.get("node")
         self.tts_model = tts_model
-        self.tts_available = tts_available
+        self._tts_available = tts_available
         # Probe unknown providers once per call and speech route.
         self._wav_only: set[tuple[str | None, str]] = set()
         self.mode = mode if mode in ("video", "audio") else "video"
@@ -824,6 +827,11 @@ class CallSession:
             }
             for t in tools
         ]
+
+    @property
+    def tts_available(self) -> bool:
+        # Native speech can deliver task updates without a separate TTS route.
+        return self.duplex is not None or self._tts_available
 
     @property
     def modalities(self) -> dict:
@@ -1182,7 +1190,7 @@ class CallSession:
                 self.model = meta["id"]
                 self.node = meta.get("node")
                 self.tts_model = tts_model
-                self.tts_available = tts_ok
+                self._tts_available = tts_ok
             thinking_i = 1 if self.thinking else 0
             tools_i = 1 if self.tools_enabled else 0
             model_s = self.model
@@ -1326,7 +1334,8 @@ class CallSession:
                 self._cancel_unattached_timer_locked()
                 ws = self._active_ws or self.ws
                 self._active_ws = None
-                self.ws = None
+                if not bridge:
+                    self.ws = None
                 has_tts_worker = self._tts_thread is not None
                 stats = {
                     "reason": reason,
@@ -1346,7 +1355,9 @@ class CallSession:
         self.cancel_turn(emit_listening=False, origin=reason if reason in (
             "replaced", "conversation_deleted", "shutdown") else "client_close")
         if bridge:
+            # Flush any last duplex turn while the browser can still receive turn.done.
             bridge.close()
+            self.ws = None
         if has_tts_worker:
             self._tts_queue.put((0, "stop", None))
         if ws is not None and not ws.closed:
@@ -1441,7 +1452,7 @@ class CallSession:
                     selection[0][key] = self.model_meta[key]
             else:
                 self.voice = selection[0].get("default_voice") or "default"
-            self.model_meta, self.tts_model, self.tts_available = selection
+            self.model_meta, self.tts_model, self._tts_available = selection
             include_video = (
                 bool(obj["include_video"])
                 if "include_video" in obj and obj["include_video"] is not None
@@ -2432,17 +2443,14 @@ class CallSession:
         user_parts: list[dict] = []
         if turn.text:
             user_parts.append({"type": "text", "text": turn.text})
-        elif attach_audio:
-            cue = "Answer the user's spoken message directly."
-            if active_b64_frames:
-                cue += " Use the attached camera frame only if relevant to what they asked."
+        elif not attach_audio:
+            if turn.pcm:
+                cue = "Audio unavailable. Ask the user to repeat in text."
+            elif active_b64_frames:
+                cue = "Describe or respond to the attached live video frame(s)."
+            else:
+                cue = "[Media input omitted: unsupported by selected model]"
             user_parts.append({"type": "text", "text": cue})
-        elif turn.pcm:
-            user_parts.append({"type": "text", "text": "Audio unavailable. Ask the user to repeat in text."})
-        elif active_b64_frames:
-            user_parts.append({"type": "text", "text": "Describe or respond to the attached live video frame(s)."})
-        else:
-            user_parts.append({"type": "text", "text": "[Media input omitted: unsupported by selected model]"})
 
         if attach_audio:
             pcm = normalize_quiet_pcm16(turn.pcm, stats=turn.audio_stats) if not turn.text else turn.pcm
@@ -2729,6 +2737,10 @@ class CallSession:
 
     # ------------------------------------------------------------------ concurrent TTS worker
     def _speak_task(self, line):
+        if bridge := self.duplex:
+            # The notifier holds both the task and call locks. Keep socket I/O off them.
+            threading.Thread(target=bridge.speak_update, args=(line,), daemon=True).start()
+            return
         # A cancellable TTS clause without a model request or a synthetic chat turn.
         self.epoch += 1
         turn = _TurnContext(epoch=self.epoch, commit_id=None, model=self.model,
@@ -2934,7 +2946,7 @@ class CallSession:
                     self.svc.log(
                         f"[call] {self.id} TTS unavailable (HTTP {exc.status}); continuing text-only"
                     )
-                    self.tts_available = False
+                    self._tts_available = False
                 self.svc.log(f"[call] {self.id} speech HTTP {exc.status}")
                 msg = "Speech is unavailable. You can read the reply in the transcript."
                 turn.tts_error = msg
@@ -3079,7 +3091,7 @@ class CallManager:
         if not result["ready"]:
             return {"status": "waiting", "model": chosen["id"], "availability": result}
         self.catalog(chosen, tts_model, defaults)
-        thinking = bool(body.get("thinking", defaults["thinking_default"]))
+        thinking = bool(defaults["thinking_default"] if body.get("thinking") is None else body["thinking"])
         tools_enabled = bool(body["tools_enabled"]) if "tools_enabled" in body else bool(
             body.get("tools", defaults["tools_default"])
         )

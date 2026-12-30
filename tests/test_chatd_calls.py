@@ -3080,7 +3080,7 @@ def test_quiet_mic_speech_is_boosted_but_room_noise_is_ignored(tmp_path):
         session._commit_input({})
         session._turn_thread.join(3)
         request, = requests
-        audio = request["messages"][-1]["content"][1]["input_audio"]
+        audio = request["messages"][-1]["content"][0]["input_audio"]
         assert base64.b64decode(audio["data"])[44:] == struct.pack("<16000h", *(s * 10 for s in samples))
     finally:
         svc.close()
@@ -3120,12 +3120,12 @@ def test_voice_gate_and_audio_first_camera_context(tmp_path):
         assert first[0] == second[0]
         prompt = first[0]["content"]
         assert "Never narrate" in prompt and "ask them to repeat" in prompt
+        assert "Answer the user's spoken message directly." in prompt and "only if relevant" in prompt
         assert "call get_client_location first before searching the web" in prompt
         parts = first[-1]["content"]
-        assert [p["type"] for p in parts] == ["text", "input_audio", "image_url"]
-        assert "only if relevant" in parts[0]["text"]
-        assert second[-1]["content"][0]["text"] == "Answer the user's spoken message directly."
-        assert base64.b64decode(parts[1]["input_audio"]["data"])[44:] == _mic_pcm(amplitude=10240)
+        assert [p["type"] for p in parts] == ["input_audio", "image_url"]
+        assert [p["type"] for p in second[-1]["content"]] == ["input_audio"]
+        assert base64.b64decode(parts[0]["input_audio"]["data"])[44:] == _mic_pcm(amplitude=10240)
         telemetry = session.view()["stats"]["latest_telemetry"]
         assert telemetry["audio_peak"] == telemetry["audio_rms"] == round(0.03125, 4)
         assert telemetry["audio_voiced_ms"] == 200
@@ -3136,7 +3136,8 @@ def test_voice_gate_and_audio_first_camera_context(tmp_path):
         session._handle_binary(encode_video_frame(7, 1, 1, b"frame"))
         session._commit_input({})
         session._turn_thread.join(3)
-        assert requests[-1]["messages"][-1]["content"][-1]["type"] == "image_url"
+        cue, image = requests[-1]["messages"][-1]["content"]
+        assert "live video frame" in cue["text"] and image["type"] == "image_url"
     finally:
         svc.close()
 
@@ -3795,6 +3796,10 @@ def test_omni_settings_registry_preview_and_call_defaults(tmp_path):
         session.end()
         assert patch.items() <= c.ok("GET", path).items()
         assert c.call("PATCH", path, patch)[0] == 404
+        c.ok("PATCH", "/omni/settings", {"thinking_default": True})
+        calls = path.rsplit("/", 1)[0]
+        assert c.call("POST", calls, {"thinking": None})[1]["thinking"] is True
+        assert c.call("POST", calls, {"thinking": False})[1]["thinking"] is False
         assert c.ok("DELETE", "/omni/voices/custom")["deleted"] == "custom"
         assert c.ok("GET", "/omni/settings")["default_voice"] == "default"
     finally:

@@ -151,6 +151,7 @@ export interface CallSnapshot {
   canListen: boolean;
   liveThinking: string;
   liveCaptions: string;
+  duplexCaptionEpoch?: number;
   liveTools: CallLiveTool[];
   pendingPermission: CallPendingPermission | null;
   ttfaMs: number | null;
@@ -1120,7 +1121,7 @@ export class CallSessionController {
             if (unit.length > 32017) this.patch({ framesSent: this.snap.framesSent + 1 });
           }) : undefined;
           this.patch({ epoch: this.minValidEpoch, phase: 'listening', activeTurnId: null, pSpeak: undefined,
-            pttActive: false, pendingPermission: null, detail: null, liveCaptions: '', liveTools: [] });
+            pttActive: false, pendingPermission: null, detail: null, liveCaptions: '', duplexCaptionEpoch: undefined, liveTools: [] });
         }
         if (!msg.video_enabled) this.duplex?.setVideo();
         this.audio.aec?.configure(msg.aec_mode ?? this.snap.aecMode, !!this.duplex || !this.snap.autoBargeIn);
@@ -1318,7 +1319,6 @@ export class CallSessionController {
         return;
 
       case 'turn.done': {
-        if (this.duplex) return;
         const turnKey = msg.turn_id || `ep_${msg.epoch}`;
         if (this.recordedAssistantTurns.has(turnKey)) return;
         this.recordedAssistantTurns.add(turnKey);
@@ -1347,6 +1347,12 @@ export class CallSessionController {
               at: Date.now(),
             },
           ];
+        }
+        // Native playback and phase are driven by duplex events, independently
+        // of transcript delivery (including late interrupted turns).
+        if (this.duplex) {
+          this.patch({ transcript, ...counts });
+          return;
         }
         // Late outcomes count once, but epochs alone cannot establish ownership.
         const ownsPending = msg.commit_id !== undefined && msg.commit_id === this.pendingCommit?.id;

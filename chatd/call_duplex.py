@@ -8,8 +8,9 @@ import struct
 import threading
 from urllib.parse import urlencode
 
-from chatd import tools
+from chatd import location, tools
 from chatd.call_wire import MAX_VIDEO_FRAME_BYTES
+from chatd.ids import iso, now_ms
 from chatd.k8s import WebSocket
 from proxy.realtime import connect
 
@@ -103,6 +104,13 @@ class DuplexBridge:
         self.cancel = threading.Event()
         self.jobs = queue.Queue(maxsize=16)
         self.advertised = set()
+        # Serialize the receiver, tool results and hangup without holding the call
+        # lock across conversation/SQLite writes.
+        self._turn_lock = threading.Lock()
+        self._turn = None
+        self._turn_text = ""
+        self._turn_parts = []
+        self._turn_calls = []
 
     def start(self):
         for run in (self._read, self._tools):
@@ -111,6 +119,8 @@ class DuplexBridge:
     def close(self):
         self.cancel.set()
         self.ws.close()
+        with self._turn_lock:
+            self._finish_turn(interrupted=True)
 
     def _active(self):
         return self.call.duplex is self and not self.call.ended and not self.ws.closed
@@ -153,6 +163,11 @@ class DuplexBridge:
         except OSError:
             self._fallback()
 
+    def speak_update(self, line):
+        if self._active():
+            self.control(dict(type="duplex.text_inject",
+                              text=f"Background task update: {line} Briefly tell the user this result now."))
+
     def unit(self, data):
         c = self.call
         if len(data) >= _UNIT.size:
@@ -181,6 +196,8 @@ class DuplexBridge:
 
     def interrupt(self, reason):
         self._cancel_tools()
+        with self._turn_lock:
+            self._finish_turn(interrupted=True)
         self._send(1, _json(dict(type="duplex.interrupt",
                                  reason="barge_in" if reason == "barge_in" else "user_interrupt")))
 
@@ -190,6 +207,8 @@ class DuplexBridge:
             self.call.cancel_turn(origin=obj.get("reason"))
         elif kind == "duplex.reset":
             self._cancel_tools()
+            with self._turn_lock:
+                self._finish_turn(interrupted=True)
             self._send(1, _json({"type": kind}))
         elif kind == "duplex.text_inject" and isinstance(obj.get("text"), str) and obj["text"].strip():
             self._send(1, _json(dict(type=kind, text=_text(obj["text"]))))
@@ -245,6 +264,64 @@ class DuplexBridge:
                                                    and epoch == self._upstream_epoch
                                                    and self._interrupt_seq is None))
 
+    def _current_turn(self):
+        if self._turn is None:
+            from chatd.calls import _TurnContext
+            c = self.call
+            self._turn = _TurnContext(epoch=c.epoch, commit_id=None, model=c.model, tts_model=c.tts_model,
+                                      voice=c.voice, tts_available=True, thinking=c.thinking,
+                                      tools_enabled=c.tools_enabled, text="", pcm=b"", frames=[], include_video=False)
+        return self._turn
+
+    def _flush_text(self):
+        # A tool result ends a step. Keep subsequent speech after that result in chat history.
+        if text := self._turn_text.strip():
+            self._turn_parts.append(dict(type="text", text=text, step=len(self._turn_calls) + 1))
+        self._turn_text = ""
+
+    def _finish_turn(self, *, interrupted=False):
+        """Publish a complete pair once, including when close races the last state."""
+        self._flush_text()
+        turn, self._turn = self._turn, None
+        parts, self._turn_parts = self._turn_parts, []
+        calls, self._turn_calls = self._turn_calls, []
+        if not parts:
+            return
+        if hasattr(turn, "location_numbers"):
+            parts, calls = location.redact([parts, calls], turn.location_numbers)
+        text = " ".join(p["text"] for p in parts if p["type"] == "text")
+        c = self.call
+        svc = c.svc
+        status = "interrupted" if interrupted else "completed"
+        reply_id = None
+        try:
+            conv = svc.conv(c.conversation_id)
+            with conv.lock:
+                with svc.store.tx() as db:
+                    head = svc._row(conv.id)["head_id"]
+                    user = svc._insert_message(conv.id, head, "user",
+                                               [dict(type="text", text="[Voice turn]")], "done")
+                    reply = svc._insert_message(conv.id, user["id"], "assistant", parts,
+                                                "stopped" if interrupted else "done")
+                    db.execute(
+                        "INSERT INTO call_turns (id, call_id, conversation_id, epoch, user_message_id, "
+                        "assistant_message_id, started, ended, status, tool_calls_count, interrupted) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (turn.id, c.id, conv.id, turn.epoch, user["id"], reply["id"],
+                         turn.started_ms, now_ms(), status, len(calls), int(interrupted)))
+                reply_id = reply["id"]
+                branch, messages = svc._branch(conv, reply_id)
+                children = svc._children(messages)
+                for message in (user, reply):
+                    svc.emit(conv, dict(type="message.created", message=svc._wire_message(message, children)))
+                svc.summary_changed(conv, status=svc._status(conv, branch), updated_at=iso(reply["created"]))
+        except Exception as exc:
+            # A failed write must never prevent hangup or tear down realtime audio.
+            svc.log(f"[call] duplex turn persistence failed: {type(exc).__name__}")
+        c._send_json(dict(type="turn.done", **turn.wire_identity(), status=status if reply_id else "error",
+                          assistant_message_id=reply_id, text=text, reasoning="", tool_calls=calls,
+                          interrupted=interrupted, ttfa_ms=None, tts_rtf=None))
+
     def event(self, event):
         if not isinstance(event, dict):
             return
@@ -255,19 +332,32 @@ class DuplexBridge:
         elif kind not in ("duplex.tool_call", "duplex.state", "duplex.text.delta", "duplex.unit_done",
                           "duplex.context_limit", "duplex.error"):
             return
+        delta = event.get("delta", event.get("text")) if kind == "duplex.text.delta" else ""
+        if not isinstance(delta, str):
+            return
+        state = "speaking" if delta else event.get("state")
         with c.lock:
             epoch = event.get("gen_epoch", self._upstream_epoch)
             if not self._active() or (epoch is not None and (type(epoch) is not int or epoch < 0)):
                 return
+            if self._interrupt_seq is not None and kind in ("duplex.tool_call", "duplex.text.delta"):
+                return
+            finished = c.state == "speaking" and state in ("listening", "paused")
             if kind == "session.ready":
                 if self._upstream_epoch is not None:
                     c.epoch += 1  # Session reset or new voice.
                     self._interrupt_seq = None
+                    finished = True
                 self._upstream_epoch = epoch
             elif epoch is not None:
                 if self._upstream_epoch is not None and epoch < self._upstream_epoch:
                     return
-                if kind in ("duplex.state", "duplex.unit_done"):
+                if kind in ("duplex.state", "duplex.unit_done", "duplex.text.delta"):
+                    if (self._upstream_epoch is not None and epoch > self._upstream_epoch
+                            and self._interrupt_seq is None and c.state == "speaking"):
+                        # A new generation can start without an intervening listening decision.
+                        c.epoch += 1
+                        finished = True
                     self._upstream_epoch = epoch
                     # Older engines may acknowledge consecutive interrupts with
                     # the same epoch. Never predict it from the local counter.
@@ -275,17 +365,25 @@ class DuplexBridge:
                     # engine has processed the ordered control frame.
                     seq = event.get("unit_seq")
                     if self._interrupt_seq is not None and (
-                        (kind == "duplex.state" and event.get("state") in ("listening", "paused"))
+                        (kind == "duplex.state" and state in ("listening", "paused"))
                         or (type(seq) is int and seq > self._interrupt_seq)
                     ):
                         self._interrupt_seq = None
-            if self._interrupt_seq is not None and kind == "duplex.tool_call":
-                return
             if "gen_epoch" in event:
                 event = dict(event, gen_epoch=c.epoch)
             cancel = self.cancel
-            if event.get("state") in ("listening", "speaking", "tool_call", "paused"):
-                c.state = event["state"]
+            if state in ("listening", "speaking", "tool_call", "paused"):
+                c.state = state
+        with self._turn_lock:
+            if cancel.is_set() or not self._active():
+                return
+            if finished:
+                self._finish_turn()
+            if delta:
+                self._current_turn()
+                if self._turn_text.endswith((".", "!", "?")) and delta[0].isalnum():
+                    self._turn_text += " "
+                self._turn_text += delta
         c._send_json(event)
         if kind == "duplex.tool_call":
             self.jobs.put_nowait((event, cancel))
@@ -306,7 +404,7 @@ class DuplexBridge:
                 return
 
     def _tool(self, event, cancel):
-        from chatd.calls import _CALL_ID_RE, _TurnContext
+        from chatd.calls import _CALL_ID_RE
         c = self.call
         name, cid = event.get("name"), event.get("call_id")
         if not isinstance(name, str) or not isinstance(cid, str) or not _CALL_ID_RE.fullmatch(cid):
@@ -321,17 +419,25 @@ class DuplexBridge:
         tc = dict(id=cid, name=name, arguments=raw)
         settings = c.svc.settings_of(c.conversation_id)
         allowed = {t.name: t for t in self._available(settings) if t.name in self.advertised}
-        turn = _TurnContext(epoch=c.epoch, commit_id=None, model=c.model, tts_model=c.tts_model,
-                            voice=c.voice, tts_available=True, thinking=c.thinking,
-                            tools_enabled=c.tools_enabled, text="", pcm=b"", frames=[], include_video=False)
-        turn.cancel_event = cancel
+        with self._turn_lock:
+            if cancel.is_set() or not self._active():
+                return
+            turn = self._current_turn()
+            turn.cancel_event = cancel
+            step = len(self._turn_calls) + 1
         c._send_json(dict(type="tool.call", epoch=turn.epoch, call_id=cid, name=name,
                           arguments=raw, label=label))
-        result, = c._execute_tool_calls(conv=c.svc.conv(c.conversation_id), turn=turn, step=1,
+        result, = c._execute_tool_calls(conv=c.svc.conv(c.conversation_id), turn=turn, step=step,
                                         parsed_calls=[(tc, parsed, label)], tools_by_name=allowed,
                                         settings=settings)
-        if not cancel.is_set() and self._active():
-            c._send_json(dict(type="tool.result", epoch=turn.epoch, call_id=cid, name=name,
-                              status=result["status"], summary=result["summary"]))
-            self._send(1, _json(dict(type="duplex.tool_result", call_id=cid, name=name,
-                                     content=_text(result["model_content"]))))
+        summary = dict(call_id=cid, name=name, status=result["status"], summary=result["summary"])
+        with self._turn_lock:
+            if cancel.is_set() or not self._active():
+                return
+            self._current_turn()
+            self._flush_text()
+            self._turn_parts.append(result["part"])
+            self._turn_calls.append(summary)
+        c._send_json(dict(type="tool.result", epoch=turn.epoch, **summary))
+        self._send(1, _json(dict(type="duplex.tool_result", call_id=cid, name=name,
+                                 content=_text(result["model_content"]))))

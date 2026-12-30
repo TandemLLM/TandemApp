@@ -57,16 +57,26 @@ export class DuplexUnitFramer {
 
 /** Unit acknowledgements may contain timing only. Preserve the last decision in that case. */
 export function duplexUpdate(event: DuplexEvent, s: CallSnapshot): Partial<CallSnapshot> {
+  const epoch = ('gen_epoch' in event && event.gen_epoch != null) ? event.gen_epoch : s.epoch;
   switch (event.type) {
     case 'duplex.context_limit':
       return { mediaNotice: 'Realtime context was full. Starting a fresh context.' };
     case 'duplex.error':
       return { mediaNotice: event.message || 'Realtime audio unavailable.' };
-    case 'duplex.text.delta':
-      return { epoch: event.gen_epoch ?? s.epoch, liveCaptions: (s.liveCaptions + (event.delta ?? event.text ?? '')).slice(-2000) };
+    case 'duplex.text.delta': {
+      const previous = s.duplexCaptionEpoch === epoch ? s.liveCaptions : '';
+      const delta = event.delta ?? event.text ?? '';
+      const gap = /[.!?]$/.test(previous) && /^[\p{L}\p{N}]/u.test(delta) ? ' ' : '';
+      return { epoch, duplexCaptionEpoch: epoch, liveCaptions: (previous + gap + delta).slice(-2000) };
+    }
     default:
       return {
-        epoch: event.gen_epoch ?? s.epoch,
+        epoch,
+        // Keep completed captions visible until the next response. Its first delta
+        // can arrive before the speaking decision, even within the same epoch.
+        duplexCaptionEpoch: event.state === 'listening' || event.state === 'paused' ? undefined : s.duplexCaptionEpoch,
+        ...(epoch !== s.epoch || (event.state === 'speaking' && s.duplexCaptionEpoch !== epoch)
+          ? { liveCaptions: '' } : {}),
         pSpeak: event.p_speak ?? s.pSpeak,
         phase: !event.state ? s.phase : event.state === 'tool_call' ? 'tool_running' :
           event.state === 'speaking' ? 'speaking' : 'listening',

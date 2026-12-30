@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from proxy_util import Proxy, api_key, run
 from chatd_util import Chat
 from chatd.call_duplex import DuplexBridge
+from chatd.call_tasks import Job
 from chatd.calls import inspect_model_modalities
 from chatd.terminals import WsConn, ws_accept
 from proxy import app, authz, tokens
@@ -144,6 +145,7 @@ def test_bridge_relay_tools_and_interrupt():
                 update = received.get(timeout=3)
                 assert update["type"] == "session.update" and update["voice"] == "default"
                 assert update["tools"] and update["thinking"] is False and update["system_prompt"]
+                assert "Never say 'Let me check' without making the tool call" in update["system_prompt"]
                 assert update["p_speak_threshold"] == 0.60 and update["max_unit_tokens"] == 24
                 assert until("duplex.state")["gen_epoch"] == 1
                 client.send_binary(UNIT[:-1])
@@ -171,6 +173,13 @@ def test_bridge_relay_tools_and_interrupt():
                     until("tool.result")
                 interrupt = {"type": "duplex.interrupt", "reason": "barge_in"}
                 client.send_json(interrupt)
+                done = until("turn.done")
+                assert done["interrupted"] and not done["text"]
+                assert [t["status"] for t in done["tool_calls"]] == ["done", "denied"]
+                parts = c.svc._messages(cid)[done["assistant_message_id"]]["parts"]
+                assert [p["name"] for p in parts] == ["read_file", "write_file"]
+                assert "42" in parts[0]["output"]["content"]
+                assert c.svc.calls.get(cid, view["call_id"])["stats"]["tool_calls_total"] == 2
                 client.send_json(interrupt)
                 for _ in range(2):
                     assert received.get(timeout=3) == interrupt
@@ -208,6 +217,109 @@ def test_bridge_relay_tools_and_interrupt():
                     assert not ready["restart_duplex"]
                     assert received.get(timeout=3)["p_speak_threshold"] == threshold
                     assert events["duplex.state"]["state"] == "listening"
+
+
+@contextmanager
+def _native_call(tmp_path):
+    svc, cid, _ = _in_process_call(tmp_path)
+    try:
+        svc.patch_omni_settings({"thinking_default": True})
+        call = svc.calls.by_id[svc.calls.start(cid, {})["call_id"]]
+        with patch("chatd.call_duplex.connect"), patch("chatd.call_duplex.WebSocket"):
+            bridge = call.duplex = DuplexBridge(call)
+        bridge.ws.closed = False
+        call.ws = Mock(closed=False)
+        bridge.event(dict(type="session.ready", gen_epoch=1))
+        yield call, bridge
+    finally:
+        svc.close()
+
+
+def test_duplex_persists_spoken_turns_and_notifies_both_streams(tmp_path):
+    with _native_call(tmp_path) as (call, bridge):
+        svc, cid, browser = call.svc, call.conversation_id, call.ws
+        bridge.update()
+        assert json.loads(bridge.ws.send.call_args.args[1])["thinking"] is True
+        bridge.event(dict(type="duplex.state", state="speaking", gen_epoch=1))
+        bridge.event(dict(type="duplex.text.delta", delta="Near"))
+        bridge.event(dict(type="duplex.unit_done", unit_seq=1))
+        bridge.event(dict(type="duplex.state", state="speaking"))
+        bridge.event(dict(type="duplex.text.delta", text="by."))
+        bridge.event(dict(type="duplex.text.delta", delta="Ready?"))
+        assert not svc._messages(cid)
+        bridge.event(dict(type="duplex.state", state="listening"))
+        bridge.event(dict(type="duplex.unit_done", state="listening"))
+        bridge.event(dict(type="duplex.state", state="speaking"))
+        bridge.event(dict(type="duplex.text.delta", delta="Second."))
+        bridge.event(dict(type="duplex.unit_done", state="paused"))
+        done = [m.args[0] for m in browser.send_json.call_args_list if m.args[0]["type"] == "turn.done"]
+        assert [e["text"] for e in done] == ["Nearby. Ready?", "Second."]
+        assert len({e["turn_id"] for e in done}) == 2
+        assert call.view()["stats"]["turns_completed"] == 2
+        branch, _ = svc._branch(svc.conv(cid), svc._row(cid)["head_id"])
+        assert [m["role"] for m in branch] == ["user", "assistant"] * 2
+        assert [m["parts"][0]["text"] for m in branch] == ["[Voice turn]", "Nearby. Ready?", "[Voice turn]", "Second."]
+        assert [m["id"] for m in branch[1::2]] == [e["assistant_message_id"] for e in done]
+        events = svc.store.all("SELECT data FROM events WHERE conversation_id=? "
+                               "AND type='message.created' ORDER BY seq", (cid,))
+        assert [json.loads(e["data"])["message"]["id"] for e in events] == [m["id"] for m in branch]
+
+
+def test_duplex_keeps_tool_steps_in_order_across_idle_units_and_new_generation(tmp_path):
+    with _native_call(tmp_path) as (call, bridge):
+        events = []
+        call._send_json = events.append
+        bridge.update()
+        bridge.event(dict(type="duplex.text.delta", delta="First.", gen_epoch=1))
+        bridge.event(dict(type="duplex.state", state="tool_call", gen_epoch=1))
+        bridge._tool(dict(name="get_client_location", call_id="area"), bridge.cancel)
+        bridge.event(dict(type="duplex.unit_done", state="listening", gen_epoch=1))
+        assert not call.view()["turns"]
+        bridge.event(dict(type="duplex.text.delta", delta="Result.", gen_epoch=1))
+        bridge.event(dict(type="duplex.text.delta", delta="New.", gen_epoch=2))
+        assert events[-1]["gen_epoch"] == 1
+        bridge.event(dict(type="duplex.state", state="listening", gen_epoch=2))
+        first, second = [e for e in events if e["type"] == "turn.done"]
+        assert (first["text"], second["text"]) == ("First. Result.", "New.")
+        assert first["tool_calls"][0]["call_id"] == "area" and not second["tool_calls"]
+        parts = call.svc._messages(call.conversation_id)[first["assistant_message_id"]]["parts"]
+        assert [(p["type"], p["step"]) for p in parts] == [("text", 1), ("tool_call", 1), ("text", 2)]
+        assert call.view()["stats"]["tool_calls_total"] == 1
+
+
+def test_duplex_interrupt_and_hangup_flush_once_without_late_deltas(tmp_path):
+    with _native_call(tmp_path) as (call, bridge):
+        browser = call.ws
+        bridge.event(dict(type="duplex.state", state="speaking", gen_epoch=1))
+        bridge.event(dict(type="duplex.text.delta", delta="First", gen_epoch=1))
+        call.cancel_turn()
+        bridge.event(dict(type="duplex.text.delta", delta="stale", gen_epoch=1))
+        bridge.event(dict(type="duplex.state", state="listening", gen_epoch=2))
+        bridge.event(dict(type="duplex.text.delta", delta="Last", gen_epoch=2))
+        view = call.end()
+        bridge.close()
+        done = [m.args[0] for m in browser.send_json.call_args_list if m.args[0]["type"] == "turn.done"]
+        assert [(e["text"], e["epoch"]) for e in done] == [("First", 0), ("Last", 1)]
+        assert view["stats"]["turns_interrupted"] == 2
+        assert {t["turn_id"] for t in view["turns"]} == {e["turn_id"] for e in done}
+
+
+def test_duplex_task_waits_for_listening_then_injects_without_tts(tmp_path):
+    with _native_call(tmp_path) as (call, bridge):
+        call._tts_available = False
+        sent, visual = queue.Queue(), threading.Event()
+        bridge.ws.send.side_effect = lambda op, data: sent.put(json.loads(data))
+        call._send_json = lambda event: visual.set() if event["type"] == "task.done" else None
+        bridge.event(dict(type="duplex.state", state="speaking"))
+        job = Job(call, "Search", "Search", call.model, started=0, status="done", finished=True,
+                  summary="Two places nearby.", elapsed=30)
+        call.manager.tasks._publish(job)
+        assert visual.wait(2) and sent.empty() and job.task_id in call.progress.pending
+        bridge.event(dict(type="duplex.state", state="listening"))
+        event = sent.get(timeout=2)
+        assert event["type"] == "duplex.text_inject" and "Search is done. Two places nearby." in event["text"]
+        assert not call._inflight_turns and call._tts_queue.empty() and call._tts_thread is None
+        assert call.epoch == 0
 
 
 def test_audio_passes_same_object_to_ws_writer():

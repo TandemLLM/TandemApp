@@ -433,6 +433,33 @@ function mockMediaSupport() {
 
 describe('CallSessionController state machine, tools, permissions, and barge-in', () => {
   mockMediaSupport();
+  it('records duplex replies and tool-only turns once without disrupting current speech', async () => {
+    const { ctrl, socket, audio, backend } = makeSessionRig();
+    const view = await ctrl.start('conv_01');
+    expect(vi.mocked(backend.startCall).mock.calls[0][1]?.thinking).toBeUndefined();
+    socket.onopen?.();
+    socket.emitServerJson({ ...view!, type: 'session.ready', call_mode: 'full_duplex' });
+    expect(ctrl.snapshot.thinking).toBe(true);
+    socket.emitServerJson({ type: 'duplex.state', state: 'speaking', gen_epoch: 1 });
+    socket.emitServerJson({ type: 'duplex.text.delta', delta: 'First.', gen_epoch: 1 });
+    const done: CallServerMsg = { type: 'turn.done', turn_id: 'one', epoch: 1, assistant_message_id: 'response',
+      text: 'First.', reasoning: '', tool_calls: [], interrupted: false, ttfa_ms: null, tts_rtf: null };
+    socket.emitServerJson(done);
+    socket.emitServerJson(done);
+    socket.emitServerJson({ type: 'duplex.state', state: 'listening', gen_epoch: 1 });
+    socket.emitServerJson({ type: 'duplex.state', state: 'speaking', gen_epoch: 1 });
+    socket.emitServerJson({ type: 'duplex.text.delta', delta: 'Next', gen_epoch: 1 });
+    const flushes = audio.flushed;
+    const tool = { call_id: 'task', name: 'delegate_task', status: 'done', summary: 'Started' };
+    socket.emitServerJson({ ...done, turn_id: 'two', assistant_message_id: 'tools', text: '', tool_calls: [tool] });
+    expect(ctrl.snapshot).toMatchObject({
+      turnsCompleted: 2, phase: 'speaking', liveCaptions: 'Next', epoch: 1,
+      transcript: [{ id: 'response', role: 'assistant', text: 'First.' }, { id: 'tools', toolCalls: [tool] }],
+    });
+    expect(audio.flushed).toBe(flushes);
+    await ctrl.end();
+  });
+
   it('keeps companion selection local through ready replies, live playback and duplex updates', async () => {
     const { ctrl, socket, backend, audio, capture } = makeSessionRig();
     const view = await backend.getCall('conv_01', 'call_01');
