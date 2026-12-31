@@ -17,6 +17,14 @@
    "url": "https://huggingface.co/tencent/Hy4.1-flash"
   },
   {
+   "label": "EXL3 3.65 bpw pack",
+   "url": "https://huggingface.co/0xBakeer/TandemLLM-Hy4.1-flash-EXL3-3.65"
+  },
+  {
+   "label": "EXL3 4.18 bpw pack",
+   "url": "https://huggingface.co/0xBakeer/TandemLLM-Hy4.1-flash-EXL3-4.18"
+  },
+  {
    "label": "EXL3 3.56 bpw pack",
    "url": "https://huggingface.co/0xBakeer/TandemLLM-Hy4.1-flash-EXL3-3.5"
   }
@@ -84,6 +92,78 @@
  ],
  "profiles": [
   {
+   "id": "hy41-3.65",
+   "label": "EXL3 3.65 bpw (H8)",
+   "format": "exl3",
+   "bpw": 3.65,
+   "disk_gb": 114.67,
+   "weights_gib": 70.5,
+   "drafters_gib": 0.0,
+   "hf_repo": "0xBakeer/TandemLLM-Hy4.1-flash-EXL3-3.65",
+   "hf_revision": "49c84633a792a8514628b9f3a140f398e581d41d",
+   "hf_private": false,
+   "made_by": {
+    "kind": "ours",
+    "name": "0xBakeer",
+    "github": "0xBakeer"
+   },
+   "recommended": true,
+   "badges": [
+    "recommended"
+   ],
+   "quality": {
+    "kl_vs_bf16": 0.0163,
+    "top1_pct": 96.4,
+    "ppl": 8.097,
+    "date": "2026-12-31",
+    "source": "Direct same-engine FP32 BF16-vs-EXL3 evaluation against tencent/Hy4.1-flash (0db36964) across 110,320 held-out assistant tokens in five domains (quality/kld_bf16_vs_exl3_full.json): mean KL 0.01626 (median 0.00073), BF16 top-1 agreement 96.40 % (peaked 98.62 %), assistant PPL 3.126 vs BF16 3.112 (prose 0.00851 / 96.91 %, chat 0.03691 / 92.75 %, code 0.00336 / 98.66 %, thinking 0.00875 / 98.39 %, tool_call 0.00835 / 98.37 %; full chat2048 PPL 8.097). Templated WikiText-2 (20,400 tokens): mean KL 0.04047, BF16 top-1 92.35 % (peaked 97.04 %). Raw WikiText-2 KLD-100 (basalt-kld, 25,500 tokens, cross-engine): mean KL 0.20038, BF16 top-1 86.64 % (peaked 95.03 %). Audited 1,968/1,968 tensors (62,976 expert projections, 0 problems), 0/20,992 zero-hit experts, EOT top-1 p=1.0000, resident trunk load 66.9 GiB."
+   },
+   "assets_required": [],
+   "note": "Standalone EXL3 3.65 bpw pack (114.67 GB disk, 73.63 GB shards + 40.92 GB shared K=5 Engram tables, ~70.5 GiB estimated DGX Spark weight load / 66.9 GiB resident trunk load). Routed experts sit at 3.5 bits (with down_proj at 4 bits on layers 1, 2, 21, 25, 36, and 41), attention input projections and sliding-window o_proj at 6 bits, sparse-layer o_proj, q_b_proj, kv_b_proj, indexer query_projection, layer-0 MLP, shared experts, latent projections, and lm_head at 8 bits, and the embedded 5-layer DFly2.1 drafter and 27-layer SigLIP2 vision tower at 6 bits. Direct BF16 fidelity reaches 96.40 % assistant top-1 (0.0163 KL). Live DGX Spark speed benchmarks are pending; see docs/hy4.1-flash.md.",
+   "max_window": 262144,
+   "table": {
+    "gib": 38.11,
+    "policy": "cold",
+    "cache_gib": 2.0
+   }
+  },
+  {
+   "id": "hy41-4.18",
+   "label": "EXL3 4.18 bpw (H8)",
+   "format": "exl3",
+   "bpw": 4.18,
+   "disk_gb": 124.78,
+   "weights_gib": 79.9,
+   "drafters_gib": 0.0,
+   "hf_repo": "0xBakeer/TandemLLM-Hy4.1-flash-EXL3-4.18",
+   "hf_revision": "2de9d454cbbf266beb8771e7954a282d04088c79",
+   "hf_private": false,
+   "made_by": {
+    "kind": "ours",
+    "name": "0xBakeer",
+    "github": "0xBakeer"
+   },
+   "recommended": false,
+   "badges": [
+    "closest to BF16"
+   ],
+   "quality": {
+    "kl_vs_bf16": 0.0097,
+    "top1_pct": 97.17,
+    "ppl": 8.034,
+    "date": "2026-12-31",
+    "source": "Direct same-engine FP32 BF16-vs-EXL3 evaluation against tencent/Hy4.1-flash (0db36964) across 110,320 held-out assistant tokens in five domains (quality/kld_bf16_vs_exl3_full.json): mean KL 0.00971 (median 0.00046), BF16 top-1 agreement 97.17 % (peaked 98.86 %), assistant PPL 3.119 vs BF16 3.112 (prose 0.00499 / 97.67 %, chat 0.02283 / 94.24 %, code 0.00228 / 99.02 %, thinking 0.00435 / 98.69 %, tool_call 0.00504 / 98.72 %; full chat2048 PPL 8.034). Templated WikiText-2 (20,400 tokens): mean KL 0.02474, BF16 top-1 93.97 % (peaked 97.66 %). Raw WikiText-2 KLD-100 (basalt-kld, 25,500 tokens, cross-engine): mean KL 0.15791, BF16 top-1 88.35 % (peaked 95.92 %). Audited 1,968/1,968 tensors (62,976 expert projections, 0 problems), 0/20,992 zero-hit experts, EOT top-1 p=1.0000, resident trunk load 76.4 GiB."
+   },
+   "assets_required": [],
+   "note": "Highest-fidelity standalone EXL3 4.18 bpw pack (124.78 GB disk, 83.75 GB shards + 40.92 GB shared K=5 Engram tables, ~79.9 GiB estimated DGX Spark weight load / 76.4 GiB resident trunk load). Routed experts sit at 4 bits (with down_proj at 5 bits on layers 1, 2, 21, 25, 36, and 41), attention input projections at 6 bits, all 42 o_proj, q_b_proj, kv_b_proj, indexer query_projection, layer-0 MLP, shared experts, latent projections, and lm_head at 8 bits, and the embedded 5-layer DFly2.1 drafter and 27-layer SigLIP2 vision tower at 6 bits. Direct BF16 fidelity reaches 97.17 % assistant top-1 (0.0097 KL). Live DGX Spark speed benchmarks are pending; see docs/hy4.1-flash.md.",
+   "max_window": 262144,
+   "table": {
+    "gib": 38.11,
+    "policy": "cold",
+    "cache_gib": 2.0
+   }
+  },
+  {
    "id": "hy41-3.56",
    "label": "EXL3 3.56 bpw",
    "format": "exl3",
@@ -99,16 +179,14 @@
     "name": "0xBakeer",
     "github": "0xBakeer"
    },
-   "recommended": true,
-   "badges": [
-    "recommended"
-   ],
+   "recommended": false,
+   "badges": [],
    "quality": {
-    "kl_vs_bf16": null,
-    "top1_pct": null,
+    "kl_vs_bf16": 0.0223,
+    "top1_pct": 95.68,
     "ppl": 8.249,
     "date": "2026-12-27",
-    "source": "Held-out 5-domain perplexity across 16 x 2,048 rows (32,752 scored positions per domain, quality/ppl5_hy41_356.json) for the EXL3 3.56 bpw pack converted from tencent/Hy4.1-flash at revision 0db36964 with balanced 4-domain calibration (-mae 0.25 -mar 600000; 0/20,992 zero-hit experts, 1,968/1,968 tensors audited): chat2048 full PPL 8.249 (assistant PPL 7.273 / top-1 59.79 %), conv2048 8.496 (assistant 3.377 / 69.80 %), code2048 13.185 (assistant 1.681 / 85.74 %), think2048 2.293 (assistant 1.670 / 86.07 %), and tools2048 242.089 (assistant 2.440 / 77.99 %). End-of-turn token top-1 p=1.0000; 48/48 bit-exact load-time self_check on NVIDIA DGX Spark GB10. Direct BF16-vs-pack KL was not measured."
+    "source": "Direct same-engine FP32 BF16-vs-EXL3 evaluation against tencent/Hy4.1-flash (0db36964) across 110,320 held-out assistant tokens in five domains (quality/kld_bf16_vs_exl3_full.json): mean KL 0.02225 (median 0.00103), BF16 top-1 agreement 95.68 % (peaked 98.23 %), assistant PPL 3.135 vs BF16 3.113 (chat2048 full PPL 8.249, conv2048 assistant 3.377, code2048 1.681, think2048 1.670, tools2048 2.440). Templated WikiText-2: mean KL 0.05827, BF16 top-1 91.11 %. Raw WikiText-2 KLD-100 (basalt-kld, cross-engine): mean KL 0.24708, BF16 top-1 85.36 %. End-of-turn token top-1 p=1.0000; 48/48 bit-exact load-time self_check on NVIDIA DGX Spark GB10."
    },
    "assets_required": [],
    "note": "Standalone EXL3 3.56 bpw pack (112.40 GB disk, 68.4 GiB GPU weights) bundling the 42-layer trunk, four 5-bit Engram tables (target=\"stored\", 40.92 GB), 27-layer SigLIP2 vision tower (0.48 GB), and embedded 5-layer DFly2.1 drafter (block size 8, 7 drafted tokens, fuse012 + rank-128 logit_correction) with no separate drafter download. Measured on NVIDIA DGX Spark GB10 (2026-12-27, 262,144 window, 8 lanes, paged KV pool, 79/81 GiB memory limits): 48/48 bit-exact self_check, 71.3 GiB allocated at load (72.4 GiB after 72 live stress requests, 0.0 GiB over-peak); plain B=1 24.8 tok/s, drafted code 51.5 tok/s (2.08x), 3.7k technical summary 36.0 tok/s median (39.7 tok/s warm), thinking-on summary 38.2 tok/s, <think>-stripped multi-turn T3 58.2 tok/s (9.5x TTFT); concurrent 256-token decode B=2/4/8 51.4 / 65.0 / 93.7 tok/s end-to-end (54.0 / 65.9 / 97.8 decode agg, 102.3 tok/s sustained B=8 steady); cold prefill 1,245 (2.8k), 1,342 (16k), 1,354 (35.7k), 1,330 (66k), and 1,307 tok/s (127.1k) with 100 % NIAH accuracy and 0.21-0.25 s warm follow-ups (105x-416x). See docs/hy4.1-flash.md.",
@@ -604,6 +682,8 @@
      "label": "Weight profile",
      "type": "enum",
      "options": [
+      "hy41-3.65",
+      "hy41-4.18",
       "hy41-3.56"
      ]
     }

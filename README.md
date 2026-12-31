@@ -46,15 +46,17 @@ TandemApp runs no model itself. The engine is a separate project,
 OpenAI-compatible server, over HTTP. The engine API it expects is
 [contracts/engine-api-v1](contracts/engine-api-v1/README.md).
 
-## Hy4.1-flash setup card and standalone EXL3 3.56 pack (v0.21.0 + TandemEngine v0.26.0)
+## Hy4.1-flash setup card and standalone EXL3 packs (`hy41-3.65`, `hy41-4.18`, `hy41-3.56`)
 
 ![Hy4.1-flash in TandemEngine v0.26.0 and TandemApp v0.21.0](docs/media/release-v0.26.0-hero.png)
 
-`v0.21.0` pairs with [TandemEngine v0.26.0](https://github.com/TandemLLM/TandemEngine/releases/tag/v0.26.0) to add Setup Guide cards and placement planning for Tencent's Hy4.1-flash (~220B total / ~11B active MoE with four SSD Engram tables, 27-layer SigLIP2 vision, two-mode reasoning, and an embedded 5-layer DFly2.1 block-8 drafter requiring no separate drafter download) via our standalone public EXL3 3.56 bpw pack [`0xBakeer/TandemLLM-Hy4.1-flash-EXL3-3.5`](https://huggingface.co/0xBakeer/TandemLLM-Hy4.1-flash-EXL3-3.5). It also ships measured group decode totals in the Parallel view (`SRV-1020`), one-click TandemApp and per-Spark TandemEngine updaters, and local Spark control and recovery flows. Measured on one NVIDIA DGX Spark GB10 (48 of 48 bit-exact `self_check`, 100 % NIAH up to 127k, 72 stress requests with 0 errors):
+TandemApp adds Setup Guide cards and placement planning for Tencent's Hy4.1-flash (~220B total / ~11B active MoE with four SSD Engram tables, 27-layer SigLIP2 vision, two-mode reasoning, and an embedded 5-layer DFly2.1 block-8 drafter requiring no separate drafter download) across three standalone public EXL3 packs (`hy41-3.65`, `hy41-4.18`, and `hy41-3.56`). `v0.21.0` paired with [TandemEngine v0.26.0](https://github.com/TandemLLM/TandemEngine/releases/tag/v0.26.0) also ships measured group decode totals in the Parallel view (`SRV-1020`), one-click TandemApp and per-Spark TandemEngine updaters, and local Spark control and recovery flows. Direct BF16 fidelity (5-domain held-out assistant KL / top-1 across 110,320 tokens) and NVIDIA DGX Spark GB10 runtime measurements (48 of 48 bit-exact `self_check`, 100 % NIAH up to 127k, 72 stress requests with 0 errors on `hy41-3.56`):
 
-| profile | Hugging Face pack | disk / GPU weights | held-out assistant PPL (code / think / prose) | decode B=1 code / B=4 / B=8 (tok/s) | prefill 16k / 66k / 127k |
+| profile | Hugging Face pack | disk / GPU weights | 5-domain KL / BF16 top-1 (peaked) | decode B=1 code / B=4 / B=8 (tok/s) | prefill 16k / 66k / 127k |
 |-|-|-|-|-|-|
-| `hy41-3.56` (recommended, 3.56 bpw standalone) | [`0xBakeer/TandemLLM-Hy4.1-flash-EXL3-3.5`](https://huggingface.co/0xBakeer/TandemLLM-Hy4.1-flash-EXL3-3.5) | 112.40 GB / 68.4 GiB | `1.681` / `1.670` / `3.377` (`8.249` full `chat2048`) | `51.5` (`24.8` plain) / `65.0` / `93.7` E2E (`102.3` steady) | `1,342` / `1,330` / `1,307` (`100 %` NIAH) |
+| `hy41-3.65` (recommended, 3.65 bpw H8) | [`0xBakeer/TandemLLM-Hy4.1-flash-EXL3-3.65`](https://huggingface.co/0xBakeer/TandemLLM-Hy4.1-flash-EXL3-3.65) | 114.67 GB / ~70.5 GiB | `0.0163` / `96.40 %` (`98.62 %`) | pending live DGX Spark run | pending |
+| `hy41-4.18` (closest to BF16, 4.18 bpw H8) | [`0xBakeer/TandemLLM-Hy4.1-flash-EXL3-4.18`](https://huggingface.co/0xBakeer/TandemLLM-Hy4.1-flash-EXL3-4.18) | 124.78 GB / ~79.9 GiB | `0.0097` / `97.17 %` (`98.86 %`) | pending live DGX Spark run | pending |
+| `hy41-3.56` (compact, 3.56 bpw H5) | [`0xBakeer/TandemLLM-Hy4.1-flash-EXL3-3.5`](https://huggingface.co/0xBakeer/TandemLLM-Hy4.1-flash-EXL3-3.5) | 112.40 GB / 68.4 GiB | `0.0223` / `95.68 %` (`98.23 %`) | `51.5` (`24.8` plain) / `65.0` / `93.7` E2E (`102.3` steady) | `1,342` / `1,330` / `1,307` (`100 %` NIAH) |
 
 ![Hy4.1-flash served decode and DFly2.1 scaling on DGX Spark GB10](docs/media/hy41-v0260-speed-benchmarks.png)
 
