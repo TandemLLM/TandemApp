@@ -516,7 +516,7 @@
    "default": 8
   },
   "kv_hard_floor_gb": 4,
-  "kv_bytes_per_token": 4224,
+  "kv_bytes_per_token": 5280,
   "typical_fill_tokens": 8192,
   "side_slot_const_gib": 0.65,
   "knobs": {
@@ -529,6 +529,72 @@
   "fixed": {}
  },
  "methods": [
+  {
+   "id": "kv_format",
+   "label": "KV cache format",
+   "what": "How the eight sparse layers keep their keys and values. FP8 is the model's own cache. Packed 2-bit is 2.5x smaller, with prefill 16-22 % slower and decode about the same. Packed 1.5-bit is 2.8x smaller, with prefill about 16 % slower. The 3-bit indexer keys take another 0.7 KB a token off and cost 20-35 % of speed. Measured on the H2 + MXFP4 profile on one DGX Spark at 256k and 512k tokens; other models and quantisations will differ.",
+   "type": "enum",
+   "options": [
+    {
+     "value": "fp8",
+     "label": "FP8 (default)",
+     "kv_bytes_per_token": 5280,
+     "env": {
+      "TANDEM_ENGINE_NEMOCHONK_SMQA_KV": "fp8",
+      "TANDEM_ENGINE_NEMOCHONK_DSA_KV": "fp8"
+     }
+    },
+    {
+     "value": "bf16",
+     "label": "BF16 (2 % smaller than FP8 here, no scales; speed not measured)",
+     "kv_bytes_per_token": 5152,
+     "env": {
+      "TANDEM_ENGINE_NEMOCHONK_SMQA_KV": "bf16",
+      "TANDEM_ENGINE_NEMOCHONK_DSA_KV": "fp8"
+     }
+    },
+    {
+     "value": "phase2",
+     "label": "Packed 2-bit (2.5x smaller; prefill +16-22 %, decode about the same)",
+     "kv_bytes_per_token": 2112,
+     "env": {
+      "TANDEM_ENGINE_NEMOCHONK_SMQA_KV": "phase2",
+      "TANDEM_ENGINE_NEMOCHONK_DSA_KV": "fp8"
+     }
+    },
+    {
+     "value": "phase15",
+     "label": "Packed 1.5-bit (2.8x smaller; prefill +16 %, decode -12 to -45 % before the fused kernel)",
+     "kv_bytes_per_token": 1856,
+     "env": {
+      "TANDEM_ENGINE_NEMOCHONK_SMQA_KV": "phase15",
+      "TANDEM_ENGINE_NEMOCHONK_DSA_KV": "fp8"
+     }
+    },
+    {
+     "value": "phase2-idx",
+     "label": "Packed 2-bit + 3-bit indexer keys (3.6x smaller; prefill +49-59 %, decode -21 %)",
+     "kv_bytes_per_token": 1456,
+     "env": {
+      "TANDEM_ENGINE_NEMOCHONK_SMQA_KV": "phase2",
+      "TANDEM_ENGINE_NEMOCHONK_DSA_KV": "phase3"
+     }
+    },
+    {
+     "value": "phase15-idx",
+     "label": "Packed 1.5-bit + 3-bit indexer keys (4.4x smaller; prefill +45-46 %, decode -2 to -16 %)",
+     "kv_bytes_per_token": 1200,
+     "env": {
+      "TANDEM_ENGINE_NEMOCHONK_SMQA_KV": "phase15",
+      "TANDEM_ENGINE_NEMOCHONK_DSA_KV": "phase3"
+     }
+    }
+   ],
+   "default": "fp8",
+   "recommended": "fp8",
+   "knob": null,
+   "docs": "docs/nemochonk-nano-95b-a7b.md"
+  },
   {
    "id": "default_max_tokens",
    "label": "Default answer length",
@@ -784,6 +850,19 @@
    "id": "methods",
    "label": "Methods and advanced",
    "fields": [
+    {
+     "field": "kv_format",
+     "label": "KV cache format",
+     "type": "enum",
+     "options": [
+      "fp8",
+      "bf16",
+      "phase2",
+      "phase15",
+      "phase2-idx",
+      "phase15-idx"
+     ]
+    },
     {
      "field": "default_max_tokens",
      "label": "Default answer length",
