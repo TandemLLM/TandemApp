@@ -46,9 +46,11 @@ TandemApp runs no model itself. The engine is a separate project,
 OpenAI-compatible server, over HTTP. The engine API it expects is
 [contracts/engine-api-v1](contracts/engine-api-v1/README.md).
 
-## MiniCPM-o 5.5 Full Omni setup cards and standalone EXL3 packs (`minicpm-o-5.5-exl3-3.60`, `minicpm-o-5.5-exl3-2.65`)
+## MiniCPM-o 5.5 Full Omni, full-duplex live calls, and 3D companions (v0.22.0 + TandemEngine v0.27.0)
 
-TandemApp adds Setup Guide cards and placement planning for OpenBMB's MiniCPM-o 5.5 (~36B total / ~3B active hybrid GDN+GQA MoE with 27-layer SigLIP vision, 24-layer Whisper audio input, 20-layer Llama causal TTS, bundled 24 kHz Flow/HiFT causal vocoder, TVOC v1 voice presets, and RFC 6455 `/v1/realtime` full-duplex audio/video conversation) across two standalone public EXL3 packs (`minicpm-o-5.5-exl3-3.60` and `minicpm-o-5.5-exl3-2.65`). Direct BF16 fidelity (6-domain held-out assistant KL / top-1 across 74,285 tokens) and NVIDIA DGX Spark GB10 runtime measurements (4 concurrent paged-KV 65k slots, 18 of 18 stress checks passing):
+![MiniCPM-o 5.5 Full Omni in TandemEngine v0.27.0 and TandemApp v0.22.0](docs/media/release-v0.27.0-hero.png)
+
+`v0.22.0` pairs with [TandemEngine v0.27.0](https://github.com/TandemLLM/TandemEngine/releases/tag/v0.27.0) to ship full-duplex live voice and video calls (`/v1/realtime` bridge, browser software NLMS acoustic echo cancellation, `24 kHz` streaming PCM speech with WAV fallback, four rigged 3D GLB animated companions with AnalyserNode lip-sync, Omni & Voice settings at `#/omni` with custom voice upload/delete, Talk While It Works async background delegation and spoken conversation memory), generalized multi-GPU fleet management with on-demand standby / Wake-on-LAN, separated `TandemNode` vs `TandemEngine` fleet versions and DGX serial pairing (`#14`), NemoChonk KV cache format estimation (`#15`), Hy4.1-flash V2 H8 cards (`hy41-3.65`, `hy41-4.18`), and Setup Guide cards for OpenBMB's MiniCPM-o 5.5 Full Omni (`minicpm-o-5.5-exl3-3.60` and `minicpm-o-5.5-exl3-2.65`). Direct BF16 fidelity (6-domain held-out assistant KL / top-1 across 74,285 tokens) and NVIDIA DGX Spark GB10 runtime measurements (4 concurrent paged-KV 65k slots, 18 of 18 stress checks passing):
 
 | profile | Hugging Face pack | disk / GPU alloc | 6-domain KL / BF16 top-1 (peaked) | decode C1 code / C2 / C4 (tok/s) | prefill 2.7k / 11k / 45k | TTS WAV RTF / stream TTFA |
 |-|-|-|-|-|-|-|
@@ -115,12 +117,12 @@ measured on one NVIDIA DGX Spark (131,072 window, 8 lanes, vision on, thinking o
 
 From a release: the archive carries the built page, so the host needs Python alone.
 
-    curl -fsSLO https://github.com/TandemLLM/TandemApp/releases/download/v0.21.0/tandemapp-0.21.0.tar.gz
-    tar -xzf tandemapp-0.21.0.tar.gz && bash tandemapp-0.21.0/packaging/install.sh
+    curl -fsSLO https://github.com/TandemLLM/TandemApp/releases/download/v0.22.0/tandemapp-0.22.0.tar.gz
+    tar -xzf tandemapp-0.22.0.tar.gz && bash tandemapp-0.22.0/packaging/install.sh
 
 A release also has the wheel the engine loads as its extension for the chat mode
-(`tandemapp-0.21.0-py3-none-any.whl`, for the engine's `install.sh --with-chat --app-wheel FILE`), the
-page alone (`tandemapp-dashboard-0.21.0.tar.gz`) and the Helm chart (`tandemapp-0.21.0.tgz`).
+(`tandemapp-0.22.0-py3-none-any.whl`, for the engine's `install.sh --with-chat --app-wheel FILE`), the
+page alone (`tandemapp-dashboard-0.22.0.tar.gz`) and the Helm chart (`tandemapp-0.22.0.tgz`).
 
 From a checkout:
 

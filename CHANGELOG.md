@@ -2,6 +2,24 @@
 
 Releases of TandemApp: the dashboard, the controller (`tandem-app`), Chat (chatd), the conductor and TandemNode. Up to TandemLLM 0.15.4 TandemApp shipped inside the engine's releases; 0.16.0 is its first release of its own, and its first section below is TandemApp's part of the engine's Unreleased section, taken over when the docs were split (ENG-413). Older releases are in the engine's [CHANGELOG.md](https://github.com/TandemLLM/TandemEngine/blob/main/CHANGELOG.md).
 
+## 0.22.0, 2027-01-01
+
+### Full-duplex live voice & video calls, 3D companions, and async delegation
+
+- Live voice and video calls with full-duplex `/v1/realtime` bridge (`chatd/calls.py`, `chatd/call_duplex.py`, `chatd/call_speech.py`, `proxy/realtime.py`, `proxy/relay.py`, `dashboard/src/chat/`): adds RFC 6455 `/v1/realtime` WebSocket relaying and session management with browser software NLMS acoustic echo cancellation (AEC), incremental `24 kHz` PCM16 speech streaming with transparent buffered WAV fallback and immediate barge-in abort, adaptive VAD, Speaker-safe and Headphones interruption modes, live thinking chip and transcript persistence in full-duplex turns, decoupled epoch tracking, authoritative call readiness with cold-start grace, per-stage turn telemetry and audible TTFA, responsive mobile portrait call layout with camera facing toggle, `448px` turn-based video frame capping, Safari Continuity Camera / iOS audio unlock recovery, and CJK-aware TTS clause chunking.
+- 3D animated live-call companions and Omni/Voice settings (`chatd/http.py`, `tools/build_companions.py`, `tools/validate_companions.py`, `dashboard/src/views/omni.ts`): ships four rigged GLB companions (`shiba`, `fox`, `kitten`, `owl`) sharing a 25-bone / 28-morph contract with playback-clock `AnalyserNode` viseme lip-sync, 11-mood micro-expressions, spring physics, and a lazy-loaded Three.js renderer; adds Omni and Voice settings at `#/omni` and `#/chat/settings/voice` with voice audition, `/v1/audio/voices` custom WAV voice CRUD relay, audio device selectors, persistent call defaults, and privacy-first opt-in `get_client_location` with cached reverse geocoding and redacted storage.
+- Talk While It Works async background delegation and spoken memory (`chatd/call_tasks.py`, `chatd/call_memory.py`): adds background worker delegation (`delegate_task`, `get_task_status`, `cancel_task`, mid-task steering, explicit queuing, direct `web_search` on the live line, immediate finished-task and permission alerts delivered over `duplex.text_inject` when full-duplex is active, and optional `keep_tasks` on hangup) alongside async voice transcription and source-linked SQLite `retrieve_memory` while keeping the call system prompt invariant.
+
+### Generalized multi-GPU fleet, Wake-on-LAN, and TandemNode version separation
+
+- Generalized multi-GPU fleet and on-demand standby (`1a9bca34`): supports heterogeneous multi-GPU backends and nodes, on-demand standby and Wake-on-LAN wake flows, and speech/realtime capability routing across backends.
+- TandemNode vs TandemEngine version separation and DGX serial check (`#14`, by `@styles01`, hardened in `e687ae4f`, `1b309ca1`): separates `agent_version()` and `engine_version()` across Add Spark, Fleet Update, Fleet Watch, Controller Move, placement, and App Settings so nodes and update targets stay aligned; adds DGX serial own-machine verification alongside `/etc/machine-id` for Spark fleet images sharing one machine ID.
+
+### Setup Guide model cards, NemoChonk KV format estimator, and UI fixes
+
+- Setup Guide model cards and KV cache format estimator (`dashboard/mock/setup/minicpm-o-5.5.json`, `dashboard/mock/setup/hy4.1-flash.json`, `dashboard/mock/setup/nemochonk-nano-95b-a7b.json`, `dashboard/src/setup/`, `#15` by `@AgentSparko`, `5e8262fb`, `d288ddba`, `b7295221`): registers MiniCPM-o 5.5 Full Omni (`minicpm-o-5.5-exl3-3.60` and `minicpm-o-5.5-exl3-2.65`), Hy4.1-flash V2 H8 (`hy41-3.65` and `hy41-4.18`), and the NemoChonk KV cache format selector (`bf16`, `phase2`, `phase15`, `phase2-index3`) with mirrored KV byte sizing and profile checks in the dashboard estimator.
+- Dashboard and test fixes (`ddb0d5d4`, `56ca2cc2`, `1bcf228d`, `#13` by `@AgentSparko`): fixes dashboard time-range filters, long model list rendering, nav chrome, narrow-viewport Chat history drawer CSS specificity, neutral test fixture hostnames/addresses, and gzip bundle budget for Omni/AEC/duplex; pins `contracts/engine-api-v1/PIN` to TandemEngine `0.27.0` (`8f41f7a0`).
+
 ## 0.21.0, 2026-12-27
 
 ### Hy4.1-flash Setup Guide cards, self-updaters, and parallel decode telemetry

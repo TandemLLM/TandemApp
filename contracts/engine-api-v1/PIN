@@ -2,7 +2,7 @@
 # Copy: git -C ENGINE archive COMMIT contracts/engine-api-v1 contracts/engine-ext-v1 contracts/engine-ctl-v1 contracts/engine-pair-v1 | tar -x,
 # then these lines: the commit, each folder's version and git tree id (this file left out of the first).
 # tests/test_contract_pin.py hashes the four folders from disk against them.
-engine_commit ccc3de146de868f7c754e3adc6a796895096acb1
+engine_commit 8f41f7a09810658fdef4132ece2c20c0967c5a95
 engine_api 1.10
 engine-api-v1 450a9be646c0e573d7c90184465319f919a504af
 ext_api 3.4
