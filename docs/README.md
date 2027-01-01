@@ -41,6 +41,8 @@ TandemApp is one address and one dashboard in front of any number of engines and
 | [plugins.md](plugins.md) | plugins: write one (a folder with plugin.json and an MCP server), the manifest, capabilities, install, trust, the protocol, contributions, sandboxed plugins, debugging |
 | [plugins-sdk.md](plugins-sdk.md) | the plugin SDK: a plugin in Python as decorated tools, hooks, decision providers and backends, `tandemapp-plugin new`, the two examples built on it |
 | [decision-providers.md](decision-providers.md) | decision providers: your own model in place of the conductor's decider, per question; the systemone wire, shadow and A/B, health and fallbacks, the agreement report |
+| [lab/PROTOCOL.md](lab/PROTOCOL.md) | the TandemLLM Lab protocol: what a plugin is (kinds, manifest, reload classes), install, enable, disable, update, revert, and the proof a plugin needs |
+| [lab/INTERFACE.md](lab/INTERFACE.md) | the Lab's app/engine interface: the management routes, the relay, the panel frames, the engine's Lab host and the state on disk |
 
 ## Reference
 

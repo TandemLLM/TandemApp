@@ -70,7 +70,8 @@ The proxy, the collector and the plugins read `TANDEM_*` variables. TandemApp's 
 | `TANDEM_DASHBOARD_URL` |   | read in `packaging/tandemapp_build.py, tandemapp/bundle.py` |
 | `TANDEM_DECISION_REPLAY` |   | read in `proxy/app.py` |
 | `TANDEM_DEPLOY` |   | read in `proxy/authlocal.py` |
-| `TANDEM_DIR` |   | read in `proxy/nodeagent.py` |
+| `TANDEM_DGX_RELEASE` |   | read in `proxy/fleettrust.py` |
+| `TANDEM_DIR` |   | read in `proxy/fleetcontrol.py, proxy/nodeagent.py` |
 | `TANDEM_DMI_DIR` |   | read in `proxy/fleettrust.py` |
 | `TANDEM_ENGINE_INSTALL_SH` |   | read in `packaging/app.env.example, proxy/fleetupdate.py` |
 | `TANDEM_ENGINE_REF` |   | read in `packaging/app.env.example, proxy/fleethealth.py` |
@@ -81,6 +82,17 @@ The proxy, the collector and the plugins read `TANDEM_*` variables. TandemApp's 
 | `TANDEM_IDLE_TIMEOUT_S` |   | read in `proxy/__main__.py, proxy/app.py` |
 | `TANDEM_INGRESS_API` |   | read in `proxy/exposure.py` |
 | `TANDEM_INSTALL_PYTHON` |   | read in `packaging/install.sh` |
+| `TANDEM_LAB_DIR` |   | read in `proxy/lab.py` |
+| `TANDEM_LAB_ENGINE` |   | read in `proxy/lab.py` |
+| `TANDEM_LAB_GIT_EMAIL` |   | read in `proxy/lab.py` |
+| `TANDEM_LAB_GIT_NAME` |   | read in `proxy/lab.py` |
+| `TANDEM_LAB_HEALTH_INTERVAL` |   | read in `proxy/lab.py` |
+| `TANDEM_LAB_HEALTH_TIMEOUT` |   | read in `proxy/lab.py` |
+| `TANDEM_LAB_HOST_SRC` |   | read in `proxy/lab.py` |
+| `TANDEM_LAB_PLUGIN_DIR` |   | read in `proxy/lab.py` |
+| `TANDEM_LAB_REGISTRY_URL` |   | read in `proxy/lab.py` |
+| `TANDEM_LAB_SYSTEMD_DIR` |   | read in `proxy/lab.py` |
+| `TANDEM_LAB_UPDATE_CHECK` |   | read in `proxy/lab.py` |
 | `TANDEM_LINK_KEY` |   | read in `proxy/nodeengines.py` |
 | `TANDEM_LINK_LISTEN` |   | read in `proxy/nodeengines.py` |
 | `TANDEM_LINK_PEER` |   | read in `proxy/nodeengines.py` |
@@ -100,7 +112,7 @@ The proxy, the collector and the plugins read `TANDEM_*` variables. TandemApp's 
 | `TANDEM_NODE_WHEEL` |   | read in `proxy/app.py, proxy/fleetupdate.py` |
 | `TANDEM_NOTIFY_URL` |   | read in `tandemapp/conductor/monitor/notify.py, tandemapp/conductor/monitor/sessiontasks.py` |
 | `TANDEM_OCR_URL` |   | read in `proxy/ocr.py` |
-| `TANDEM_PF_PREFIX` |   | read in `proxy/nodeinstall.py, proxy/preflight.py` |
+| `TANDEM_PF_PREFIX` |   | read in `proxy/addspark.py, proxy/nodeinstall.py` |
 | `TANDEM_PF_SELF` |   | read in `proxy/nodeagent.py, proxy/preflight.py` |
 | `TANDEM_PLUGIN` |   | read in `proxy/pluginhost.py` |
 | `TANDEM_PLUGIN_CAPABILITIES` |   | read in `proxy/pluginhost.py` |
@@ -150,7 +162,7 @@ The proxy, the collector and the plugins read `TANDEM_*` variables. TandemApp's 
 | `QSE_DASHBOARD_LOGIN` | `proxy/authlegacy.py` |
 | `QSE_DISK_CACHE` | `proxy/nodeengines.py` |
 | `QSE_ENGINE_DIR` | `proxy/fleetcontrol.py` |
-| `QSE_EXT` | `proxy/settingsengine.py, tandemapp/engine_ext.py` |
+| `QSE_EXT` | `proxy/lab.py, proxy/settingsengine.py, tandemapp/engine_ext.py` |
 | `QSE_K8S_EGRESS_PORT` | `proxy/pluginrt.py` |
 | `QSE_LIVE_DECODE_WARMUP_TOKENS` | `tandemapp/live.py` |
 | `QSE_LIVE_HZ` | `tandemapp/live.py` |

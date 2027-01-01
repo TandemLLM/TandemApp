@@ -255,7 +255,7 @@ describe('every screen has a mock and a page', () => {
     const base = menuOf(null);
     expect(base).not.toContain('account');
     expect(base).not.toContain('access');
-    for (const [name, want] of [['vic', ['account']], ['ola', ['account']], ['sam', ['account', 'access']], ['kim', ['account', 'access']]] as const) {
+    for (const [name, want] of [['vic', ['account']], ['ola', ['account']], ['sam', ['lab', 'account', 'access']], ['kim', ['lab', 'account', 'access']]] as const) {
       const got = menuOf(await rightsOf(rig(name)));
       expect(got.filter((x) => !base.includes(x)), name).toEqual(want);
       expect(got.slice(0, base.length), name).toEqual(base);

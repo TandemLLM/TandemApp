@@ -11,17 +11,18 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | permission | held by | what it covers |
 |-|-|-|
 | `open` | anyone | anyone who reaches the port: the page shell, `/health`'s status, the sign-in and the first-run setup (which checks its own setup code) |
+| `read` | viewer and up | every read of the page. For the fleet, the settings, the configuration and the conductor a write needs its kind's own permission too: settings:write, fleet:write or trust |
 | `self` | viewer and up | a signed-in person's own sessions, password, API tokens and usage |
 | `users` | admin and up | every account but the owners, every session, the audit |
 | `session-address` | the session address | a `/s/<token>/` address: its token is the credential, for the library and Laya only |
 | `collect:write` | a service identity | a service identity only: a backend's collector or plugin (svc:collect:&lt;id&gt;) |
 | `plugin-backend` | a service identity | a service identity only: the plugin relay, in process |
-| `read` | viewer and up | every read of the page. For the fleet, the settings, the configuration and the conductor a write needs its kind's own permission too: settings:write, fleet:write or trust |
 | `chat-engine` | a service identity | a service identity only: chatd (svc:chatd) |
-| `chat` | operator and up | the Chat tab |
-| `metrics:read` | viewer and up | the Prometheus page |
 | `inference` | viewer and up | the data plane: the OpenAI and Messages API routes, the models, the library and Laya; an API token needs the protocol's scope (inference:openai, inference:anthropic) |
 | `settings:write` | operator and up | changes to the settings, the configuration and the conductor's documents |
+| `chat` | operator and up | the Chat tab |
+| `metrics:read` | viewer and up | the Prometheus page |
+| `trust` | admin and up | trusting a plugin, a publisher key or a node |
 
 ### Who may call a route the extension serves inside an engine: the engine's own rule
 
@@ -47,7 +48,12 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `GET` `/v1/models/{id}` | inference | One model's card. *Answer:* the card, or 404 `model_not_found`. |
 | `GET` `/` | open | Redirects to the dashboard. *Answer:* 302 to `/dashboard/`. |
 | `GET` `/dashboard/` | open | The dashboard's static files. *Answer:* the page. |
+| `GET` `/dashboard/lab/{id}/*` | read | A Lab plugin's panel: the sandboxed frame, the full-page wrapper, the app's bridge script and the plugin's panel files (proxy/lab.py); the plugin must be enabled. *Answer:* the frame, the wrapper or the file. |
 | `GET` `/v1/dashboard/{view}` | read | summary, usage, requests, system, live, logs, metrics, parallel and session, as on the engine; the engine-only panels answer 404. *Answer:* as on the engine. |
+| `GET` `/v1/dashboard/lab/*` | read | The TandemLLM Lab's plugins, one plugin's detail, the registry index, the engine's Lab status and the last update check (proxy/lab.py). *Answer:* JSON. |
+| `POST\|DELETE` `/v1/dashboard/lab/*` | trust | The Lab's writes: install, config, enable, disable, update, tests, the update check and uninstall. *Body:* JSON body. *Answer:* JSON. |
+| `GET` `/v1/engine/lab/*` | read | Relayed to the engine's `/v1/lab/*`: the Lab host's status, skills and plugins, and a plugin's own routes. *Answer:* the engine's JSON. |
+| `POST\|PUT\|PATCH\|DELETE` `/v1/engine/lab/*` | trust | The relay's writes, every method a plugin's route uses; a DELETE carries no body. *Body:* JSON body on POST, PUT and PATCH. *Answer:* the engine's JSON. |
 | `POST` `/v1/dashboard/session` | open | As on the engine. *Body:* `{token}`. *Answer:* the session. |
 | `*` `/v1/config/*` | read | The Backends and Setup screens ([the configuration routes](#the-configuration-routes-v1config)). |
 | `GET` `/v1/fleet/*` | read | TandemApp's fleet ([the fleet](../proxy.md#the-fleet-v1fleet)): nodes, links, topology, deployments, per-node metrics, memory, logs, events, alerts, rules and a page's window layout, as app/contracts/fleet-v1 says. *Answer:* the contract's JSON. |
@@ -241,6 +247,7 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `X-Forwarded-Host` | in, engine | the host the notes' `{tandem_url}` names, unless `TANDEM_ENGINE_TANDEM_URL` sets it |
 | `X-Accel-Buffering` | out, both | no, on every stream, so nginx sends each event at once |
 | `X-Content-Type-Options` | out, both | nosniff on the dashboard's static files |
+| `X-Frame-Options` | out, both | SAMEORIGIN on a Lab plugin's panel frame and its full-page wrapper, so no other site frames them |
 | `x-ratelimit-*` | out, proxy | a cloud backend's rate-limit headers, passed on to the client |
 | `OpenAI-Beta` | both, proxy | a client's OpenAI-Beta header, passed on to an openai backend |
 | `Authorization` | in, both | Bearer: an API token (tdm-...), a service identity's token (a collector, chatd) or a management token for scripts, by route (docs/auth.md); the engine's OpenAI routes ignore it and file the request under a hash of it |
@@ -308,15 +315,20 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `bad_bundle` | 502 | Release dashboard bundle failed verification:  | `proxy/appupdate.py` |
 | `bad_commit` | 502 | Invalid commit SHA: {...} | `proxy/appupdate.py` |
 | `bad_config` | 400 | TANDEM\_APP\_UPDATE\_API must be an https:// URL (or loopback for tests) | `proxy/appupdate.py`, `proxy/engineupdate.py` |
+| `bad_gateway` | in the body | non-JSON answer ({...}) | `proxy/lab.py` |
 | `bad_password` | 400 |   | `proxy/accounts.py` |
+| `bad_plugin` | 400 | lab.toml has no [plugin] table | `proxy/lab.py` |
 | `bad_tag` | 502 | Invalid release tag: {...} | `proxy/appupdate.py` |
 | `bad_value` | 422 | {...} has no unset: set a value | `proxy/hooksettings.py`, `proxy/pluginsettings.py` and 4 more |
 | `bad_wheel` | 422 | not a wheel (a zip archive) | `proxy/pluginapi.py` |
+| `base_moved` | 409 | the engine checkout is detached at a commit other than the Lab stack's base; re-validation is not implemented | `proxy/lab.py` |
 | `build_failed` | 500 | Dashboard build failed:  | `proxy/appupdate.py` |
 | `chat_config` | 409 | chatd's env file: {...} | `proxy/app.py` |
 | `chat_off` | 409, 503 | Chat is off on this TandemApp: switch it on in Settings, App, What runs here | `proxy/appchat.py`, `tandemapp/chat_forward.py` |
 | `chat_unavailable` | 502 | chatd has not started on this box yet (no forward key) | `tandemapp/chat_forward.py` |
 | `checksum_mismatch` | 502 | SHA-256 verification failed for {...} (expected {...}, got {...}) | `proxy/appupdate.py` |
+| `clone_failed` | 400 | git clone failed: {...} | `proxy/lab.py` |
+| `clone_timeout` | 504 | the repository clone timed out | `proxy/lab.py` |
 | `confirm_invalid` | 409 | that confirm is spent, too old or another file's: read the plan again | `proxy/appsettings.py`, `proxy/ctlmove.py` and 3 more |
 | `confirm_needed` | 409 | the full payload (prompts and answers as they are) would go to {...}, outside the LAN: send the same request again with this confirm to grant it | `proxy/hookstore.py`, `proxy/pluginstore.py` and 1 more |
 | `confirm_required` | 428 | an import needs its plan's confirm: POST /v1/fleet/app/import first and send its `confirm` | `proxy/appsettings.py`, `proxy/ctlmove.py` and 5 more |
@@ -327,20 +339,25 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `downgrade` | 409 | {...} is older than the installed {...}: install with allow\_downgrade true to go back | `proxy/pluginstore.py` |
 | `download_failed` | 502 | Download failed: {...} | `proxy/appupdate.py` |
 | `drain_timeout` | 504 | {...} requests still in flight after {...} s | `proxy/deployments.py`, `proxy/fleetupdate.py` |
+| `enabled` | 409 | disable {...} before updating it | `proxy/lab.py` |
 | `ended` | 409 | restart {...} is {...} already | `proxy/settingsengine.py` |
 | `engine_busy` | 409 |   | `proxy/settingsengine.py` |
+| `engine_dirty` | 409 | the engine checkout has uncommitted changes: {...} | `proxy/lab.py` |
 | `engine_down` | 503 | the engine on :{...} does not answer | `proxy/nodeagent.py` |
+| `engine_error` | 502 | the engine's /v1/lab/status answered HTTP {...} | `proxy/lab.py` |
 | `engine_failed` | 502 |   | `proxy/settingsengine.py` |
 | `engine_refused` | 409 |   | `proxy/settingsengine.py` |
 | `engine_timeout` | 504 |   | `proxy/settingsengine.py` |
 | `engine_too_old` | 502 |   | `proxy/settingsengine.py` |
-| `engine_unreachable` | 502 | PATCH /v1/engine/settings: {...} | `proxy/app.py`, `proxy/settingsengine.py` |
+| `engine_unhealthy` | 503 | the engine came back only without {...}; the enable was rolled back and the engine is back without it. Last log lines follow. | `proxy/lab.py` |
+| `engine_unreachable` | 502 | PATCH /v1/engine/settings: {...} | `proxy/app.py`, `proxy/lab.py` and 1 more |
 | `exists` | 409 | a hook {...} exists | `proxy/hookstore.py`, `proxy/nodeweights.py` and 2 more |
 | `extension_missing` | 409 | the engine host has no extension {...} that loads, and TandemApp installs only its own ({...}\*): install {...} there first (tandem remote ext install), or choose {...} | `proxy/settingsengine.py` |
 | `external_account` | 409 | this account signs in elsewhere: it has no password here | `proxy/authapi.py` |
 | `failed` | 500 | the start command exited {...}; its output: {...}{...} | `proxy/nodeengines.py` |
 | `fingerprint_confirm_required` | 428 | {...} feed an engine's disk-cache fingerprint: every saved prefix misses after its restart; send the plan's confirm\_fingerprint as well | `proxy/appsettings.py`, `proxy/plugintrust.py` and 1 more |
 | `fingerprint_mismatch` | 422 | confirm\_fingerprint is not this key's fingerprint: do not trust a key whose fingerprint differs from its publisher's | `proxy/plugintrust.py` |
+| `git` | 409, 500 | git {...} failed: {...} | `proxy/lab.py` |
 | `git_error` | 500 | Could not read current git HEAD. | `proxy/appupdate.py` |
 | `git_fetch_failed` | 502 | git fetch tag {...} failed: {...} | `proxy/appupdate.py` |
 | `gone` | 409 | node {...} left the fleet during the update | `proxy/config_api.py`, `proxy/fleetupdate.py` |
@@ -356,13 +373,22 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `invalid_document` | 422 | {...}: {...} | `proxy/settingscopes.py` |
 | `key_exists` | 409 | the key sha256:{...} is trusted already (id {...}): remove it first to change its limits | `proxy/plugintrust.py` |
 | `kind_unavailable` | 422 | kind {...} is not available in this version: it arrives with {...}. Use http, builtin or plugin. | `proxy/hookstore.py` |
+| `knobs_missing` | 503 | the engine came back after enabling {...} but its environment lacks {...}; the enable was rolled back and the engine is back without it. Last log lines follow. | `proxy/lab.py` |
+| `lab_error` | 500 | {...}: {...} | `proxy/lab.py` |
+| `lab_host_missing` | 500 | lab\_host.py is not in the engine checkout and no source was found (set TANDEM\_LAB\_HOST\_SRC or put lab\_host.py in the Lab directory) | `proxy/lab.py` |
+| `lab_state` | 500 | state.json is not a Lab state | `proxy/lab.py` |
 | `lan_denied` | 409 | macOS keeps this app off the local network: turn it on in {...}, then find again | `proxy/discovery.py` |
 | `last_owner` | 409 | this is the last enabled owner: make another owner first | `proxy/accounts.py`, `proxy/authapi.py` |
 | `length_required` | 411 | send a Content-Length | `tandemapp/chat_forward.py` |
 | `limit_over_role` | 400 | {...}: at most {...} for a token of a {...} | `proxy/tokens.py` |
 | `link_timeout` | 504 | the stages are up but not linked after {...} s: {...} | `proxy/splitrun.py` |
 | `locked` | 422 | {...} cannot be changed here: {...} | `proxy/settings.py`, `proxy/settingscopes.py` and 1 more |
+| `merge_conflict` | 409 | the patch does not apply: {...} | `proxy/lab.py` |
+| `needs_confirmation` | 409 | disabling {...} means restarting the engine; this interrupts the engine's in-flight work {...}. Pass confirm\_restart=true to proceed. | `proxy/lab.py` |
+| `needs_dependants` | 409 | {...} is required by enabled plugin(s) {...}; disable them first or pass cascade=true to disable all of them | `proxy/lab.py` |
+| `needs_plugins` | 409 | {...} needs {...} enabled first | `proxy/lab.py` |
 | `no_agent` | 409 | {...} is read without its agent | `proxy/fleetupdate.py`, `proxy/fleetweights.py` |
+| `no_backend` | 503 | no enabled TandemEngine backend is configured | `proxy/lab.py` |
 | `no_engine` | 409, 503 | no TandemLLM engine on this node serves the Setup Guide | `proxy/deployments.py`, `proxy/nodeagent.py` |
 | `no_http` | 409 | a hot change goes through the engine's HTTP route, which this controller cannot reach | `proxy/settingsengine.py` |
 | `no_launcher` | 409 | TandemApp's chatd launcher {...} is not here (a package without ops/chatd.sh) | `proxy/nodechat.py` |
@@ -371,12 +397,14 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `no_restart` | 404 | no restart {...} | `proxy/settingsengine.py` |
 | `no_scope` | 404 | {...}: no scope {...} (one of {...}) | `proxy/settings.py` |
 | `no_secret` | 409 | only an http hook has a secret | `proxy/hookstore.py` |
+| `no_source` | 409 | {...} has no recorded source to update from | `proxy/lab.py` |
 | `no_space` | 507 | needs {...} GiB and 1 GiB to spare, {...} GiB free | `proxy/nodeweights.py` |
 | `no_target` | 404 | no plugin is installed: install one on /v1/fleet/plugins, then its settings are here | `proxy/pluginsettings.py`, `proxy/settings.py` |
 | `no_version` | 404 | no version {...} of the {...} scope | `proxy/settings.py`, `proxy/settingscopes.py` and 1 more |
 | `not_a_node` | 409 | {...} is a backend without TandemNode: a Split's stages run on nodes | `proxy/deployments.py` |
 | `not_answering` | 500 | {...} answers but has no certificate at {...} yet | `proxy/nodeagent.py` |
 | `not_built` | 409, 501 | setting link addresses with sudo comes with the rented pair (step 7): set the fabric up by hand, then test it here | `proxy/addspark.py` |
+| `not_configured` | 400, 409 | engine\_unit is not configured (POST /v1/dashboard/lab/config) | `proxy/lab.py` |
 | `not_empty` | 409 | this controller has a fleet of its own: an import lands only on an empty one | `proxy/ctlmove.py`, `proxy/nodeagent.py` |
 | `not_managed` | 409 | {...} has no active manager and does not answer | `proxy/deployments.py`, `proxy/nodeengines.py` and 3 more |
 | `not_ours` | 409 | {...} has no stop command and was not started by this agent | `proxy/nodeengines.py` |
@@ -403,12 +431,16 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `read_only` | 409 | this server's conductor documents are read-only | `proxy/settings.py`, `proxy/settingscopes.py` and 1 more |
 | `referenced` | 409 | {...} is named by {...} hook(s): {...}. Remove those hooks first | `proxy/pluginstore.py` |
 | `refused` | 403, 502 | the source gave HTTP {...} for {...} | `proxy/fleetweights.py`, `proxy/pluginhost.py` |
+| `registry_unreachable` | 502 | the registry index could not be fetched: {...} | `proxy/lab.py` |
 | `rejoin_timeout` | 504 | {...} is not {...} {...} s after the update | `proxy/fleetupdate.py` |
 | `replica_down` | 409 | no other member of {...} serves: draining {...} would stop it | `proxy/fleetupdate.py` |
 | `request_timeout` | 408 | the request body stopped arriving | `tandemapp/chat_forward.py` |
 | `restore_invalid` | 422 | version {...} is not valid now: {...} | `proxy/settingscopes.py`, `proxy/settingsengine.py` |
+| `revert_conflict` | 409 | the plugin cannot be reverted with the current stack: {...} | `proxy/lab.py` |
+| `rollback_failed` | 503 | the engine did not come back after enabling {...}, and the rollback did not finish: {...} may still be enabled. Safe mode is on (the Lab host loads no plugin). Last log lines follow. | `proxy/lab.py` |
 | `secret_needed` | 409 | enter the {...} for {...}@{...} again: it is kept in memory only, for {...} minutes, and never stored | `proxy/addspark.py` |
 | `send_failed` | 502 | {...}'s agent took no package: HTTP {...} {...} | `proxy/fleetupdate.py` |
+| `serve_env` | 409 | the engine checkout has no ops/serve.env or run/ops/serve.env | `proxy/lab.py` |
 | `service_identity` | 409 | a service identity is managed by TandemApp itself | `proxy/tokenapi.py` |
 | `setup_code_spent` | 410 | no setup code is valid now: print a new one with `tandem-app users setup-code` on the machine, or restart | `proxy/authapi.py` |
 | `short_body` | 400 | {...}: {...} of {...} bytes arrived | `proxy/nodeweights.py` |
@@ -416,6 +448,8 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `sign_in_required` | 401 | sign in, or send an API token | `proxy/accounts.py` |
 | `signature_required` | 409 | trust engine takes a signature by a key trusted for engine, and {...} | `proxy/pluginstore.py` |
 | `ssh_failed` | 502 | ssh to {...} failed: {...} | `proxy/addspark.py` |
+| `stack_moved` | 409 | the engine's lab/stack branch moved since the Lab last wrote it | `proxy/lab.py` |
+| `stack_state` | 409 | the engine checkout is on {...}; expected {...} or 'lab/stack' (re-validation after an upgrade is not implemented) | `proxy/lab.py` |
 | `stage_failed` | 502 | {...}: its agent did not take the stage: {...} | `proxy/splitrun.py` |
 | `stage_mismatch` | 502 | {...} started {...}, not the {...} stage {...} | `proxy/splitrun.py` |
 | `stale_plan` | 409 | the state changed since this plan, or the confirm is not its: plan again | `proxy/appparts.py`, `proxy/settings.py` and 1 more |
@@ -424,6 +458,8 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `stop_failed` | 502 | {...}: {...} | `proxy/deployments.py`, `proxy/splitrun.py` |
 | `stop_timeout` | 504 | {...} still answers | `proxy/deployments.py`, `proxy/splitrun.py` |
 | `stopped` | 409 | the copy was stopped | `proxy/nodeweights.py` |
+| `symlink` | 400 | symlinks are not allowed: the plugin directory is one | `proxy/lab.py` |
+| `systemd` | 500 | the engine process {...} did not stop after SIGTERM; not restarting | `proxy/lab.py` |
 | `target_required` | 400 | the {...} scope has {...} targets: name one ({...}) | `proxy/settings.py` |
 | `token_refused` | 403 | the {...} settings take a signed-in account, never an API token | `proxy/app.py`, `proxy/settingscopes.py` |
 | `too_late` | 409 | the engine is {...}: a restart that acts cannot be cancelled | `proxy/settingsengine.py` |
@@ -439,7 +475,7 @@ Every route but `/health`, the page and the sign-in needs an account's session o
 | `unsupported_parameter` | in the body |   | `proxy/translate/anthropic.py` |
 | `update_timeout` | 504 | {...} does not run {...} after {...} s | `proxy/fleetupdate.py` |
 | `upload_too_large` | 413 | a wheel is at most {...} MiB | `proxy/pluginapi.py` |
-| `version_mismatch` | 409, 500 | {...}: {...}; Install refuses another version | `proxy/addspark.py`, `proxy/deployments.py` and 1 more |
+| `version_mismatch` | 409, 500 | this controller carries TandemLLM {...}; the fleet runs {...}: update the fleet first | `proxy/addspark.py`, `proxy/deployments.py` and 1 more |
 | `version_unchanged` | 409 | {...} {...} is installed with another tree (sha256 {...}, this one {...}): a changed plugin carries a new version | `proxy/pluginstore.py` |
 | `view_hidden` | 403 | the page {...} is hidden from the role {...} | `proxy/accounts.py`, `proxy/settings.py` |
 | `warm_timeout` | 504 | no token after {...} s: {...} | `proxy/deployments.py` |

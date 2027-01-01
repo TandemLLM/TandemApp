@@ -121,6 +121,8 @@ controller takes it from loopback only, and a proxy there connects from loopback
 | `/v1/auth` and below | TandemApp | always | the sign-in, the first-run setup, sessions and accounts |
 | `/v1/chat-app` and below | TandemApp | always | the Chat tab: chatd behind the controller (off, own or external) |
 | `/v1/collect` and below | TandemApp | always | a plugin's or a host collector's batches, with its own token |
+| `/v1/dashboard/lab` and below | TandemApp | always | the TandemLLM Lab's management: plugins, registry, engine status, update check; an engine has no such route |
+| `/v1/engine/lab` and below | TandemApp | always | the Lab's relay to an engine's `/v1/lab` (the Lab host and its plugins) |
 | `/plugin-panels` and below | TandemApp | always | a running plugin's panels, in the page's frame |
 | `/v1/chat/completions` | both | always | the data plane: TandemApp's gateway (proxy.md says when a proxy sends it to TandemApp or to an engine) |
 | `/v1/completions` | both | always | the data plane |

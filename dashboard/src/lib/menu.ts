@@ -6,7 +6,7 @@
 import type { Route, View } from './router';
 import { currentScope, scopeParams } from './scope';
 
-export type Section = 'chat' | 'overview' | 'performance' | 'usage' | 'hardware' | 'events' | 'health' | 'sparks' | 'models' | 'omni' | 'ocr' | 'api' | 'conductor' | 'playground' | 'dev' | 'add-engine' | 'add-spark' | 'start' | 'app' | 'account' | 'access';
+export type Section = 'chat' | 'overview' | 'performance' | 'usage' | 'hardware' | 'events' | 'health' | 'sparks' | 'models' | 'omni' | 'ocr' | 'api' | 'conductor' | 'playground' | 'lab' | 'dev' | 'add-engine' | 'add-spark' | 'start' | 'app' | 'account' | 'access';
 
 export interface MenuItem {
   id: Section;
@@ -65,8 +65,11 @@ export const MENU: MenuGroup[] = [
 ];
 
 /** SRV-875: the entries a controller with accounts adds to Settings: one's own account for
- *  everyone, and the users, tokens, exposure and sessions for who holds the right `users` */
+ *  everyone, and the users, tokens, exposure and sessions for who holds the right `users`.
+ *  TandemLLM Lab (#/lab) stands under Settings for who may install, enable and patch plugins
+ *  (`trust`: admin and owner); its reads stay open to every signed-in role. */
 export const ACCOUNT_MENU: (MenuItem & { right: string })[] = [
+  { id: 'lab', label: 'Lab', right: 'trust' },
   { id: 'account', label: 'Account', right: 'self' },
   { id: 'access', label: 'Users & access', right: 'users' },
 ];

@@ -403,6 +403,11 @@ class Handler(BaseHTTPRequestHandler):
                        extra_headers=(("WWW-Authenticate", 'Bearer realm="TandemLLM"'),))
         return False
 
+    def _may(self, route: str) -> bool:
+        """Whether this request may use `route`, without answering: `_allowed` sends the refusal.
+        A handler that only wants to know (to show a reader less) asks here."""
+        return STATE["auth"].decide(route, self._peer(), self.headers) == "ok"
+
     def _cross_site(self) -> bool:
         """A write from another site or origin (tandemapp/auth.py same_origin): 403, True. The
         configuration's and the conductor's writes take no cookie on an open controller or from
@@ -447,6 +452,13 @@ class Handler(BaseHTTPRequestHandler):
         if self._chat_engine("GET"):
             return
         raw = self.path.split("?")[0]
+        if raw.startswith("/dashboard/lab/"):
+            # TandemLLM Lab plugin panels: <lab>/plugins/<id>/app/<file> only (proxy/lab.py);
+            # a dashboard read like every other /dashboard/* read (the gate also checks the route)
+            if not self._allowed("dashboard"):
+                return
+            from proxy import lab as lab_mod
+            return lab_mod.serve_panel(self, raw)
         if raw == "/dashboard" or raw.startswith("/dashboard/"):
             return static.serve(self, self.path, STATE.get("dashboard_dir"))
         if raw.startswith(("/plugin-panels/", "/plugin-backends/")):
@@ -460,6 +472,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_empty(302, (("Location", "/dashboard/"),))
         if self._auth_api("GET", path, None):
             return
+        if path == "/v1/dashboard/lab" or path.startswith("/v1/dashboard/lab/"):
+            # TandemLLM Lab management (proxy/lab.py): read under the dashboard rule
+            from proxy import lab as lab_mod
+            return lab_mod.handle(self, STATE["svc"], "GET", path, None)
+        if path == "/v1/engine/lab" or path.startswith("/v1/engine/lab/"):
+            # TandemLLM Lab relay to the engine's /v1/lab/* (reads under the dashboard rule)
+            from proxy import lab as lab_mod
+            return lab_mod.handle_engine(self, STATE["svc"], "GET", path, None)
         if path.startswith("/v1/dashboard/"):
             return self._dashboard_get(path)
         if path == "/v1/config" or path.startswith("/v1/config/"):
@@ -632,6 +652,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._voices("POST", path, raw)
         if self._auth_api("POST", path, raw):
             return
+        if path == "/v1/dashboard/lab" or path.startswith("/v1/dashboard/lab/"):
+            # TandemLLM Lab management writes: same-origin + lab_write (proxy/lab.py)
+            from proxy import lab as lab_mod
+            return lab_mod.handle(self, STATE["svc"], "POST", path, raw)
+        if path == "/v1/engine/lab" or path.startswith("/v1/engine/lab/"):
+            # TandemLLM Lab relay writes: same-origin + lab_write (proxy/lab.py)
+            from proxy import lab as lab_mod
+            return lab_mod.handle_engine(self, STATE["svc"], "POST", path, raw)
         if messages_mod.is_messages(path):          # SRV-879: the Messages API, its own shapes
             return messages_mod.handle(self, STATE["svc"], path, raw, t_arrival)
         if path == "/v1/ocr" or path.startswith("/v1/ocr/"):
@@ -796,6 +824,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._voices(method, path)
         if self._auth_api(method, path, raw):
             return
+        if method == "DELETE" and (path == "/v1/dashboard/lab" or path.startswith("/v1/dashboard/lab/")):
+            # TandemLLM Lab uninstall: same-origin + lab_write (proxy/lab.py)
+            from proxy import lab as lab_mod
+            return lab_mod.handle(self, STATE["svc"], method, path, raw)
+        if path == "/v1/engine/lab" or path.startswith("/v1/engine/lab/"):
+            # TandemLLM Lab relay writes of any method (DELETE, PUT, PATCH; POST is handled above):
+            # same-origin + lab_write (proxy/lab.py)
+            from proxy import lab as lab_mod
+            return lab_mod.handle_engine(self, STATE["svc"], method, path, raw)
         if path.startswith("/v1/fleet/"):
             return self._fleet(method, path, raw)
         if path == "/v1/settings" or path.startswith("/v1/settings/"):

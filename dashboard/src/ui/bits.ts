@@ -71,6 +71,8 @@ const ICONS: Record<string, TemplateResult> = {
   'add-spark': g(svg`<circle cx="10" cy="10" r="7"/><path d="M10 7v6M7 10h6"/>`),
   'add-engine': g(svg`<rect x="3.5" y="3.5" width="13" height="13" rx="2.5"/><path d="M10 7v6M7 10h6"/>`),
   start: g(svg`<path d="M4 16V4M4 5h10l-2.5 3L14 11H4"/>`),
+  // TandemLLM Lab: a flask (an experiment)
+  lab: g(svg`<path d="M7.5 3h5M8.5 3v4.2L4.2 15a1.6 1.6 0 0 0 1.4 2.4h8.8a1.6 1.6 0 0 0 1.4-2.4L11.5 7.2V3"/><path d="M6.3 12.5h7.4"/>`),
   // SRV-875: a person (one's own account), a key (who may get in)
   account: g(svg`<circle cx="10" cy="7" r="3.2"/><path d="M3.5 17c.6-3.4 3.2-5.2 6.5-5.2s5.9 1.8 6.5 5.2"/>`),
   access: g(svg`<circle cx="6.8" cy="13.2" r="3.3"/><path d="m9.3 10.7 7.2-7.2M13.5 6.5l2.5 2.5M11.5 8.5l1.8 1.8"/>`),

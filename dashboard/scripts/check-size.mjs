@@ -139,6 +139,7 @@
 // 895 KB with Omni/Voice settings, async Talk-While-It-Works delegation, NLMS echo cancellation and full-duplex realtime call support (2026-12-30: 888.7 KB, 910,060 bytes, from 884.9 KB): lazy-loaded #/omni view (3.7 KB gz) with voice audition/upload and opt-in location, live task cards and spoken-memory settings (+1.0 KB gz), and playback-reference NLMS AEC + 1 s full-duplex unit framing (+3.0 KB gz).
 // 1,055 KiB with live call companions (2026-12-30). The lazy renderer including Three.js r180
 // and GLTFLoader measures 142,458 gzip bytes with distSizes. The four GLBs are served by chatd.
+// 1,055 KB with the Lab page (2026-12-30: 1,050.2 KB, 1,075,445 bytes): the Lab's plugin list, detail view, install from GitHub, registry list, engine status and panel loader; the budget set for the live call companions covers it.
 // OPS-246: dist/ is a build output; CI runs this after the build and a total over the budget fails
 // the job. An optional argument names another folder (the size test's fixture).
 import { existsSync } from 'node:fs';

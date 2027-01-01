@@ -103,6 +103,10 @@ const loadAccess = () => (accessChunk ??= import('./views/access/area'));
 /** OCR gateway metrics, worker pool manager, live config editor, and quick tester. */
 let ocrChunk: Promise<unknown> | null = null;
 const loadOcr = () => (ocrChunk ??= import('./views/ocr'));
+/** TandemLLM Lab: installed plugins, one plugin's detail and panel, the registry, the engine's
+ *  Lab status and the Lab settings. */
+let labChunk: Promise<unknown> | null = null;
+const loadLab = () => (labChunk ??= import('./views/lab'));
 
 /** The three pages of Performance (VIS-254, concept §8.2): Live (the fleet's Now line and a strip
  *  per Spark, then the engine's own: the Live panel, the scatter), Requests (every request in flight
@@ -877,6 +881,9 @@ export class QseApp extends LightElement {
         if (this.route.params.get('tab') === 'history') return html`${perfTabs('history')}<qse-perf-history .params=${this.route.params}></qse-perf-history>`;
         this.askParallel();
         return html`${perfTabs('live', this.engineParallel)}<qse-performance .params=${this.route.params}></qse-performance>`;
+      case 'lab':
+        void loadLab();
+        return html`<qse-lab .params=${this.route.params}></qse-lab>`;
       case 'dev':
         return html`<qse-dev .params=${this.route.params}></qse-dev>`;
       case 'playground':

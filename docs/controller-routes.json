@@ -159,6 +159,20 @@
       "probe": "GET /v1/dashboard/summary"
     },
     {
+      "prefix": "/v1/dashboard/lab",
+      "owner": "controller",
+      "match": "prefix",
+      "what": "the TandemLLM Lab's management: plugins, registry, engine status, update check (proxy/lab.py); an engine has no such route",
+      "probe": "GET /v1/dashboard/lab/plugins"
+    },
+    {
+      "prefix": "/v1/engine/lab",
+      "owner": "controller",
+      "match": "prefix",
+      "what": "the Lab's relay to an engine's /v1/lab (the Lab host and its plugins); only TandemApp answers it",
+      "probe": "GET /v1/engine/lab/status"
+    },
+    {
       "prefix": "/v1/conductor",
       "owner": "both",
       "match": "prefix",

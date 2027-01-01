@@ -58,6 +58,9 @@ tandem-node = "proxy.nodeagent:main"
 
 [tool.setuptools]
 include-package-data = false
+# the Lab host: the engine loads it as its extension (proxy/lab.py `_lab_host_src` copies it into
+# the engine checkout when the engine has none)
+py-modules = ["lab_host"]
 packages = [
   "chatd",
   "chatd.ops",

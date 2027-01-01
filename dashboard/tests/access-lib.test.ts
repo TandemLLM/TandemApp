@@ -55,7 +55,7 @@ describe('the routes and the menu', () => {
     expect([sectionOf('account'), sectionOf('access')]).toEqual(['account', 'access']);
     expect([crumb('account'), crumb('access')]).toEqual([{ group: 'Settings', label: 'Account' }, { group: 'Settings', label: 'Users & access' }]);
     expect(menuItem('access').label).toBe('Users & access');
-    expect(ACCOUNT_MENU.map((x) => [x.id, x.right])).toEqual([['account', 'self'], ['access', 'users']]);
+    expect(ACCOUNT_MENU.map((x) => [x.id, x.right])).toEqual([['lab', 'trust'], ['account', 'self'], ['access', 'users']]);
     // both have an icon of their own
     const bits = readFileSync(join(SRC, 'ui', 'bits.ts'), 'utf8');
     expect(bits).toMatch(/\n  account: g\(svg`/);

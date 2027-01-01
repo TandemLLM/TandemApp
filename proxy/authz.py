@@ -65,6 +65,8 @@ KIND_PERMISSION = {
     "conductor_write": "settings:write", "decider": "settings:write",
     "setup": "fleet:write", "cache_clear": "fleet:write",
     "fleet_trust": "trust",
+    # TandemLLM Lab (proxy/lab.py): installing, enabling, patching and restarting are admin/owner
+    "lab_write": "trust",
 }
 
 GATEWAY = "/v1/fleet/gateway/chat/completions"
@@ -78,6 +80,8 @@ ROUTES: tuple = (
     # open: the page shell, the status, the sign-in and the old sign-in routes (each answers
     # without a credential and checks its own writes)
     (GET, "exact", "/", OPEN),
+    # the Lab's plugin panels are dashboard reads, not open: a session or a read token
+    (GET, "prefix", "/dashboard/lab", "read"),
     (GET, "prefix", "/dashboard", OPEN),
     (GET, "exact", "/health", OPEN), (GET, "exact", "/healthz", OPEN),
     (GET, "exact", "/v1/health", OPEN),
@@ -133,6 +137,13 @@ ROUTES: tuple = (
     (("GET", "POST"), "prefix", "/v1/ocr", "inference"),
     (GET, "prefix", "/v1/library", "inference"),
     (("GET", "POST"), "prefix", "/v1/laya", "inference"),
+    # TandemLLM Lab (proxy/lab.py), its own block: management under /v1/dashboard/lab and the
+    # engine relay /v1/engine/lab. Reads follow the GET /v1/dashboard rule above; writes are
+    # admin/owner (`trust`), and the handlers require a same-origin request on top of that.
+    (("POST", "DELETE"), "prefix", "/v1/dashboard/lab", "trust"),
+    (GET, "prefix", "/v1/engine/lab", "read"),
+    # the relay carries every method a plugin's route may use (the engine's Lab host answers `*`)
+    (("POST", "PUT", "PATCH", "DELETE"), "prefix", "/v1/engine/lab", "trust"),
     # families whose handlers check a route kind of their own (KIND_PERMISSION)
     (ANY, "prefix", "/v1/fleet", "read"),
     (ANY, "prefix", "/v1/settings", "read"),
