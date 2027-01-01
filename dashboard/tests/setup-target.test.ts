@@ -7,7 +7,7 @@ import { linkWords, nodeActions } from '../src/lib/sparks';
 function node(over: Partial<FleetNode> = {}): FleetNode {
   return {
     id: 'n-local',
-    alias: 'gx10-dc1c',
+    alias: 'gx10-demo',
     colour: 1,
     icon: 'desk',
     tags: [],
@@ -16,7 +16,7 @@ function node(over: Partial<FleetNode> = {}): FleetNode {
     dmi: 'ASUSTeK GX10',
     owned: true,
     transport: 'lan',
-    address: '192.168.1.150',
+    address: '192.168.1.99',
     version: '0.20.0',
     status: 'up',
     status_text: 'up',
@@ -63,7 +63,7 @@ describe('resolveSetupTarget (deterministic controller routing)', () => {
       fleetAbsent: false,
       nodes: [dup, local],
     });
-    expect(t).toEqual({ kind: 'fleet', node: 'n-local', alias: 'gx10-dc1c' });
+    expect(t).toEqual({ kind: 'fleet', node: 'n-local', alias: 'gx10-demo' });
   });
 
   it('returns blocked with Health deep link when local Spark engine is unreachable', () => {

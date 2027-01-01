@@ -931,8 +931,8 @@ def test_agent_preflight_and_claim():
     # mDNS answers on no container or VM bridge
     addrs = {"enP7s7": ["192.0.2.40/24"], "docker0": ["172.17.0.1/16"],
              "br-1a2b": ["172.18.0.1/16"], "veth9": ["169.254.3.1/16"],
-             "virbr0": ["192.0.2.201/24"], "fab0": ["10.200.0.1/30"]}
-    assert nodeagent.lan_addrs(addrs) == ["192.0.2.40/24", "10.200.0.1/30"]
+             "virbr0": ["192.0.2.201/24"], "fab0": ["10.77.0.1/30"]}
+    assert nodeagent.lan_addrs(addrs) == ["192.0.2.40/24", "10.77.0.1/30"]
 
 
 def test_tunnel_process():

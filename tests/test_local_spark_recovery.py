@@ -31,7 +31,7 @@ from proxy_util import Proxy, owner, run  # noqa: E402
 from test_fleet import Engine, FakeBuf, host as fake_host, local_node, ok, get, send  # noqa: E402
 
 ADMIN = "recovery-admin-token-0123456789abcdef"
-SERIAL = "GX10-DC1C-TEST-001"
+SERIAL = "GX10-DEMO-TEST-001"
 T0 = 1_800_100_001.0
 
 
@@ -94,7 +94,7 @@ def backend_env(backend_port: int) -> dict[str, str]:
     }
 
 
-def build_fleet(px: Proxy, *, backend_port: int, root: str, lan_ip: str = "192.168.1.150",
+def build_fleet(px: Proxy, *, backend_port: int, root: str, lan_ip: str = "192.168.1.99",
                 clock=None, engine_dir: str | None = None, logbuf=None,
                 with_closed_agent: bool = False) -> tuple[config_mod.ConfigDB, fleet_mod.Fleet]:
     cfg = px.svc.cfg
@@ -357,8 +357,8 @@ def test_self_enrollment_guard_refuses_loopback_and_local_lan():
     root = fake_gx10_root()
     with Proxy(env=backend_env(port)) as px:
         hdr = owner(px)
-        build_fleet(px, backend_port=port, root=root, lan_ip="192.168.1.150")
-        for addr in ("127.0.0.1", "localhost", "::1", "192.168.1.150"):
+        build_fleet(px, backend_port=port, root=root, lan_ip="192.168.1.99")
+        for addr in ("127.0.0.1", "localhost", "::1", "192.168.1.99"):
             # probe returns 200 with finding.code == local_host_already_present
             st, doc = send(px, "POST", "/v1/fleet/engines/probe", {"address": addr}, headers=hdr)
             assert st == 200, (addr, st, doc)
@@ -382,7 +382,7 @@ def test_self_enrollment_guard_refuses_loopback_and_local_lan():
 # ---------------------------------------------------------------------------- 4. Address flap guard
 
 def test_address_guard_rejects_wildcard_and_keeps_valid_lan():
-    assert fleetstate.is_usable_lan_address("192.168.1.150") is True
+    assert fleetstate.is_usable_lan_address("192.168.1.99") is True
     assert fleetstate.is_usable_lan_address("0.0.0.0") is False
     assert fleetstate.is_usable_lan_address("::") is False
     assert fleetstate.is_usable_lan_address("127.0.0.1") is False
@@ -410,11 +410,11 @@ def test_diagnostics_bundle_zero_secrets_and_partial_resilience():
     ])
     with Proxy(env=backend_env(port)) as px:
         hdr = owner(px)
-        _, f = build_fleet(px, backend_port=port, root=root, lan_ip="192.168.1.150", logbuf=buf)
+        _, f = build_fleet(px, backend_port=port, root=root, lan_ip="192.168.1.99", logbuf=buf)
         st, bundle = send(px, "POST", "/v1/fleet/diagnostics", {
             "include_logs": True,
             "include_network_details": False,
-            "note": f"Tried with Bearer {secret_tok} on 192.168.1.150",
+            "note": f"Tried with Bearer {secret_tok} on 192.168.1.99",
         }, headers=hdr)
         assert st == 200, bundle
         raw = json.dumps(bundle)
@@ -424,7 +424,7 @@ def test_diagnostics_bundle_zero_secrets_and_partial_resilience():
         assert "AAAAGnNrLXNzaC1lZDI1NTE5MockFidoKey" not in raw, "FIDO SSH key leaked!"
         assert "dXNlcjpwYXNz" not in raw, "Basic auth credential leaked!"
         assert "MyQuotedSecret99" not in raw, "Quoted JSON password leaked!"
-        assert "192.168.1.150" not in raw, "LAN IP leaked when include_network_details=False!"
+        assert "192.168.1.99" not in raw, "LAN IP leaked when include_network_details=False!"
         assert bundle["format_version"] == "1.0"
         assert "TandemApp Diagnostic Report" in bundle["markdown"]
 
