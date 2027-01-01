@@ -135,7 +135,7 @@ describe('the second model (OPS-97)', () => {
     const ms = new MockSetup();
     const tiles = (await call(ms, 'GET', '/v1/setup/models')).body.models as { id: string; recommended: boolean; best_speed: unknown }[];
     expect(tiles.map((t) => [t.id, t.recommended])).toEqual([['qwen3.8-27b', true], ['qwen3.8-flash-next', false], ['lfm2.5-24b-a2b', false],
-      ['nemotron-3.5-bolt-74b-a9b', true], ['nemotron-3.5-super-vl-120b-a12b', false], ['inkling-2-mini', false], ['minicpm5-15b-a2.5b', false], ['qwen4-35b-a3b', false], ['hc-cascade-qwen4-35b-a3b', false], ['nemochonk-nano-95b-a7b', false], ['muse-glimmer-1.5-30b', false], ['nemotron-labs-cascade-3-30b-a3b', false], ['hy4.1-flash', false]]);
+      ['nemotron-3.5-bolt-74b-a9b', true], ['nemotron-3.5-super-vl-120b-a12b', false], ['inkling-2-mini', false], ['minicpm5-15b-a2.5b', false], ['qwen4-35b-a3b', false], ['hc-cascade-qwen4-35b-a3b', false], ['nemochonk-nano-95b-a7b', false], ['muse-glimmer-1.5-30b', false], ['nemotron-labs-cascade-3-30b-a3b', false], ['hy4.1-flash', false], ['minicpm-o-5.5', false]]);
     // its measured row (3.05, the served speculation): the fastest greedy-512 cell, with its pack
     expect(tiles[1].best_speed).toEqual({ tok_s: 82.69, task: 'code', profile: 'flashnext-3.05' });
     const fn = (await call(ms, 'GET', '/v1/setup/models/qwen3.8-flash-next')).body as SetupModel;
@@ -422,6 +422,47 @@ describe('Hy4.1-flash tile', () => {
       expect(est.parts.some((x: { id: string; gb: number }) => x.id === 'table' && x.gb === 2.0)).toBe(true);
     }
     expect((await call(ms, 'GET', '/v1/setup/models/hy4.1-flash/current')).body.selection).toEqual({ model: 'hy4.1-flash' });
+  });
+});
+describe('MiniCPM-o 5.5 tile', () => {
+  it('the mock lists MiniCPM-o 5.5 with standalone EXL3 3.60 and 2.65 Full Omni packs and 4-lane 65k estimate', async () => {
+    const ms = new MockSetup();
+    const tiles = (await call(ms, 'GET', '/v1/setup/models')).body.models as { id: string; recommended: boolean }[];
+    expect(tiles[13]).toMatchObject({ id: 'minicpm-o-5.5', recommended: false });
+    const m = (await call(ms, 'GET', '/v1/setup/models/minicpm-o-5.5')).body as SetupModel;
+    expect(m.id).toBe('minicpm-o-5.5');
+    expect(m.profiles.map((p) => p.id)).toEqual(['minicpm-o-5.5-exl3-3.60', 'minicpm-o-5.5-exl3-2.65']);
+    const p360 = m.profiles[0];
+    expect(p360.recommended).toBe(true);
+    expect(p360.format).toBe('exl3');
+    expect(p360.bpw).toBe(3.6);
+    expect(p360.disk_gb).toBe(22.07);
+    expect(p360.weights_gib).toBe(21.0);
+    expect(p360.hf_repo).toBe('0xBakeer/TandemLLM-MiniCPM-o-5_5-EXL3-3.60');
+    expect(p360.hf_revision).toBe('2f467452a089b8af369e4a08b9b466b687bc1685');
+    expect(p360.hf_private).toBe(false);
+    expect(p360.assets_required).toEqual([]);
+    expect(p360.max_window).toBe(262_144);
+    expect(p360.quality).toMatchObject({ ppl: 4.462, kl_vs_bf16: 0.0092, top1_pct: 96.3 });
+    const p265 = m.profiles[1];
+    expect(p265.recommended).toBe(false);
+    expect(p265.bpw).toBe(2.65);
+    expect(p265.disk_gb).toBe(18.04);
+    expect(p265.weights_gib).toBe(17.0);
+    expect(p265.hf_repo).toBe('0xBakeer/TandemLLM-MiniCPM-o-5_5-EXL3-2.65');
+    expect(p265.hf_revision).toBe('40a117e9187c6d06fa89c1d367f8d14d955b7855');
+    expect(p265.hf_private).toBe(false);
+    expect(p265.quality).toMatchObject({ ppl: 4.535, kl_vs_bf16: 0.0295, top1_pct: 93.7 });
+    const def = defaults(m);
+    expect(def.slots).toBe(4);
+    expect(def.window).toBe(65_536);
+    expect(def.floor_gb).toBe(15);
+    for (const profile of ['minicpm-o-5.5-exl3-3.60', 'minicpm-o-5.5-exl3-2.65']) {
+      const est = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...def, model: m.id, profile } })).body;
+      expect(est.fits).toBe(true);
+      expect(est.kv_bytes_per_token).toBe(20_480);
+    }
+    expect((await call(ms, 'GET', '/v1/setup/models/minicpm-o-5.5/current')).body.selection).toEqual({ model: 'minicpm-o-5.5' });
   });
 });
 describe('the mock answers as the server does', () => {

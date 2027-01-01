@@ -46,6 +46,15 @@ TandemApp runs no model itself. The engine is a separate project,
 OpenAI-compatible server, over HTTP. The engine API it expects is
 [contracts/engine-api-v1](contracts/engine-api-v1/README.md).
 
+## MiniCPM-o 5.5 Full Omni setup cards and standalone EXL3 packs (`minicpm-o-5.5-exl3-3.60`, `minicpm-o-5.5-exl3-2.65`)
+
+TandemApp adds Setup Guide cards and placement planning for OpenBMB's MiniCPM-o 5.5 (~36B total / ~3B active hybrid GDN+GQA MoE with 27-layer SigLIP vision, 24-layer Whisper audio input, 20-layer Llama causal TTS, bundled 24 kHz Flow/HiFT causal vocoder, TVOC v1 voice presets, and RFC 6455 `/v1/realtime` full-duplex audio/video conversation) across two standalone public EXL3 packs (`minicpm-o-5.5-exl3-3.60` and `minicpm-o-5.5-exl3-2.65`). Direct BF16 fidelity (6-domain held-out assistant KL / top-1 across 74,285 tokens) and NVIDIA DGX Spark GB10 runtime measurements (4 concurrent paged-KV 65k slots, 18 of 18 stress checks passing):
+
+| profile | Hugging Face pack | disk / GPU alloc | 6-domain KL / BF16 top-1 (peaked) | decode C1 code / C2 / C4 (tok/s) | prefill 2.7k / 11k / 45k | TTS WAV RTF / stream TTFA |
+|-|-|-|-|-|-|-|
+| `minicpm-o-5.5-exl3-3.60` (recommended, 3.60 bpw) | [`0xBakeer/TandemLLM-MiniCPM-o-5_5-EXL3-3.60`](https://huggingface.co/0xBakeer/TandemLLM-MiniCPM-o-5_5-EXL3-3.60) | 22.07 GB / 21.0 GiB | `0.0092` / `96.33 %` (`98.84 %`) | `73.3` / `90.0` / `137.0` | `3,454` / `3,468` / `3,011` | `0.24x` / `249 ms` |
+| `minicpm-o-5.5-exl3-2.65` (compact, 2.65 bpw) | [`0xBakeer/TandemLLM-MiniCPM-o-5_5-EXL3-2.65`](https://huggingface.co/0xBakeer/TandemLLM-MiniCPM-o-5_5-EXL3-2.65) | 18.04 GB / 17.0 GiB | `0.0295` / `93.68 %` (`97.92 %`) | `73.2` / `95.3` / `149.5` | `3,568` / `3,496` / `3,105` | `0.24x` / `221 ms` |
+
 ## Hy4.1-flash setup card and standalone EXL3 packs (`hy41-3.65`, `hy41-4.18`, `hy41-3.56`)
 
 ![Hy4.1-flash in TandemEngine v0.26.0 and TandemApp v0.21.0](docs/media/release-v0.26.0-hero.png)

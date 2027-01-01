@@ -68,6 +68,7 @@ import nemochonk from './setup/nemochonk-nano-95b-a7b.json';
 import museGlimmer from './setup/muse-glimmer-1.5-30b.json';
 import cascade3 from './setup/nemotron-labs-cascade-3-30b-a3b.json';
 import hy41 from './setup/hy4.1-flash.json';
+import minicpmO from './setup/minicpm-o-5.5.json';
 
 // the community packs (CONTRACT.md 2026-10-13, "API (as built)"): GET models/{id} lists the 27B's
 // entries in `community` with `community_sync` (the cached list, synced 12 min ago); POST
@@ -92,7 +93,8 @@ const NEMOCHONK = nemochonk as unknown as SetupModel;
 const MUSE_GLIMMER = museGlimmer as unknown as SetupModel;
 const CASCADE3 = cascade3 as unknown as SetupModel;
 const HY41 = hy41 as unknown as SetupModel;
-const MODELS = [MODEL, FLASH_NEXT, LFM25, BOLT, SUPER_VL, INKLING2, MINICPM5, QWEN4, HC_CASCADE, NEMOCHONK, MUSE_GLIMMER, CASCADE3, HY41];
+const MINICPM_O = minicpmO as unknown as SetupModel;
+const MODELS = [MODEL, FLASH_NEXT, LFM25, BOLT, SUPER_VL, INKLING2, MINICPM5, QWEN4, HC_CASCADE, NEMOCHONK, MUSE_GLIMMER, CASCADE3, HY41, MINICPM_O];
 const modelOf = (id: string | undefined): SetupModel => MODELS.find((m) => m.id === id) ?? MODEL;
 const GIB = 2 ** 30;
 
