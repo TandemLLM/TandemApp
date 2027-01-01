@@ -1415,7 +1415,7 @@ export interface SetupField {
   label: string;
   what: string;
   type: 'enum' | 'int' | 'number' | 'bool' | 'string';
-  options?: { value: string; label: string }[];
+  options?: { value: string; label: string; kv_bytes_per_token?: number; env?: Record<string, string>; profiles?: string[] }[];
   min?: number;
   max?: number;
   /** string fields: the characters allowed (a server-side check too) */

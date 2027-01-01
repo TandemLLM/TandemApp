@@ -122,6 +122,12 @@ export function checkSelection(m: SetupModel, body: unknown): SetupSelection & {
       if (!f) throw new SelectionError(422, 'unknown_field', `${group}.${fid}: no such field`);
       const why = fieldError(f, v);
       if (why) throw new SelectionError(422, 'invalid_value', `${group}.${fid}: ${why}`);
+      if (f.options?.some((o) => o.kv_bytes_per_token != null)) {
+        const o = f.options.find((x) => x.value === v);
+        if (o?.profiles?.length && !o.profiles.includes(pid)) {
+          throw new SelectionError(422, 'invalid_value', `${group}.${fid}: '${v}' is not available with ${pid}`);
+        }
+      }
       vals[fid] = v as SetupValue;
     }
     groups[group] = vals;
@@ -145,10 +151,20 @@ export function categoryOf(m: SetupModel, id: string): PartCategory {
 
 const thousands = (n: number) => n.toLocaleString('en-US');
 
-/** The KV bytes a token: a component that is on and keeps the cache in fewer bytes says how many (Flint's e4m3
- *  cache), else the model's (server/setup/estimate.py kv_bytes). */
+/** The KV bytes a token: a component that is on and keeps the cache in fewer bytes says how many
+ *  (Flint's e4m3 cache), else the KV format the selection chose, else the model's
+ *  (server/setup/estimate.py kv_bytes). */
 export function kvBytes(m: SetupModel, sel: SetupSelection): number {
   for (const c of m.components) if (c.kv_bytes_per_token && sel.components?.[c.id]) return c.kv_bytes_per_token;
+  for (const group of ['methods', 'advanced'] as const) {
+    for (const f of m[group] ?? []) {
+      if (f.type !== 'enum' || !f.options?.some((o) => o.kv_bytes_per_token != null)) continue;
+      const o = f.options.find((x) => x.value === sel[group]?.[f.id]);
+      if (o?.kv_bytes_per_token != null && (!o.profiles?.length || o.profiles.includes(sel.profile))) {
+        return o.kv_bytes_per_token;
+      }
+    }
+  }
   return m.parallelism.kv_bytes_per_token;
 }
 

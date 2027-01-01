@@ -546,8 +546,8 @@
     },
     {
      "value": "bf16",
-     "label": "BF16 (2 % smaller than FP8 here, no scales; speed not measured)",
-     "kv_bytes_per_token": 5152,
+     "label": "BF16 (1.75x larger than FP8, exact K/V; speed not measured)",
+     "kv_bytes_per_token": 9248,
      "env": {
       "TANDEM_ENGINE_NEMOCHONK_SMQA_KV": "bf16",
       "TANDEM_ENGINE_NEMOCHONK_DSA_KV": "fp8"

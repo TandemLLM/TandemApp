@@ -278,7 +278,11 @@ describe('NemoChonk-Nano-95B-A7B tile', () => {
     expect(m.profiles.every((p) => p.max_window === 1_048_576)).toBe(true);
     const est = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...defaults(m), model: m.id } })).body;
     expect(est.fits).toBe(true);
-    expect(est.kv_bytes_per_token).toBe(4_224);
+    expect(est.kv_bytes_per_token).toBe(5_280);
+    const estP2 = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...defaults(m), model: m.id, methods: { ...defaults(m).methods, kv_format: 'phase2' } } })).body;
+    expect(estP2.kv_bytes_per_token).toBe(2_112);
+    const estBf16 = (await call(ms, 'POST', '/v1/setup/estimate', { selection: { ...defaults(m), model: m.id, methods: { ...defaults(m).methods, kv_format: 'bf16' } } })).body;
+    expect(estBf16.kv_bytes_per_token).toBe(9_248);
     expect((await call(ms, 'GET', '/v1/setup/models/nemochonk-nano-95b-a7b/current')).body.selection).toEqual({ model: 'nemochonk-nano-95b-a7b' });
   });
 });
